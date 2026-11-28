@@ -80,6 +80,7 @@ import ArtiumMenu, { readLang } from "./components/ArtiumMenu.jsx";
 import ArtiumMark from "./components/ArtiumMark.jsx";
 import DirectMessages, { Thread as DmThread } from "./components/chat/DirectMessages.jsx";
 import { setLanguage, currentLanguage } from "./i18n/runtime.js";
+import PayoutSection from "./components/payout/PayoutSection.jsx";
 // Dates in the chosen language (English keeps the day-month British order).
 const DATE_LOCALES = { en: "en-GB", de: "de-DE", es: "es-ES", fr: "fr-FR", nl: "nl-NL", it: "it-IT", "pt-BR": "pt-BR", pl: "pl-PL" };
 // Stable server error codes -> plain messages (never raw server/Stripe text).
@@ -2702,6 +2703,7 @@ export default function App() {
   // phone), loaded beside myProfile. loaded stays false if either read fails
   // (migration not run), which keeps the banners quiet rather than wrong.
   const [myCompliance, setMyCompliance] = useState(null);
+  const [complianceTick, setComplianceTick] = useState(0);   // bump to re-read it (e.g. after the payment account saves the phone)
   const [teacherNotice, setTeacherNotice] = useState("");
 
   // Returning signed-in user: load their profile and skip straight to the app
@@ -2725,7 +2727,7 @@ export default function App() {
       } catch { /* leave unknown */ }
     })();
     return () => { live = false; };
-  }, [myProfile?.id, authProfile?.role]);
+  }, [myProfile?.id, authProfile?.role, complianceTick]);
   // Writes the signup/edit form's teacher details; a failure is said plainly
   // and never stops the signup (the banner prompts them to finish later).
   async function persistCompliance(userId, d) {
@@ -3485,6 +3487,14 @@ export default function App() {
     setAppTab("payment");   // not persisted: a reload returns to the tab the teacher was on
     setSelectedStudentId(null);
   }
+  // Edit profile (deep in the sign-up form) asks for the page with an event.
+  const goPayRef = useRef(null);
+  goPayRef.current = goToPaymentAccount;
+  useEffect(() => {
+    const h = () => goPayRef.current && goPayRef.current();
+    window.addEventListener("artium-open-payment", h);
+    return () => window.removeEventListener("artium-open-payment", h);
+  }, []);
   function backFromPaymentAccount() {
     const r = paymentReturn.current;
     paymentReturn.current = null;
@@ -3492,9 +3502,10 @@ export default function App() {
     if (r && r.screen !== "app") setScreen(r.screen);
   }
   // Coming back from Stripe (?payouts=return|refresh): open the Payment account
-  // page so TeachingPayoutsPanel mounts and refreshes, then drop the param from
-  // the URL without a reload. The panel reads the param when it mounts (child
-  // effects run before this one), so clearing it afterwards is safe.
+  // page so PayoutSection (and TeachingPayoutsPanel in Edit profile) mounts and
+  // refreshes, then drop the param from the URL without a reload. They read the
+  // param when they mount (child effects run before this one), so clearing it
+  // afterwards is safe.
   const payoutsPending = useRef(typeof window !== "undefined" && ["return", "refresh"].includes(new URLSearchParams(window.location.search).get("payouts")));
   useEffect(() => {
     if (!payoutsPending.current || authLoading) return;
@@ -5552,6 +5563,7 @@ export default function App() {
           authUser={authUser}
           isAdmin={isAdmin}
           onGoToAdmin={() => { setScreen("app"); setAppTabPersist("admin"); }}
+          onGoToPayment={myProfile && isApprovedTeacher ? goToPaymentAccount : undefined}
         />
       ) : null} memberChips={deckFaces} featuredMembers={gateFeatured} legalSheet={TermsSheet} connCount={myProfile ? myConnCount : learnerProfile ? Object.values(teachRequests || {}).filter((st) => st === "accepted").length : 0} onAvatar={myProfile ? goToProfile : (learnerProfile ? () => { setLearnerStartTab("profile"); setScreen("learnerMap"); } : undefined)} onPaymentAccount={myProfile && isApprovedTeacher ? goToPaymentAccount : undefined} onLogout={async () => {
         // Logging out re-arms the gate tour: the next login meets the
@@ -5779,6 +5791,7 @@ export default function App() {
                     authUser={authUser}
                     isAdmin={isAdmin}
                     onGoToAdmin={() => { setSelectedStudentId(null); setAppTabPersist("admin"); }}
+                    onGoToPayment={myProfile && isApprovedTeacher ? goToPaymentAccount : undefined}
                   />
                 )}
                 {!MODERN && netAvatar}
@@ -5962,7 +5975,7 @@ export default function App() {
               {!MODERN && netHeaderWith(backFromMyProfile)}
               {myProfile.teaching?.open && authProfile?.role !== "learner" && (
                 <div style={{ maxWidth: 760, margin: "0 auto", padding: "14px 16px 0" }}>
-                  <TeacherStatusBanner profileId={myProfile.id} compliance={myCompliance} onFill={() => editProfileAt("teacher-where-you-work")} onPayout={() => editProfileAt("teacher-payouts")} />
+                  <TeacherStatusBanner profileId={myProfile.id} compliance={myCompliance} onFill={() => editProfileAt("teacher-where-you-work")} onPayout={goToPaymentAccount} />
                 </div>
               )}
               <MyProfile profile={myProfile} onEdit={editProfile} onLogout={handleLogout}
@@ -6007,8 +6020,8 @@ export default function App() {
           {appTab === "payment" && !selectedStudentId && myProfile && isApprovedTeacher && (
             <>
               {netHeaderWith(backFromPaymentAccount)}
-              <PaymentAccountPage profileId={myProfile.id} compliance={myCompliance}
-                onFill={() => editProfileAt("teacher-where-you-work")} />
+              <PaymentAccountPage profileId={myProfile.id} compliance={myCompliance} authEmail={authUser?.email || ""} onProfileSaved={() => setComplianceTick((n) => n + 1)}
+                onFill={() => editProfileAt("teacher-where-you-work")} onDone={backFromPaymentAccount} />
             </>
           )}
           {appTab === "promote" && !selectedStudentId && myProfile && (
@@ -6474,6 +6487,7 @@ function Landing({ myConnCount = 0, onLogout, onApply, onBack, onPreview, onProf
               authUser={authUser}
               isAdmin={isAdmin}
               onGoToAdmin={onGoToAdmin}
+              onGoToPayment={onPaymentAccount}
             />
           )}
           {!MODERN && lpAvatar}
@@ -8356,7 +8370,7 @@ async function saveTeacherCompliance(profileId, d) {
 }
 // A calm notice for the teacher's own teaching area. One at a time:
 // missing details, then country not enabled, then payouts not ready.
-function TeacherStatusBanner({ profileId, compliance, onFill, onPayout }) {
+function TeacherStatusBanner({ profileId, compliance, onFill, onPayout, hidePayout }) {
   const [list, setList] = useState(null);
   const [payout, setPayout] = useState(undefined);   // undefined = loading, null = none
   useEffect(() => { let live = true; loadCountries().then((d) => { if (live) setList(d); }).catch(() => {}); return () => { live = false; }; }, []);
@@ -8376,6 +8390,7 @@ function TeacherStatusBanner({ profileId, compliance, onFill, onPayout }) {
     const row = list.find((c) => c.iso2 === compliance.establishment);
     if (!row || row.teacher_status !== "ENABLED") text = "Your country is not currently enabled for teacher payouts on Artium. You can still create your profile. We will notify you when payment activation becomes available.";
     else if (payout === undefined) return null;
+    else if (hidePayout) return null;   // the Payment account page shows its own status card
     else if (!payout || payout.payout_status !== "ready") { text = "Your profile is ready. Complete your professional and payment verification to start receiving paid bookings."; btn = "Set up payouts"; act = onPayout; }
     else return null;
   }
@@ -10808,7 +10823,7 @@ function NotifShell({ onClose, onMarkAll, panelStyle, header, children }) {
   );
 }
 
-function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGoToAdmin, networkFeeds, puck, hireCount = 0, hireIds = [], onGoToConcerts, onGoToComposers, onGoToNews, onGoToPromote, onGoToSession }) {
+function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGoToAdmin, networkFeeds, puck, hireCount = 0, hireIds = [], onGoToConcerts, onGoToComposers, onGoToNews, onGoToPromote, onGoToSession, onGoToPayment }) {
   const [open, setOpen] = React.useState(false);
   const [viewingLearner, setViewingLearner] = React.useState(null);
   const [pending, setPending] = React.useState([]); // filled by the DB loader below
@@ -10871,6 +10886,44 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
   const connAccepted = conn.rows.filter((r) => r.status === "accepted" && r.requester_id === myProfile?.id);
   const [ackConnReq, setAckConnReq] = React.useState(() => readAckIds("artium_ack_connreq_v1"));
   const [seenConnAcc, setSeenConnAcc] = React.useState(() => readAckIds("artium_seen_connacc_v1"));
+  // "Set up your payment account": only for an approved teacher who chose to
+  // teach (the parent passes onGoToPayment only for approved teachers), and only
+  // until payouts are ready. undefined = not read yet, which shows nothing.
+  const [payoutNeeds, setPayoutNeeds] = React.useState(undefined);
+  const [ackPayout, setAckPayout] = React.useState(() => readAckIds("artium_ack_payout_v1"));
+  const payoutWatch = !!(networkFeeds && onGoToPayment && myProfile?.id && myProfile?.teaching?.open);
+  // Shown when payouts aren't ready AND the teacher can act: nothing submitted
+  // yet, or their establishment country is enabled. A submitted profile in a
+  // country that isn't enabled yet has nothing to do, so it stays quiet.
+  const loadPayout = React.useCallback(async () => {
+    if (!payoutWatch) return;
+    try {
+      const acc = await supabase.from("teacher_payout_accounts").select("payout_status").eq("profile_id", myProfile.id).maybeSingle();
+      if (acc.error) return;
+      if (acc.data?.payout_status === "ready") { setPayoutNeeds(false); return; }
+      const prof = await supabase.rpc("my_payout_profile");
+      if (prof.error) return;
+      if (!prof.data || !prof.data.submitted_at) { setPayoutNeeds(true); return; }
+      const [comp, list] = await Promise.all([
+        supabase.from("teacher_compliance").select("establishment_country").eq("profile_id", myProfile.id).maybeSingle(),
+        loadCountries(),
+      ]);
+      if (comp.error) return;
+      const row = list.find((c) => c.iso2 === comp.data?.establishment_country);
+      setPayoutNeeds(!!row && row.teacher_status === "ENABLED");
+    } catch { /* defensive: stay quiet */ }
+  }, [payoutWatch, myProfile?.id]);
+  React.useEffect(() => {
+    if (!payoutWatch) { setPayoutNeeds(undefined); return; }
+    loadPayout();
+    // Not while the tab is hidden; one read as soon as it's visible again.
+    const tick = () => { if (!document.hidden) loadPayout(); };
+    const t = setInterval(tick, 30000);
+    document.addEventListener("visibilitychange", tick);
+    window.addEventListener("artium-payout-change", loadPayout);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", tick); window.removeEventListener("artium-payout-change", loadPayout); };
+  }, [payoutWatch, loadPayout]);
+  const showPayoutNote = payoutWatch && payoutNeeds === true;
   const saveIds = (key, ids, set) => { try { localStorage.setItem(key, JSON.stringify(ids)); } catch { /* private mode */ } set(ids); };
   const ref = React.useRef(null);
 
@@ -10895,6 +10948,7 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
     try { localStorage.setItem("artium_ack_counters_v1", JSON.stringify(counterKeys)); } catch { /* private mode */ }
     setAckCounterKeys(counterKeys);
     saveIds("artium_ack_connreq_v1", connIn.map((r) => r.id), setAckConnReq);
+    if (showPayoutNote) saveIds("artium_ack_payout_v1", ["payout"], setAckPayout);
     if (includePromos) {
       saveIds("artium_seen_connacc_v1", Array.from(new Set([...seenConnAcc, ...connAccepted.map((r) => r.id)])), setSeenConnAcc);
       const promoKeys = myPromoDecisions.map((p) => promoKeyOf(p));
@@ -11037,7 +11091,8 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
   const newCounterCount = counters.filter((c) => !ackCounterKeys.includes(counterKeyOf(c))).length;
   const newConnReq = connIn.filter((r) => !ackConnReq.includes(r.id)).length;
   const newConnAcc = connAccepted.filter((r) => !seenConnAcc.includes(r.id));
-  const feedTotal = newConnReq + newConnAcc.length + newCounterCount + newTeachCount + newHireCount + composerBadgeCount + newsBadgeCount + newPromoDecisions.length + newTrackDecisions.length;
+  const newPayoutNote = showPayoutNote && !ackPayout.includes("payout") ? 1 : 0;
+  const feedTotal = newPayoutNote + newConnReq + newConnAcc.length + newCounterCount + newTeachCount + newHireCount + composerBadgeCount + newsBadgeCount + newPromoDecisions.length + newTrackDecisions.length;
   const totalCount = (networkFeeds ? feedTotal : pending.length + promoPending.length) + partnerNew.length;
 
   // A ~40px tinted tile, its icon, a title over a status line, and a
@@ -11168,6 +11223,20 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
           ))}
           {networkFeeds ? (
             <>
+              {/* Payment account not ready: stays until payouts are, whatever the badge says. */}
+              {showPayoutNote && (
+                <button key="payout-note" className={`tm-nrow${ackPayout.includes("payout") ? "" : " is-unread"}`}
+                  onClick={() => { saveIds("artium_ack_payout_v1", ["payout"], setAckPayout); setOpen(false); onGoToPayment(); }}
+                  style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, textAlign: "left", padding: "13px 16px", border: "none", borderBottom: `1px solid ${C.inkLine}`, background: "transparent", cursor: "pointer", fontFamily: FONT_BODY }}>
+                  <span className="tm-ntile" style={{ width: 40, height: 40, borderRadius: 12, flexShrink: 0, background: "rgba(232,134,46,0.14)", color: AMBER_C, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                    <CreditCard size={18} strokeWidth={2} />
+                  </span>
+                  <span style={{ flex: 1, minWidth: 0 }}>
+                    <p className="tm-ntitle" style={{ margin: 0, fontSize: 15, fontWeight: 600, color: C.ivory, lineHeight: 1.3 }}>You haven't set up your payment account yet.</p>
+                    <p className="tm-nsub" style={{ margin: "2px 0 0", fontSize: 13, color: C.ivoryDim, lineHeight: 1.3 }}>Set it up to receive paid bookings.</p>
+                  </span>
+                </button>
+              )}
               {/* Your own promotion verdicts, newest state per row; a row
                   leaves the panel once clicked or marked read. */}
               {/* Connection requests: answer right here. */}
@@ -13953,14 +14022,17 @@ function teacherPin(student) {
 // they're open to teaching. teacher_payout_accounts may not exist yet if the
 // migration hasn't been run — the status read is defensive about that, and
 // swallows the error rather than showing anything broken.
-function TeachingPayoutsPanel({ profileId }) {
+function TeachingPayoutsPanel({ profileId, onOpenPayment }) {
   const [status, setStatus] = React.useState(null); // null = unknown/none yet
-  const [loading, setLoading] = React.useState(false);
-  const [error, setError] = React.useState("");
   const [checkedReturn, setCheckedReturn] = React.useState(false);
+  // Payment account is for approved teachers only (Settings shows it to no
+  // one else), so the panel stays hidden until the server says approved.
+  const [approved, setApproved] = React.useState(false);
 
   const loadStatus = React.useCallback(async () => {
     if (!profileId) return;
+    const { data: prof } = await supabase.from("profiles").select("approved").eq("id", profileId).maybeSingle();
+    setApproved(prof?.approved === true);
     const { data, error: err } = await supabase
       .from("teacher_payout_accounts")
       .select("stripe_onboarding_status, payout_status")
@@ -13995,52 +14067,24 @@ function TeachingPayoutsPanel({ profileId }) {
     })();
   }, [checkedReturn, loadStatus]);
 
-  async function startOnboarding() {
-    setLoading(true); setError("");
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) throw new Error("Please sign in again.");
-      const base = window.location.origin + window.location.pathname;
-      const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/stripe-connect-onboard`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${session.access_token}` },
-        body: JSON.stringify({ refreshUrl: base + "?payouts=refresh", returnUrl: base + "?payouts=return" }),
-      });
-      const data = await res.json().catch(() => ({}));
-      // Plain words, never the server's raw error text.
-      if (data?.error === "not_eligible") throw new Error("Payouts open once your conservatory verification is approved.");
-      if (!res.ok || !data?.url) throw new Error("Payout setup couldn't start. Please try again.");
-      window.location.href = data.url;
-    } catch (e) {
-      setError(e.message); setLoading(false);
-    }
-  }
-
   const ready = status?.payout_status === "ready";
-  const label = ready ? "Payouts are set up"
-    : status?.stripe_onboarding_status === "in_progress" ? "Finish setting up payouts"
-    : "Set up payouts";
-
+  if (!approved) return null;
   return (
     <div style={{ marginTop: 14, padding: "12px 14px", borderRadius: 10, border: `1px solid ${C.inkLine}`, background: warm("0.05") }}>
       <p style={{ margin: "0 0 8px", fontSize: 12.5, color: C.ivoryDim, lineHeight: 1.5 }}>
-        To be paid for lessons booked through Artium, connect a Stripe account.
+        Payments are set up in Settings → Payment account.
       </p>
-      {!ready && (
-        <button
-          type="button"
-          onClick={startOnboarding}
-          disabled={loading}
-          style={{ fontSize: 12.5, fontWeight: 700, borderRadius: MODERN ? 10 : 999, padding: "7px 15px", border: "none", cursor: loading ? "not-allowed" : "pointer", color: C.brassText, background: BRASS_GRAD, opacity: loading ? 0.7 : 1 }}
-        >
-          {loading ? "Redirecting…" : label}
-        </button>
-      )}
-      {ready && <p style={{ margin: 0, fontSize: 12.5, fontWeight: 600, color: C.brassLabel }}>{label}</p>}
+      {ready
+        ? <p style={{ margin: 0, fontSize: 12.5, fontWeight: 600, color: C.brassLabel }}>Payouts are set up</p>
+        : onOpenPayment && (
+          <button type="button" onClick={onOpenPayment}
+            style={{ fontSize: 12.5, fontWeight: 700, borderRadius: MODERN ? 10 : 999, padding: "7px 15px", border: "none", cursor: "pointer", color: C.brassText, background: BRASS_GRAD }}>
+            Open Payment account
+          </button>
+        )}
       {status && !ready && status.stripe_onboarding_status !== "not_started" && (
         <p style={{ margin: "8px 0 0", fontSize: 12, color: C.ivoryDim }}>Status: {status.payout_status === "pending" ? "Stripe is reviewing your details" : "Not finished yet"}</p>
       )}
-      {error && <p style={{ margin: "8px 0 0", fontSize: 12, color: C.burgundy }}>{error}</p>}
     </div>
   );
 }
@@ -14049,21 +14093,16 @@ function TeachingPayoutsPanel({ profileId }) {
 // A full page for an approved teacher's payout setup. It hosts the same
 // TeachingPayoutsPanel Edit profile → Teaching shows (one piece of logic), with
 // the same "what's missing" banner above it.
-function PaymentAccountPage({ profileId, compliance, onFill }) {
-  // No onPayout here: the payout panel sits right under the banner, so a
-  // second "Set up payouts" button would only repeat it.
+function PaymentAccountPage({ profileId, compliance, onFill, authEmail, onDone, onProfileSaved }) {
+  const [countries, setCountries] = useState(null);
+  useEffect(() => { let live = true; loadCountries().then((d) => { if (live) setCountries(d); }).catch(() => {}); return () => { live = false; }; }, []);
+  // What the payout screens borrow from here (they live in their own files).
+  const deps = { countryLabel, normalizePhone, validPhone, fontFamily: FONT_BODY, lang: currentLanguage() };
   return (
     <main style={{ maxWidth: 560, margin: "0 auto", padding: "22px 16px 96px", color: C.inkText }}>
-      <h1 style={{ fontFamily: FONT_DISPLAY, fontSize: 26, fontWeight: 600, lineHeight: 1.15, margin: "0 0 10px", color: C.inkText }}>Payment account</h1>
-      <p style={{ margin: "0 0 18px", fontFamily: FONT_BODY, fontSize: 14.5, lineHeight: 1.6, color: C.ivoryDim }}>
-        Get paid for lessons booked on Artium. Your bank details are entered securely with Stripe, our payment provider — Artium never sees or stores them.
-      </p>
-      <TeacherStatusBanner profileId={profileId} compliance={compliance} onFill={onFill} />
-      <section style={{ padding: "4px 16px 16px", borderRadius: MODERN ? 16 : 12, background: "#FFFFFF", border: `1px solid ${C.inkLine}`, boxShadow: MODERN ? "0 1px 2px rgba(0,0,0,.04)" : "none" }}>
-        <div id="payment-payouts"><TeachingPayoutsPanel profileId={profileId} /></div>
-      </section>
-      {/* NEXT: the step-by-step payment account screens go here, below the
-          existing payout panel. */}
+      <TeacherStatusBanner profileId={profileId} compliance={compliance} onFill={onFill} hidePayout />
+      <PayoutSection profileId={profileId} compliance={compliance} authEmail={authEmail} countries={countries} deps={deps}
+        onDone={onDone} onEditWhere={onFill} onProfileSaved={onProfileSaved} />
     </main>
   );
 }
@@ -14337,11 +14376,12 @@ function StepTeaching({ draft, update, editing }) {
   const live = effCompliance(compOf(draft));
   const liveOk = !!(live.residence && live.establishment && live.taxResidence && validPhone(compOf(draft).phone));
   const bannerComp = liveOk ? { ...live, phone: normalizePhone(compOf(draft).phone), loaded: true } : draft.savedCompliance;
+  const openPaymentAccount = () => { try { window.dispatchEvent(new Event("artium-open-payment")); } catch { /* old browser */ } };
   const goTo = (id) => () => { const el = document.getElementById(id); if (el) el.scrollIntoView({ behavior: "smooth", block: "center" }); };
   return (
     <div>
       {editing && draft.id && t.open && (
-        <TeacherStatusBanner profileId={draft.id} compliance={bannerComp} onFill={goTo("teacher-where-you-work")} onPayout={goTo("teacher-payouts")} />
+        <TeacherStatusBanner profileId={draft.id} compliance={bannerComp} onFill={goTo("teacher-where-you-work")} onPayout={openPaymentAccount} />
       )}
       <p className="text-sm mb-6" style={{ color: C.ivoryDim, lineHeight: 1.6 }}>
         Artium also connects piano enthusiasts with conservatory students who teach.
@@ -14395,9 +14435,14 @@ function StepTeaching({ draft, update, editing }) {
             </p>
           </Field>
           <ComplianceSection draft={draft} update={update} editing={editing} />
+          {!editing && (
+            <p role="note" style={{ margin: "4px 0 16px", padding: "11px 13px", borderRadius: 10, background: warm("0.05"), border: `1px solid ${C.inkLine}`, fontSize: 13, lineHeight: 1.55, color: C.ivoryDim }}>
+              To be paid for lessons, you'll set up your payment account in Settings → Payment account once your profile is approved.
+            </p>
+          )}
           {/* Only once there's a real profile row to attach a Stripe account
               to — during initial signup draft.id doesn't exist yet. */}
-          {editing && draft.id && <div id="teacher-payouts"><TeachingPayoutsPanel profileId={draft.id} /></div>}
+          {editing && draft.id && <div id="teacher-payouts"><TeachingPayoutsPanel profileId={draft.id} onOpenPayment={openPaymentAccount} /></div>}
         </>
       )}
     </div>

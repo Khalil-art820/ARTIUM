@@ -33,6 +33,50 @@ function isAllowedUrl(url: string) {
   }
 }
 
+// Establishment countries where Stripe supports cross-border payouts for this
+// flow: EU27 plus IS, LI, NO, GB, CH, CA, US.
+const PAYOUT_COUNTRIES = new Set([
+  "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "HU", "IE",
+  "IT", "LV", "LT", "LU", "MT", "NL", "PL", "PT", "RO", "SK", "SI", "ES", "SE",
+  "IS", "LI", "NO", "GB", "CH", "CA", "US",
+]);
+
+// individual and sole_trader are both a natural person to Stripe.
+function businessTypeFor(legalStatus: string): "individual" | "company" | "non_profit" {
+  if (legalStatus === "company") return "company";
+  if (legalStatus === "association") return "non_profit";
+  return "individual";
+}
+
+// What Stripe lets us pre-fill, from the teacher's saved payout profile.
+// Names and the IBAN are collected by Stripe itself; Artium never sees the
+// bank account.
+function prefillFor(p: any, phone?: string | null) {
+  const address = {
+    line1: p.address_line1,
+    line2: p.address_line2 || undefined,
+    postal_code: p.postal_code,
+    city: p.city,
+    country: p.address_country,
+  };
+  if (p.legal_status === "company" || p.legal_status === "association") {
+    return {
+      company: { name: p.company_name || undefined, address, phone: phone || undefined },
+    };
+  }
+  const [year, month, day] = String(p.birth_date).split("-").map(Number);
+  return {
+    individual: {
+      first_name: p.legal_first_name,
+      last_name: p.legal_last_name,
+      dob: { day, month, year },
+      address,
+      email: p.payout_email || undefined,
+      phone: phone || undefined,
+    },
+  };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: CORS });
@@ -61,10 +105,19 @@ Deno.serve(async (req) => {
     Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
   );
 
+  const fail = (error: string, status: number) =>
+    new Response(JSON.stringify({ error }), { status, headers: { ...CORS, "Content-Type": "application/json" } });
+
   try {
-    const { refreshUrl, returnUrl } = await req.json();
-    if (!isAllowedUrl(refreshUrl) || !isAllowedUrl(returnUrl)) {
-      return new Response(JSON.stringify({ error: "Invalid redirect URL" }), { status: 400, headers: { ...CORS, "Content-Type": "application/json" } });
+    const body = await req.json().catch(() => ({}));
+    // Two entry points. {mode:'embedded'} is the Payment account page: it
+    // returns a client secret for Stripe's embedded onboarding and needs a
+    // submitted payout profile. {refreshUrl, returnUrl} is the older hosted
+    // link, kept so the Edit profile panel keeps working.
+    const embedded = body?.mode === "embedded";
+    const { refreshUrl, returnUrl } = body ?? {};
+    if (!embedded && (!isAllowedUrl(refreshUrl) || !isAllowedUrl(returnUrl))) {
+      return fail("Invalid redirect URL", 400);
     }
 
     const { data: profile, error: profileError } = await adminClient
@@ -72,19 +125,29 @@ Deno.serve(async (req) => {
       .select("id, name, conservatory_email, role, approved")
       .eq("id", user.id)
       .single();
-    if (profileError || !profile) {
-      return new Response(JSON.stringify({ error: "No profile found for this account" }), { status: 404, headers: { ...CORS, "Content-Type": "application/json" } });
-    }
+    if (profileError || !profile) return fail("No profile found for this account", 404);
     // Only an approved teacher (role 'student') may open a Stripe account;
     // learners and accounts still awaiting approval must not create one.
-    if (profile.role !== "student" || profile.approved !== true) {
-      return new Response(JSON.stringify({ error: "not_eligible" }), { status: 403, headers: { ...CORS, "Content-Type": "application/json" } });
-    }
+    if (profile.role !== "student" || profile.approved !== true) return fail("not_eligible", 403);
+
     const { data: priv } = await adminClient
       .from("profile_private")
-      .select("conservatory_email")
+      .select("conservatory_email, phone")
       .eq("id", user.id)
       .maybeSingle();
+
+    const { data: payoutProfile } = await adminClient
+      .from("teacher_payout_profile")
+      .select("*")
+      .eq("profile_id", user.id)
+      .maybeSingle();
+
+    const { data: compliance } = await adminClient
+      .from("teacher_compliance")
+      .select("establishment_country")
+      .eq("profile_id", user.id)
+      .maybeSingle();
+    const establishment: string | null = compliance?.establishment_country ?? null;
 
     const { data: existing } = await adminClient
       .from("teacher_payout_accounts")
@@ -92,17 +155,79 @@ Deno.serve(async (req) => {
       .eq("profile_id", user.id)
       .maybeSingle();
 
+    // "Profile complete" is a submitted payout profile AND tax identifiers
+    // consistent with the status: a TIN (or "my country issues none"), except
+    // French companies and associations, which are identified by their SIRET.
+    let profileComplete = false;
+    if (payoutProfile?.submitted_at) {
+      const { data: tax } = await adminClient
+        .from("teacher_tax_ids")
+        .select("tin_cipher, no_tin_issued, siret_cipher")
+        .eq("profile_id", user.id)
+        .maybeSingle();
+      const frEntity = establishment === "FR"
+        && (payoutProfile.legal_status === "company" || payoutProfile.legal_status === "association");
+      profileComplete = !!tax && (frEntity ? !!tax.siret_cipher : (!!tax.tin_cipher || tax.no_tin_issued === true));
+    }
+    // Nobody reaches Stripe onboarding without the DAC7 data and the
+    // certification: embedded always, the legacy link when it would create a
+    // new account. An existing account keeps getting its link.
+    if ((embedded || !existing?.stripe_account_id) && !profileComplete) return fail("profile_incomplete", 409);
+
+    // The country gate. Embedded mode always applies it. The legacy mode
+    // applies it whenever it would create an account; an existing account may
+    // still get a link so French accounts keep working (M2 below still holds).
+    if (embedded || !existing?.stripe_account_id) {
+      if (!establishment) return fail("where_you_work_missing", 409);
+      // The allowlist is the server's own: even if the countries table says
+      // ENABLED, a country Stripe can't pay out to cross-border is refused.
+      const { data: country } = await adminClient
+        .from("countries")
+        .select("teacher_status")
+        .eq("iso2", establishment)
+        .maybeSingle();
+      if (country?.teacher_status !== "ENABLED" || !PAYOUT_COUNTRIES.has(establishment)) {
+        return fail("country_not_enabled", 409);
+      }
+    }
+
+    // Prefill and business type come from the profile when one is complete.
+    const useProfile = profileComplete;
     let accountId = existing?.stripe_account_id;
 
     if (!accountId) {
-      // TODO(stage 4): set country, service agreement, capabilities and
-      // business type explicitly — see docs/international-teacher-onboarding-plan.md
-      // §2 and §5. Until then Stripe defaults the account to the platform's country.
-      const account = await stripe.accounts.create({
+      const params: Stripe.AccountCreateParams = {
         type: "express",
-        email: priv?.conservatory_email || profile.conservatory_email || undefined,
+        country: establishment!,
+        email: (useProfile && payoutProfile.payout_email) || priv?.conservatory_email || profile.conservatory_email || undefined,
         metadata: { profile_id: user.id },
-      });
+        // Normal (full) service agreement everywhere, as before: destination
+        // charges without on_behalf_of, and cross-border payouts, need it.
+        // Never set a "recipient" agreement: it can't be changed afterwards.
+        capabilities: { card_payments: { requested: true }, transfers: { requested: true } },
+      };
+      if (useProfile) {
+        params.business_type = businessTypeFor(payoutProfile.legal_status);
+        params.business_profile = {
+          mcc: "8299",
+          product_description: "Private music lessons booked through Artium",
+        };
+        Object.assign(params, prefillFor(payoutProfile, priv?.phone));
+      }
+      // The key makes a double click (or a retry after a failed save of the
+      // row below) return the same account instead of creating a second one.
+      const idempotencyKey = "connect-acct-" + user.id;
+      let account: Stripe.Account;
+      try {
+        account = await stripe.accounts.create(params, { idempotencyKey });
+      } catch (err) {
+        // Some countries don't accept 'non_profit': fall back once to
+        // 'company' (a different key, as the parameters differ).
+        if (params.business_type !== "non_profit") throw err;
+        console.error("stripe-connect-onboard non_profit refused, retrying as company", err?.message);
+        params.business_type = "company";
+        account = await stripe.accounts.create(params, { idempotencyKey: idempotencyKey + "-company" });
+      }
       accountId = account.id;
 
       const { error: upsertError } = await adminClient
@@ -115,13 +240,41 @@ Deno.serve(async (req) => {
         });
       if (upsertError) {
         console.error("stripe-connect-onboard upsert failed", upsertError.message);
-        return new Response(JSON.stringify({ error: "server_error" }), { status: 500, headers: { ...CORS, "Content-Type": "application/json" } });
+        return fail("server_error", 500);
       }
     } else {
+      // An account's country can't change. If the teacher's establishment
+      // country no longer matches it (an old account created without a
+      // country, or a changed profile), no session and no link: the account
+      // has to be recreated by hand. Accounts created before this change
+      // defaulted to the platform country (FR).
+      if (establishment) {
+        const account = await stripe.accounts.retrieve(accountId);
+        if (account.country !== establishment) return fail("account_country_mismatch", 409);
+      }
+
       await adminClient
         .from("teacher_payout_accounts")
         .update({ stripe_onboarding_status: "in_progress", updated_at: new Date().toISOString() })
         .eq("profile_id", user.id);
+      // No prefill on an existing account: Stripe refuses most changes once
+      // data is submitted, and the teacher completes the rest in onboarding.
+    }
+
+    if (embedded) {
+      // Never cached: a session secret is single use and short lived.
+      const session = await stripe.accountSessions.create({
+        account: accountId,
+        components: {
+          account_onboarding: {
+            enabled: true,
+            features: { external_account_collection: true },
+          },
+        },
+      });
+      return new Response(JSON.stringify({ client_secret: session.client_secret }), {
+        headers: { ...CORS, "Content-Type": "application/json" },
+      });
     }
 
     const accountLink = await stripe.accountLinks.create({
@@ -136,9 +289,6 @@ Deno.serve(async (req) => {
     });
   } catch (err) {
     console.error("stripe-connect-onboard failed", err?.message);
-    return new Response(JSON.stringify({ error: "server_error" }), {
-      status: 500,
-      headers: { ...CORS, "Content-Type": "application/json" },
-    });
+    return fail("server_error", 500);
   }
 });

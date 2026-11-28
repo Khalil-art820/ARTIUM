@@ -308,14 +308,27 @@ Deno.serve(async (req) => {
           : account.requirements?.disabled_reason ? "disabled"
           : account.details_submitted ? "pending"
           : "none";
+        // Same fields stripe-connect-status keeps. Note: this endpoint is
+        // platform-scoped today, so account.updated for connected accounts may
+        // only arrive once a connected-accounts destination is added in the
+        // Stripe Dashboard; until then stripe-connect-status does the work.
+        const update: Record<string, unknown> = {
+          stripe_onboarding_status: onboarding,
+          payout_status: payout,
+          country: account.country || null,
+          requirements_due: account.requirements?.currently_due ?? [],
+          updated_at: new Date().toISOString(),
+        };
+        // external_accounts may be absent from the event; then leave the
+        // stored bank details alone.
+        if (account.external_accounts?.data) {
+          const bank = account.external_accounts.data.find((x: any) => x.object === "bank_account") as any;
+          update.payout_method_last4 = bank?.last4 ?? null;
+          update.payout_method_bank = bank?.bank_name ?? null;
+        }
         await adminClient
           .from("teacher_payout_accounts")
-          .update({
-            stripe_onboarding_status: onboarding,
-            payout_status: payout,
-            country: account.country || null,
-            updated_at: new Date().toISOString(),
-          })
+          .update(update)
           .eq("stripe_account_id", account.id);
         break;
       }

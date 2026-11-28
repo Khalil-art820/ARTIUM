@@ -60,7 +60,8 @@ Deno.serve(async (req) => {
       .maybeSingle();
 
     if (rowError) {
-      return new Response(JSON.stringify({ error: rowError.message }), { status: 500, headers: { ...CORS, "Content-Type": "application/json" } });
+      console.error("stripe-connect-status read failed", rowError.message);
+      return new Response(JSON.stringify({ error: "server_error" }), { status: 500, headers: { ...CORS, "Content-Type": "application/json" } });
     }
     if (!row?.stripe_account_id) {
       return new Response(JSON.stringify({ status: null }), { headers: { ...CORS, "Content-Type": "application/json" } });
@@ -74,12 +75,19 @@ Deno.serve(async (req) => {
       : "";
     const legalName = account.business_profile?.name || individualName || row.legal_name;
 
+    // Bank name and last 4 as Stripe reports them (never the IBAN), and what
+    // Stripe still needs from the teacher.
+    const bank = account.external_accounts?.data?.find((x: any) => x.object === "bank_account") as any;
+
     const update = {
       stripe_onboarding_status: onboarding,
       payout_status: payout,
       country: account.country || row.country,
       legal_name: legalName || null,
       professional_status: account.business_type || row.professional_status,
+      payout_method_last4: bank?.last4 ?? null,
+      payout_method_bank: bank?.bank_name ?? null,
+      requirements_due: account.requirements?.currently_due ?? [],
       updated_at: new Date().toISOString(),
     };
 
@@ -91,14 +99,16 @@ Deno.serve(async (req) => {
       .single();
 
     if (updateError) {
-      return new Response(JSON.stringify({ error: updateError.message }), { status: 500, headers: { ...CORS, "Content-Type": "application/json" } });
+      console.error("stripe-connect-status update failed", updateError.message);
+      return new Response(JSON.stringify({ error: "server_error" }), { status: 500, headers: { ...CORS, "Content-Type": "application/json" } });
     }
 
     return new Response(JSON.stringify({ status: updated }), {
       headers: { ...CORS, "Content-Type": "application/json" },
     });
   } catch (err) {
-    return new Response(JSON.stringify({ error: err.message }), {
+    console.error("stripe-connect-status failed", err?.message);
+    return new Response(JSON.stringify({ error: "server_error" }), {
       status: 500,
       headers: { ...CORS, "Content-Type": "application/json" },
     });

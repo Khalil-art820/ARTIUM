@@ -9,6 +9,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@stripe/connect-js": "^3.5.1",
+    "@stripe/react-connect-js": "^3.5.2",
     "@supabase/supabase-js": "^2.108.2",
     "leaflet": "^1.9.4",
     "lucide-react": "^0.453.0",
