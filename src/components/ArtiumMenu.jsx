@@ -46,7 +46,7 @@ const Svg = ({ children, size = 22, sw = 2 }) => (
     strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{children}</svg>
 );
 
-function Settings({ onProfile, onLegal, close }) {
+function Settings({ onProfile, onPaymentAccount, onLegal, close }) {
   const [lang, setLang] = useLang();
   return (
     <div className="am-settings">
@@ -59,11 +59,17 @@ function Settings({ onProfile, onLegal, close }) {
           </button>
         ))}
       </div>
-      {(onProfile || onLegal) && <p className="am-sub">Account &amp; policies</p>}
+      {(onProfile || onPaymentAccount || onLegal) && <p className="am-sub">Account &amp; policies</p>}
       {onProfile && (
         <button type="button" className="am-link" onClick={() => { close(); onProfile(); }}>
           <Svg size={20} sw={1.7}><circle cx="12" cy="8" r="3.6" /><path d="M4.8 20c.9-3.6 3.6-5.6 7.2-5.6s6.3 2 7.2 5.6" /></Svg>
           <span>Edit my profile</span>
+        </button>
+      )}
+      {onPaymentAccount && (
+        <button type="button" className="am-link" onClick={() => { close(); onPaymentAccount(); }}>
+          <Svg size={20} sw={1.7}><rect x="3" y="5.5" width="18" height="13" rx="2.4" /><path d="M3 10h18M6.8 15h3.2" /></Svg>
+          <span>Payment account</span>
         </button>
       )}
       {onLegal && (
@@ -126,7 +132,7 @@ const SECTIONS = [
   },
 ];
 
-function Drawer({ onClose, onProfile, onLogout, onLegal }) {
+function Drawer({ onClose, onProfile, onPaymentAccount, onLogout, onLegal }) {
   const [openK, setOpenK] = React.useState(null);
   React.useEffect(() => {
     const esc = (e) => { if (e.key === "Escape") onClose(); };
@@ -167,7 +173,7 @@ function Drawer({ onClose, onProfile, onLogout, onLegal }) {
                 <span>{label}</span>
                 <Svg size={20} sw={2}><path d={openK === k ? "M6 15l6-6 6 6" : "M6 9l6 6 6-6"} /></Svg>
               </button>
-              {openK === k && <div className="am-body">{body({ onProfile, onLegal, close: onClose })}</div>}
+              {openK === k && <div className="am-body">{body({ onProfile, onPaymentAccount, onLegal, close: onClose })}</div>}
             </section>
           ))}
         </div>
@@ -196,7 +202,7 @@ function BurgerLines() {
 // The button that sits where the avatar used to, and the panel it opens.
 // legalSheet: the app's TermsSheet component ({ doc, onClose }), passed in so
 // this file doesn't depend on App.
-export default function ArtiumMenu({ onProfile, onLogout, legalSheet: LegalSheet, className = "" }) {
+export default function ArtiumMenu({ onProfile, onPaymentAccount, onLogout, legalSheet: LegalSheet, className = "" }) {
   const [open, setOpen] = React.useState(false);
   const [legal, setLegal] = React.useState(null);
   const close = React.useCallback(() => setOpen(false), []);
@@ -206,7 +212,7 @@ export default function ArtiumMenu({ onProfile, onLogout, legalSheet: LegalSheet
         <BurgerLines />
       </button>
       {open && (
-        <Drawer onClose={close} onProfile={onProfile} onLogout={onLogout}
+        <Drawer onClose={close} onProfile={onProfile} onPaymentAccount={onPaymentAccount} onLogout={onLogout}
           onLegal={LegalSheet ? (doc) => { setOpen(false); setLegal(doc); } : null} />
       )}
       {legal && LegalSheet && <LegalSheet doc={legal} onClose={() => setLegal(null)} />}

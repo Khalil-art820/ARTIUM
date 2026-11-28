@@ -3473,6 +3473,48 @@ export default function App() {
     setAppTabPersist("profile");
     setSelectedStudentId(null);
   }
+  // Settings → Payment account: only an approved teacher (role 'student',
+  // approved === true on the profiles row the server sent — the same test
+  // stripe-connect-onboard applies) is ever offered it.
+  const isApprovedTeacher = authProfile?.role === "student" && authProfile?.approved === true;
+  const paymentReturn = useRef(null);
+  function goToPaymentAccount() {
+    if (!myProfile || !isApprovedTeacher) return;
+    if (!(screen === "app" && appTab === "payment")) paymentReturn.current = { screen, tab: appTab };
+    setScreen("app");
+    setAppTab("payment");   // not persisted: a reload returns to the tab the teacher was on
+    setSelectedStudentId(null);
+  }
+  function backFromPaymentAccount() {
+    const r = paymentReturn.current;
+    paymentReturn.current = null;
+    setAppTabPersist(r && r.tab && r.tab !== "payment" ? r.tab : "map");
+    if (r && r.screen !== "app") setScreen(r.screen);
+  }
+  // Coming back from Stripe (?payouts=return|refresh): open the Payment account
+  // page so TeachingPayoutsPanel mounts and refreshes, then drop the param from
+  // the URL without a reload. The panel reads the param when it mounts (child
+  // effects run before this one), so clearing it afterwards is safe.
+  const payoutsPending = useRef(typeof window !== "undefined" && ["return", "refresh"].includes(new URLSearchParams(window.location.search).get("payouts")));
+  useEffect(() => {
+    if (!payoutsPending.current || authLoading) return;
+    const clear = () => {
+      payoutsPending.current = false;
+      try { const u = new URL(window.location.href); u.searchParams.delete("payouts"); window.history.replaceState(window.history.state, "", u.pathname + u.search + u.hash); } catch { /* old browser */ }
+    };
+    if (!authUser) { clear(); return; }
+    if (!authProfile) return;
+    if (!isApprovedTeacher) { clear(); return; }
+    if (!myProfile) return;
+    if (screen === "app" && appTab === "payment") { clear(); return; }
+    if (!paymentReturn.current) paymentReturn.current = { screen, tab: appTab };
+    setScreen("app");
+    setAppTab("payment");
+  }, [authLoading, authUser, authProfile, myProfile, screen, appTab, isApprovedTeacher]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Belt and braces: the page never stays open for anyone else.
+  useEffect(() => {
+    if (appTab === "payment" && !authLoading && authProfile && !isApprovedTeacher) setAppTab("map");
+  }, [appTab, authLoading, authProfile, isApprovedTeacher]);
   function backFromMyProfile() {
     const r = profileReturn.current;
     profileReturn.current = null;
@@ -5511,7 +5553,7 @@ export default function App() {
           isAdmin={isAdmin}
           onGoToAdmin={() => { setScreen("app"); setAppTabPersist("admin"); }}
         />
-      ) : null} memberChips={deckFaces} featuredMembers={gateFeatured} legalSheet={TermsSheet} connCount={myProfile ? myConnCount : learnerProfile ? Object.values(teachRequests || {}).filter((st) => st === "accepted").length : 0} onAvatar={myProfile ? goToProfile : (learnerProfile ? () => { setLearnerStartTab("profile"); setScreen("learnerMap"); } : undefined)} onLogout={async () => {
+      ) : null} memberChips={deckFaces} featuredMembers={gateFeatured} legalSheet={TermsSheet} connCount={myProfile ? myConnCount : learnerProfile ? Object.values(teachRequests || {}).filter((st) => st === "accepted").length : 0} onAvatar={myProfile ? goToProfile : (learnerProfile ? () => { setLearnerStartTab("profile"); setScreen("learnerMap"); } : undefined)} onPaymentAccount={myProfile && isApprovedTeacher ? goToPaymentAccount : undefined} onLogout={async () => {
         // Logging out re-arms the gate tour: the next login meets the
         // card-by-card introduction again, per the user's request.
         try { localStorage.removeItem("artium_gate_tour_v1"); } catch { /* private mode */ }
@@ -5542,6 +5584,7 @@ export default function App() {
       {view === "composers" && <WallOfComposers onBack={backToEntry} modern={MODERN} avatarNode={
         <ArtiumMenu legalSheet={TermsSheet}
           onProfile={myProfile ? goToProfile : learnerProfile ? () => { setLearnerStartTab("profile"); setScreen("learnerMap"); } : undefined}
+          onPaymentAccount={myProfile && isApprovedTeacher ? goToPaymentAccount : undefined}
           onLogout={myProfile ? handleLogout : learnerProfile ? learnerLogout : undefined} />
       } />}
       {view === "learnerSignup" && <LearnerSignup onSubmit={submitLearner} onBack={backToEntry} authUser={authUser} error={authError} initial={learnerRetry && learnerRetry._uid === authUser?.id ? learnerRetry : null} />}
@@ -5596,7 +5639,7 @@ export default function App() {
         />
       )}
 
-      {view === "landing" && <Landing myConnCount={myConnCount} onLogout={authUser ? handleLogout : undefined} onApply={pianistEntry ? () => { setAuthError(""); setScreen("hirerSignup"); } : startApply} onBack={backToEntry} onPreview={startPreview} onProfile={goToProfile} onLogin={startLogin} myProfile={myProfile} studentLoggedOut={studentLoggedOut} musicOn={musicPlaying} onMusicToggle={toggleMusic} error={authError} onGoToLessonRoom={() => { setScreen("app"); setAppTabPersist("lessons"); }} onGoToSession={goToTeacherSession} onGoToPromote={(kind) => { setScreen("app"); setAppTabPersist("promote"); setPromoteFocus({ kind: kind || null, at: Date.now() }); }} studentsByCons={studentsByCons} avatarPhotoUrl={accountPhotoUrl} avatarName={accountName} hireCount={pianistAttentionCount} hireIds={pianistAttentionIds} onGoToConcerts={() => { setScreen("app"); setAppTabPersist("concerts"); }} onGoToComposers={() => setScreen("composers")} authUser={authUser} isAdmin={isAdmin} onGoToAdmin={() => { setScreen("app"); setAppTabPersist("admin"); }} />}
+      {view === "landing" && <Landing myConnCount={myConnCount} onLogout={authUser ? handleLogout : undefined} onApply={pianistEntry ? () => { setAuthError(""); setScreen("hirerSignup"); } : startApply} onBack={backToEntry} onPreview={startPreview} onProfile={goToProfile} onPaymentAccount={myProfile && isApprovedTeacher ? goToPaymentAccount : undefined} onLogin={startLogin} myProfile={myProfile} studentLoggedOut={studentLoggedOut} musicOn={musicPlaying} onMusicToggle={toggleMusic} error={authError} onGoToLessonRoom={() => { setScreen("app"); setAppTabPersist("lessons"); }} onGoToSession={goToTeacherSession} onGoToPromote={(kind) => { setScreen("app"); setAppTabPersist("promote"); setPromoteFocus({ kind: kind || null, at: Date.now() }); }} studentsByCons={studentsByCons} avatarPhotoUrl={accountPhotoUrl} avatarName={accountName} hireCount={pianistAttentionCount} hireIds={pianistAttentionIds} onGoToConcerts={() => { setScreen("app"); setAppTabPersist("concerts"); }} onGoToComposers={() => setScreen("composers")} authUser={authUser} isAdmin={isAdmin} onGoToAdmin={() => { setScreen("app"); setAppTabPersist("admin"); }} />}
       {view === "landing" && (
         <BottomTabs
           modern={MODERN}
@@ -5674,7 +5717,7 @@ export default function App() {
           // Modern: your avatar sits where the brand icon was, before the
           // wordmark; the right side keeps count, play and bell.
           // The menu leads the bar; your profile is on the member counter.
-          const netAvatar = <ArtiumMenu onProfile={myProfile ? goToProfile : undefined} onLogout={handleLogout} legalSheet={TermsSheet} />;
+          const netAvatar = <ArtiumMenu onProfile={myProfile ? goToProfile : undefined} onPaymentAccount={myProfile && isApprovedTeacher ? goToPaymentAccount : undefined} onLogout={handleLogout} legalSheet={TermsSheet} />;
           const netHeaderWith = (onBackFn) => (
             <header className="artium-net-bar">
               {onBackFn && (
@@ -5764,6 +5807,7 @@ export default function App() {
             appTab === "lessons" ? () => setAppTabPersist("map") :
             appTab === "promote" ? () => setAppTabPersist("map") :
             appTab === "admin" ? () => setAppTabPersist("map") :
+            appTab === "payment" ? backFromPaymentAccount :
             () => setScreen("landing")
           }
           backLabel={null}
@@ -5958,6 +6002,13 @@ export default function App() {
                 setScreen("entry");
                 setAppTabPersist("map");
               }} onBack={() => setAppTabPersist("map")} />
+            </>
+          )}
+          {appTab === "payment" && !selectedStudentId && myProfile && isApprovedTeacher && (
+            <>
+              {netHeaderWith(backFromPaymentAccount)}
+              <PaymentAccountPage profileId={myProfile.id} compliance={myCompliance}
+                onFill={() => editProfileAt("teacher-where-you-work")} />
             </>
           )}
           {appTab === "promote" && !selectedStudentId && myProfile && (
@@ -6317,7 +6368,7 @@ const IconMegaphone = (p) => (
   </IconBox>
 );
 
-function Landing({ myConnCount = 0, onLogout, onApply, onBack, onPreview, onProfile, onLogin, myProfile, studentLoggedOut, musicOn, onMusicToggle, error, onGoToPromote, onGoToLessonRoom, onGoToSession, studentsByCons, hireCount = 0, hireIds = [], onGoToConcerts, onGoToComposers, authUser, isAdmin, onGoToAdmin, avatarPhotoUrl, avatarName }) {
+function Landing({ myConnCount = 0, onLogout, onApply, onBack, onPreview, onProfile, onPaymentAccount, onLogin, myProfile, studentLoggedOut, musicOn, onMusicToggle, error, onGoToPromote, onGoToLessonRoom, onGoToSession, studentsByCons, hireCount = 0, hireIds = [], onGoToConcerts, onGoToComposers, authUser, isAdmin, onGoToAdmin, avatarPhotoUrl, avatarName }) {
   const memberCount = Object.values(studentsByCons).flat().length;
   const steps = [
     { n: "1", t: "Build your profile", Icon: IconProfileDoc,
@@ -6338,7 +6389,7 @@ function Landing({ myConnCount = 0, onLogout, onApply, onBack, onPreview, onProf
   // or initials off whatever name is known yet. Modern: drawn before the
   // wordmark instead of at the far right.
   // The menu leads the bar; your profile is on the member counter.
-  const lpAvatar = <ArtiumMenu onProfile={myProfile ? onProfile : undefined} onLogout={onLogout} legalSheet={TermsSheet} />;
+  const lpAvatar = <ArtiumMenu onProfile={myProfile ? onProfile : undefined} onPaymentAccount={myProfile ? onPaymentAccount : undefined} onLogout={onLogout} legalSheet={TermsSheet} />;
   return (
     // Re-skinned into the gate's current light theme (grey ground, ink/gold,
     // Playfair + Jost) — this used to be "the gate's world, continued" in the
@@ -13991,6 +14042,29 @@ function TeachingPayoutsPanel({ profileId }) {
       )}
       {error && <p style={{ margin: "8px 0 0", fontSize: 12, color: C.burgundy }}>{error}</p>}
     </div>
+  );
+}
+
+/* ---- Settings → Payment account ---- */
+// A full page for an approved teacher's payout setup. It hosts the same
+// TeachingPayoutsPanel Edit profile → Teaching shows (one piece of logic), with
+// the same "what's missing" banner above it.
+function PaymentAccountPage({ profileId, compliance, onFill }) {
+  // No onPayout here: the payout panel sits right under the banner, so a
+  // second "Set up payouts" button would only repeat it.
+  return (
+    <main style={{ maxWidth: 560, margin: "0 auto", padding: "22px 16px 96px", color: C.inkText }}>
+      <h1 style={{ fontFamily: FONT_DISPLAY, fontSize: 26, fontWeight: 600, lineHeight: 1.15, margin: "0 0 10px", color: C.inkText }}>Payment account</h1>
+      <p style={{ margin: "0 0 18px", fontFamily: FONT_BODY, fontSize: 14.5, lineHeight: 1.6, color: C.ivoryDim }}>
+        Get paid for lessons booked on Artium. Your bank details are entered securely with Stripe, our payment provider — Artium never sees or stores them.
+      </p>
+      <TeacherStatusBanner profileId={profileId} compliance={compliance} onFill={onFill} />
+      <section style={{ padding: "4px 16px 16px", borderRadius: MODERN ? 16 : 12, background: "#FFFFFF", border: `1px solid ${C.inkLine}`, boxShadow: MODERN ? "0 1px 2px rgba(0,0,0,.04)" : "none" }}>
+        <div id="payment-payouts"><TeachingPayoutsPanel profileId={profileId} /></div>
+      </section>
+      {/* NEXT: the step-by-step payment account screens go here, below the
+          existing payout panel. */}
+    </main>
   );
 }
 

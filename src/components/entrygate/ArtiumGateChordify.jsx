@@ -283,7 +283,7 @@ function CardFan({ active, onActive, cards = FAN_CARDS }) {
 export default function ArtiumGateChordify({
   onLearner, onStudent, onPianist, onComposers, onNews,
   learnerProfile, studentLoggedIn, welcomeName, musicOn, onMusicToggle, memberCount,
-  avatarPhotoUrl, avatarName, onAvatar, onLogout, memberChips, bellSlot, avatarNode, featuredMembers, legalSheet, connCount = 0,
+  avatarPhotoUrl, avatarName, onAvatar, onPaymentAccount, onLogout, memberChips, bellSlot, avatarNode, featuredMembers, legalSheet, connCount = 0,
 }) {
   React.useEffect(() => {
     const id = "cgate-font";
@@ -324,7 +324,7 @@ export default function ArtiumGateChordify({
           <div className="cg-brand">
           {/* The menu leads the bar, before the wordmark (your profile is
               on the member counter now). */}
-          <ArtiumMenu onProfile={onAvatar} onLogout={onLogout} legalSheet={legalSheet} />
+          <ArtiumMenu onProfile={onAvatar} onPaymentAccount={onPaymentAccount} onLogout={onLogout} legalSheet={legalSheet} />
           <div className="cg-word" aria-label="ARTIUM">
             {/* The house wordmark, kept from the original gate: Jost caps,
                 wide tracking, and the crossbar-less A drawn as a glyph. */}
