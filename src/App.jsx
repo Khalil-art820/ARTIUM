@@ -81,6 +81,7 @@ import ArtiumMark from "./components/ArtiumMark.jsx";
 import DirectMessages, { Thread as DmThread } from "./components/chat/DirectMessages.jsx";
 import { setLanguage, currentLanguage } from "./i18n/runtime.js";
 import PayoutSection from "./components/payout/PayoutSection.jsx";
+import { EligibleCountries, eligibleCountryNames } from "./components/payout/ui.jsx";
 // Dates in the chosen language (English keeps the day-month British order).
 const DATE_LOCALES = { en: "en-GB", de: "de-DE", es: "es-ES", fr: "fr-FR", nl: "nl-NL", it: "it-IT", "pt-BR": "pt-BR", pl: "pl-PL" };
 // Stable server error codes -> plain messages (never raw server/Stripe text).
@@ -8336,7 +8337,11 @@ function TeacherStatusBanner({ profileId, compliance, onPayout, hidePayout }) {
   else {
     if (!list) return null;
     const row = list.find((c) => c.iso2 === compliance.establishment);
-    if (!row || row.teacher_status !== "ENABLED") text = "Your country is not currently enabled for teacher payouts on Artium. You can still create your profile. We will notify you when payment activation becomes available.";
+    if (!row || row.teacher_paid_lessons_enabled !== true) {
+      // The Payment account page shows its own "Payouts aren't available" card.
+      if (hidePayout) return null;
+      text = "Your country is not currently enabled for teacher payouts on Artium. You can still create your profile. We will notify you when payment activation becomes available.";
+    }
     else if (payout === undefined) return null;
     else if (hidePayout) return null;   // the Payment account page shows its own status card
     else if (!payout || payout.payout_status !== "ready") { text = "Your profile is ready. Complete your professional and payment verification to start receiving paid bookings."; btn = "Set up payouts"; act = onPayout; }
@@ -11013,14 +11018,18 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
       if (acc.data?.payout_status === "ready") { setPayoutNeeds(false); return; }
       const prof = await supabase.rpc("my_payout_profile");
       if (prof.error) return;
-      if (!prof.data || !prof.data.submitted_at) { setPayoutNeeds(true); return; }
       const [comp, list] = await Promise.all([
         supabase.from("teacher_compliance").select("establishment_country").eq("profile_id", myProfile.id).maybeSingle(),
-        loadCountries(),
+        loadCountries().catch(() => []),
       ]);
       if (comp.error) return;
-      const row = list.find((c) => c.iso2 === comp.data?.establishment_country);
-      setPayoutNeeds(!!row && row.teacher_status === "ENABLED");
+      const est = comp.data?.establishment_country;
+      const row = est ? list.find((c) => c.iso2 === est) : null;
+      // A saved country where Artium can't pay out: nothing to set up, so no
+      // reminder. Payment account shows them why.
+      if (row && row.teacher_paid_lessons_enabled !== true) { setPayoutNeeds(false); return; }
+      if (!prof.data || !prof.data.submitted_at) { setPayoutNeeds(true); return; }
+      setPayoutNeeds(!!row);
     } catch { /* defensive: stay quiet */ }
   }, [payoutWatch, myProfile?.id]);
   React.useEffect(() => {
@@ -14479,11 +14488,37 @@ function StepConcerts({ draft, update, editing }) {
   );
 }
 
+// Country names the bundled conservatory list (and city search) use that
+// differ from list_countries / Intl names.
+const COUNTRY_NAME_ALIAS = { "uk": "GB", "united kingdom": "GB", "great britain": "GB", "usa": "US", "united states": "US", "united states of america": "US",
+  "czech republic": "CZ", "czechia": "CZ", "south korea": "KR", "korea": "KR", "hong kong": "HK" };
 function StepTeaching({ draft, update, editing }) {
   const t = draft.teaching;
   const setT = (partial) => update({ teaching: { ...t, ...partial } });
   const bannerComp = draft.savedCompliance;
   const openPaymentAccount = () => { try { window.dispatchEvent(new Event("artium-open-payment")); } catch { /* old browser */ } };
+  // Signup has no country field, so the likely country is inferred from the
+  // city search, else the conservatory. Unknown or unmatched = no warning.
+  const [payCountries, setPayCountries] = useState(null);
+  useEffect(() => {
+    if (editing || !t.open) return undefined;
+    let live = true;
+    loadCountries().then((d) => { if (live) setPayCountries(d); }).catch(() => {});
+    return () => { live = false; };
+  }, [editing, t.open]);
+  const payoutHint = React.useMemo(() => {
+    if (editing || !t.open || !payCountries) return { closed: false, name: "", names: [] };
+    const lang = currentLanguage();
+    const names = eligibleCountryNames(payCountries, countryLabel, lang);
+    const raw = draft.homeCity?.country || CONSERVATORIES.find((c) => c.id === draft.conservatoryId)?.country || "";
+    const want = String(raw).trim().toLowerCase();
+    const iso = COUNTRY_NAME_ALIAS[want];
+    const row = want ? payCountries.find((c) => (iso && c.iso2 === iso)
+      || String(c.name || "").toLowerCase() === want
+      || countryLabel(c, "en").toLowerCase() === want
+      || countryLabel(c, lang).toLowerCase() === want) : null;
+    return { closed: !!row && row.teacher_paid_lessons_enabled !== true, name: row ? countryLabel(row, lang) : "", names };
+  }, [editing, t.open, payCountries, draft.homeCity, draft.conservatoryId]);
   return (
     <div>
       {editing && draft.id && t.open && (
@@ -14541,9 +14576,15 @@ function StepTeaching({ draft, update, editing }) {
             </p>
           </Field>
           {!editing && (
-            <p role="note" style={{ margin: "4px 0 16px", padding: "11px 13px", borderRadius: 10, background: warm("0.05"), border: `1px solid ${C.inkLine}`, fontSize: 13, lineHeight: 1.55, color: C.ivoryDim }}>
-              To be paid for lessons, you'll set up your payment account in Settings → Payment account once your profile is approved.
-            </p>
+            <div role="note" style={{ margin: "4px 0 16px", padding: "11px 13px", borderRadius: 10, background: warm("0.05"), border: `1px solid ${payoutHint.closed ? C.brass : C.inkLine}`, fontSize: 13, lineHeight: 1.55, color: C.ivoryDim }}>
+              {payoutHint.closed
+                ? <p style={{ margin: 0 }}>{`Artium can't pay teachers based in ${payoutHint.name} yet — paid lessons are only open where our payment provider, Stripe, can pay you. You can still create your profile; you'll see your payout status in Settings → Payment account.`}</p>
+                : <>
+                    <p style={{ margin: 0 }}>To be paid for lessons, you'll set up your payment account in Settings → Payment account once your profile is approved.</p>
+                    <p style={{ margin: "4px 0 0" }}>Paid lessons are only available to teachers based in some countries.</p>
+                  </>}
+              <EligibleCountries names={payoutHint.names} linkColor={C.brass} textColor={C.ivoryDim} fontSize={13} />
+            </div>
           )}
           {/* Only once there's a real profile row to attach a Stripe account
               to — during initial signup draft.id doesn't exist yet. */}

@@ -121,12 +121,17 @@ export function Hero({ glyph, title, subtitle }) {
   );
 }
 
-export function Callout({ children, tone = "info" }) {
+export function Callout({ children, tone = "info", extra }) {
   const warn = tone === "warn";
   return (
     <div role={warn ? "alert" : undefined} style={{ display: "flex", gap: 10, alignItems: "flex-start", margin: "18px 0 0", padding: "13px 12px", borderRadius: 12, background: warn ? PO.amberBg : PO.calloutBg }}>
       <span style={{ flexShrink: 0, marginTop: 1, color: warn ? PO.amber : PO.primary }}><InfoIcon size={20} /></span>
-      <p style={{ margin: 0, fontSize: 14.5, lineHeight: 1.45, color: PO.text }}>{children}</p>
+      {extra ? (
+        <div style={{ minWidth: 0 }}>
+          <p style={{ margin: 0, fontSize: 14.5, lineHeight: 1.45, color: PO.text }}>{children}</p>
+          {extra}
+        </div>
+      ) : <p style={{ margin: 0, fontSize: 14.5, lineHeight: 1.45, color: PO.text }}>{children}</p>}
     </div>
   );
 }
@@ -309,5 +314,33 @@ export function SheetRow({ children, description, onClick, selected }) {
       <span style={{ display: "block", fontSize: 16, lineHeight: 1.35 }}>{children}</span>
       {description && <span style={{ display: "block", marginTop: 2, fontSize: 13.5, lineHeight: 1.4, fontWeight: 400, color: PO.textSecondary }}>{description}</span>}
     </button>
+  );
+}
+
+/* ---- Where payouts are available ----
+   A country is eligible when list_countries says teacher_paid_lessons_enabled
+   (Artium has it open AND Stripe can pay there). Shared by the payment account
+   screens and the signup note in App.jsx, which passes its own colours. */
+export function eligibleCountryNames(countries, countryLabel, lang) {
+  return (countries || [])
+    .filter((c) => c.teacher_paid_lessons_enabled === true)
+    .map((c) => countryLabel(c, lang))
+    .sort((a, b) => a.localeCompare(b, lang));
+}
+
+export function EligibleCountries({ names, linkColor = PO.link, textColor = PO.textSecondary, fontSize = 13.5 }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  if (!names || names.length === 0) return null;
+  return (
+    <div style={{ marginTop: 6 }}>
+      <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen((v) => !v)}
+        style={{ background: "none", border: "none", padding: 0, margin: 0, color: linkColor, font: "inherit", fontSize, fontWeight: 600, cursor: "pointer", textDecoration: "underline", textUnderlineOffset: 2 }}>
+        See where payouts are available
+      </button>
+      {open && (
+        <p id={id} translate="no" style={{ margin: "6px 0 0", fontSize: fontSize - 1, lineHeight: 1.5, color: textColor }}>{names.join(", ")}</p>
+      )}
+    </div>
   );
 }

@@ -2,8 +2,8 @@ import React, { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { PO } from "./tokens.js";
 import { CardGlyph, DocGlyph, IdCardGlyph, LockIcon } from "./icons.jsx";
 import {
-  BottomSheet, Button, Callout, Checkbox, Hero, LegalText, PayoutScreen, PickerField, RadioRow,
-  ReadOnlyField, SelectField, SheetRow, StickyFooter, TextField,
+  BottomSheet, Button, Callout, Checkbox, EligibleCountries, Hero, LegalText, PayoutScreen, PickerField, RadioRow,
+  ReadOnlyField, SelectField, SheetRow, StickyFooter, TextField, eligibleCountryNames,
 } from "./ui.jsx";
 import {
   ageOn, compact, digits, maxBirthDate, needsCompanyName, normVat, statusOptions, taxPlan, tinLabel,
@@ -155,7 +155,8 @@ export default function PayoutFlow({ initialStep = 1, profile, compliance, authE
   const setPlace = (patch) => { setCmp((x) => ({ ...x, ...patch })); setPlaceMsg(""); };
   const placeOk = !!(cmp.residence && est && taxRes);
   const row = countryRow(est);
-  const countryClosed = !!row && row.teacher_status !== "ENABLED";
+  const countryClosed = !!row && row.teacher_paid_lessons_enabled !== true;
+  const eligibleNames = useMemo(() => eligibleCountryNames(countries, countryLabel, lang), [countries, lang]); // eslint-disable-line
 
   // Saved numbers come back masked; they are kept unless the member replaces them.
   const p = profile || {};
@@ -207,7 +208,7 @@ export default function PayoutFlow({ initialStep = 1, profile, compliance, authE
   };
 
   /* ---- Step 1: save where the member lives and works, then go on ---- */
-  async function leaveStep1() {
+  async function leaveStep1(closeAfter) {
     const same = cmp.residence === (compliance.residence || "") && est === (compliance.establishment || "") && taxRes === (compliance.taxResidence || "");
     if (!same) {
       setPlaceBusy(true); setPlaceMsg("");
@@ -221,6 +222,7 @@ export default function PayoutFlow({ initialStep = 1, profile, compliance, authE
       if (error) { setPlaceMsg(isCountryErr && isCountryErr(error.message) ? dbErrMsg(error.message) : "We couldn't save where you live and work. Please try again."); return; }
       onSaved && onSaved(null);
     }
+    if (closeAfter) { onExit(); return; }
     if (!f.country) set({ country: cmp.residence });
     setStep(2);
   }
@@ -314,7 +316,9 @@ export default function PayoutFlow({ initialStep = 1, profile, compliance, authE
   if (step === 1) {
     return (
       <PayoutScreen {...common} step={1}
-        footer={<StickyFooter><Button disabled={!step1Ok} loading={placeBusy} onClick={leaveStep1}>Next</Button></StickyFooter>}>
+        footer={<StickyFooter>{countryClosed
+          ? <Button disabled={!placeOk || placeBusy} loading={placeBusy} onClick={() => leaveStep1(true)}>Save and close</Button>
+          : <Button disabled={!step1Ok} loading={placeBusy} onClick={() => leaveStep1(false)}>Next</Button>}</StickyFooter>}>
         <Hero glyph={<DocGlyph />} title="Set up your payment account" subtitle="Takes about 5 minutes. You can stop and finish later." />
         <Callout>Your information is used to pay you and for the yearly tax reporting Artium must do in France (DAC7). Please make sure it's accurate.</Callout>
         <div style={{ marginTop: 8 }}>
@@ -344,6 +348,11 @@ export default function PayoutFlow({ initialStep = 1, profile, compliance, authE
             </SelectField>
           )}
           {placeMsg && <p role="alert" style={{ margin: "10px 0 0", fontSize: 13, lineHeight: 1.4, color: PO.error }}>{placeMsg}</p>}
+          {countryClosed && (
+            <Callout tone="warn" extra={<EligibleCountries names={eligibleNames} />}>
+              {`Artium can't pay teachers based in ${countryName(est)} yet. Paid lessons are only open in countries where our payment provider, Stripe, can pay you.`}
+            </Callout>
+          )}
         </div>
         {helpSheet}
       </PayoutScreen>

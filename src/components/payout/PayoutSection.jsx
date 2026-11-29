@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "../../lib/supabase.js";
 import { PO } from "./tokens.js";
 import { DocGlyph, OkCircleIcon } from "./icons.jsx";
-import { Button, Checkbox, Hero, PoStyle } from "./ui.jsx";
+import { Button, Checkbox, EligibleCountries, Hero, PoStyle, eligibleCountryNames } from "./ui.jsx";
 import PayoutFlow, { statusText } from "./PayoutFlow.jsx";
 import { fetchPayoutAccount, fetchPayoutProfile, refreshStripeStatus } from "./api.js";
 
@@ -52,6 +52,10 @@ export default function PayoutSection({ profileId, compliance, authEmail, countr
     );
   }
 
+  // The saved country of establishment, when it is known and not payable yet.
+  const estRow = compliance && compliance.establishment ? (countries || []).find((c) => c.iso2 === compliance.establishment) : null;
+  const closedRow = estRow && estRow.teacher_paid_lessons_enabled !== true ? estRow : null;
+
   if (profile === undefined) return <p role="status" style={{ fontSize: 14, color: PO.textSecondary }}>Loading…</p>;
 
   return (
@@ -59,7 +63,9 @@ export default function PayoutSection({ profileId, compliance, authEmail, countr
       <PoStyle />
       {loadFailed && <p role="alert" style={{ fontSize: 13.5, color: PO.error, margin: "0 0 12px" }}>We couldn't load your payment account. Please try again in a moment.</p>}
       {!profile || !profile.submitted_at
-        ? <EntryCard disabled={!compliance || !compliance.loaded} onStart={() => open(1)} />
+        ? (closedRow
+            ? <ClosedCard name={deps.countryLabel(closedRow, deps.lang)} names={eligibleCountryNames(countries, deps.countryLabel, deps.lang)} onChange={() => open(1)} />
+            : <EntryCard disabled={!compliance || !compliance.loaded} onStart={() => open(1)} />)
         : <StatusView profile={profile} account={account} compliance={compliance || {}} countries={countries} deps={deps}
             onContinue={() => open(4)} onUpdate={() => open(1)} onDone={onDone} onChanged={reload} />}
     </div>
@@ -72,6 +78,19 @@ function EntryCard({ onStart, disabled }) {
       <Hero glyph={<DocGlyph />} title="Set up your payment account" subtitle="Takes about 5 minutes. You can stop and finish later." />
       <div style={{ marginTop: 18 }}>
         <Button disabled={disabled} onClick={onStart}>Set up payout account</Button>
+      </div>
+    </section>
+  );
+}
+
+function ClosedCard({ name, names, onChange }) {
+  return (
+    <section style={{ border: `1px solid ${PO.cardBorder}`, borderRadius: 12, background: "#fff", padding: "10px 16px 18px" }}>
+      <Hero glyph={<DocGlyph />} title={`Payouts aren't available in ${name}`}
+        subtitle="Artium can't pay teachers based there yet. Paid lessons are only open in countries where our payment provider, Stripe, can pay you." />
+      <div style={{ marginTop: 6, textAlign: "center" }}><EligibleCountries names={names} /></div>
+      <div style={{ marginTop: 18 }}>
+        <Button variant="secondary" onClick={onChange}>Change my country</Button>
       </div>
     </section>
   );
