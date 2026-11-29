@@ -153,11 +153,23 @@ Deno.serve(async (req) => {
     const byCode = new Map<string, Row>((rows as Row[]).map((r) => [r.iso2, r]));
     const currentlySupported = (rows as Row[]).filter((r) => r.stripe_connect_supported).map((r) => r.iso2);
 
-    // 2. Stripe's answer.
+    // 2. Stripe's answer: countries a French platform can transfer to
+    // (CountrySpec FR supported_transfer_countries) that are ALSO countries
+    // where a Stripe account can be created (the country_specs list). The
+    // first list alone includes SEPA-area places like Iceland, Monaco and
+    // San Marino, where a teacher couldn't open a Stripe account at all.
     let fromStripe: string[];
     try {
       const spec = await stripe.countrySpecs.retrieve(PLATFORM_COUNTRY);
-      fromStripe = Array.isArray(spec.supported_transfer_countries) ? spec.supported_transfer_countries : [];
+      const transferTo = Array.isArray(spec.supported_transfer_countries) ? spec.supported_transfer_countries : [];
+      const accountCountries = new Set<string>();
+      for await (const cs of stripe.countrySpecs.list({ limit: 100 })) {
+        if (typeof cs.id === "string") accountCountries.add(cs.id.toUpperCase());
+      }
+      // An unreadable account-country list must not wipe the transfer list:
+      // treat it as a failed call (nothing changes).
+      if (accountCountries.size === 0) throw Object.assign(new Error("empty country_specs list"), { code: "empty_country_specs" });
+      fromStripe = transferTo.filter((c) => accountCountries.has(String(c).trim().toUpperCase()));
     } catch (err) {
       const code = (err as { code?: unknown })?.code;
       console.error("sync-stripe-countries: Stripe call failed", typeof code === "string" ? code : "stripe_error");
