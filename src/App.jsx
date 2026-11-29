@@ -104,6 +104,7 @@ const SERVER_ERR_MSG = {
   session_too_soon: "This lesson starts too soon to be paid online. Please agree a new time with your teacher.",
   teacher_cannot_confirm: "Only the learner can confirm this time. They'll see your proposal.",
   reschedule_too_close: "A paid lesson can't be moved to less than 24 hours away. Please choose a later time.",
+  session_confirmed: "You confirmed that this session took place, so it can't be reported as a no-show.",
 };
 // A profile write the database refused for the country rule raises a message
 // containing the code; turn it into the plain sentence.
@@ -8507,7 +8508,7 @@ function videoDuration(file) {
  */
 function TeachingCell({ teaching }) {
   const terms = teaching?.open
-    ? `${teaching.mode === "online" ? "Online" : (teaching.mode === "in-person" || teaching.mode === "physical") ? "In-person" : "Online & in-person"}${teaching.price ? ` · €${teaching.price}/session` : ""}`
+    ? `${teaching.mode === "online" ? "Online sessions" : (teaching.mode === "in-person" || teaching.mode === "physical") ? "In person sessions" : "Online & in person sessions"}${teaching.price ? ` · €${teaching.price}/session` : ""}`
     : "Not offering lessons";
   return (
     <>
@@ -10889,7 +10890,8 @@ function TeacherReportAction({ session, mode, style }) {
         { p_session: session.id, p_message: msg.trim() || null });
       if (error) {
         const m = String(error.message || "");
-        setErr(/already_reported/.test(m) ? "You've already reported this lesson."
+        setErr(/session_confirmed/.test(m) ? SERVER_ERR_MSG.session_confirmed
+          : /already_reported/.test(m) ? "You've already reported this lesson."
           : /too_early/.test(m) ? "You can report this 15 minutes after the lesson starts."
           : /too_late/.test(m) ? "It's too late to report this lesson."
           : /invalid_message/.test(m) ? "Please write a short message (up to 1000 characters)."
@@ -10931,6 +10933,162 @@ function TeacherReportAction({ session, mode, style }) {
     </div>
   );
 }
+
+// ---- "The session took place" ----
+// Either side of a paid, confirmed lesson can confirm it happened, from its
+// start until 7 days later (Paris wall time). Confirming closes that party's
+// own no-show claim for the lesson; the payout timing doesn't change.
+function confirmWindowOpen(sess) {
+  if (!sess || sess.status !== "confirmed" || !sess.paid) return false;
+  const since = Date.now() - parisWallToMs(sess.date, sess.time);
+  return since >= 0 && since < 7 * DAY_MS;
+}
+const sessionDayLabel = (date) => new Date(date + "T00:00").toLocaleDateString(dateLocale(), { weekday: "long", day: "numeric", month: "long" });
+function confirmErrMsg(m) {
+  const t = String(m || "");
+  return /not_allowed/.test(t) ? "You can't confirm this session."
+    : /wrong_state/.test(t) ? "This session can't be confirmed: it was cancelled, reported or isn't paid."
+    : /too_early/.test(t) ? "You can confirm this session once it has started."
+    : /too_late/.test(t) ? "It's too late to confirm this session."
+    : "The session couldn't be confirmed. Please try again.";
+}
+// session_confirmations rows for the paid sessions that have started, polled:
+// {session_id: {teacher_confirmed_at, learner_confirmed_at}}. A table that
+// isn't there yet leaves it empty and nothing shows.
+function useSessionConfirmations(sessions) {
+  const key = (sessions || [])
+    .filter((s) => { if (s.status !== "confirmed" || !s.paid) return false; const since = Date.now() - parisWallToMs(s.date, s.time); return since >= 0 && since < 60 * DAY_MS; })
+    .map((s) => s.id).sort().join(",");
+  const [map, setMap] = React.useState({});
+  React.useEffect(() => {
+    if (!key) return;
+    const list = key.split(",");
+    let live = true;
+    async function load() {
+      try {
+        const out = {};
+        for (let i = 0; i < list.length; i += 80) {
+          const { data, error } = await supabase.from("session_confirmations")
+            .select("session_id, teacher_confirmed_at, learner_confirmed_at").in("session_id", list.slice(i, i + 80));
+          if (error || !Array.isArray(data)) return;
+          data.forEach((r) => { out[r.session_id] = r; });
+        }
+        if (live) setMap((prev) => ({ ...prev, ...out }));
+      } catch { /* table not there yet */ }
+    }
+    load();
+    const t = setInterval(() => { if (!document.hidden) load(); }, 15000);
+    return () => { live = false; clearInterval(t); };
+  }, [key]);
+  const put = (sessionId, row) => setMap((p) => ({ ...p, [sessionId]: { ...(p[sessionId] || {}), ...row, session_id: sessionId } }));
+  return [map, put];
+}
+// Confirmations the OTHER side has made and I haven't, still inside the 7-day
+// window, for the bells. role is mine: "teacher" or "learner".
+// [{sessionId, otherId, date, time, theirAt}]
+function useIncomingConfirmations(role, userId, enabled) {
+  const [rows, setRows] = React.useState([]);
+  React.useEffect(() => {
+    if (!enabled || !userId) { setRows([]); return; }
+    const mine = role === "teacher" ? "teacher_confirmed_at" : "learner_confirmed_at";
+    const theirs = role === "teacher" ? "learner_confirmed_at" : "teacher_confirmed_at";
+    let live = true;
+    async function load() {
+      try {
+        const c = await supabase.from("session_confirmations").select("session_id, teacher_confirmed_at, learner_confirmed_at")
+          .not(theirs, "is", null).is(mine, null).limit(200);
+        if (c.error || !Array.isArray(c.data)) return;
+        if (!c.data.length) { if (live) setRows([]); return; }
+        const ls = await supabase.from("lesson_sessions")
+          .select("id, teacher_id, learner_id, session_date, session_time, status, paid")
+          .in("id", c.data.map((r) => r.session_id)).eq(role === "teacher" ? "teacher_id" : "learner_id", userId);
+        if (ls.error || !Array.isArray(ls.data)) return;
+        const at = {};
+        c.data.forEach((r) => { at[r.session_id] = r[theirs]; });
+        const out = ls.data
+          .filter((r) => confirmWindowOpen({ status: r.status, paid: r.paid, date: r.session_date, time: r.session_time }))
+          .map((r) => ({ sessionId: r.id, otherId: role === "teacher" ? r.learner_id : r.teacher_id, date: r.session_date, time: r.session_time, theirAt: String(at[r.id]) }));
+        if (live) setRows(out);
+      } catch { /* defensive: table not there yet */ }
+    }
+    load();
+    const t = setInterval(() => { if (!document.hidden) load(); }, 15000);
+    return () => { live = false; clearInterval(t); };
+  }, [role, userId, enabled]);
+  return rows;
+}
+// The button, its confirm dialog and the three states. me: "teacher" | "learner".
+function SessionTookPlace({ session, me, otherName, conf, onDone, style }) {
+  const [asking, setAsking] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+  const [err, setErr] = React.useState("");
+  const mine = conf?.[`${me}_confirmed_at`];
+  const theirs = conf?.[`${me === "teacher" ? "learner" : "teacher"}_confirmed_at`];
+  const canConfirm = !mine && confirmWindowOpen(session);
+  if (!mine && !theirs && !canConfirm) return null;
+  const date = sessionDayLabel(session.date);
+  async function go() {
+    setBusy(true); setErr("");
+    try {
+      const { data, error } = await supabase.rpc("confirm_session_took_place", { p_session: session.id });
+      if (error) { setErr(confirmErrMsg(error.message)); }
+      else {
+        const row = Array.isArray(data) ? data[0] : data;
+        onDone(session.id, row || { [`${me}_confirmed_at`]: new Date().toISOString() });
+        setAsking(false);
+      }
+    } catch { setErr(confirmErrMsg("")); }
+    setBusy(false);
+  }
+  return (
+    <div style={{ marginTop: 10, ...style }}>
+      {mine && theirs ? (
+        <p style={{ fontSize: 12.5, fontWeight: 600, color: OK_C, margin: 0 }}>✓ Took place — confirmed by both.</p>
+      ) : mine ? (
+        <p style={{ fontSize: 12.5, color: C.ivoryDim, margin: 0 }}>{`You confirmed it took place — waiting for ${otherName}.`}</p>
+      ) : (
+        <>
+          {theirs && <p style={{ fontSize: 12.5, color: C.ivoryDim, margin: "0 0 6px" }}>{`${otherName} confirmed it took place.`}</p>}
+          <button onClick={() => { setErr(""); setAsking(true); }}
+            style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: C.brassLabel, background: "none", border: `1px solid ${C.brass}`, borderRadius: 8, padding: "6px 12px", cursor: "pointer", fontWeight: 600 }}>
+            <Check size={13} /> The session took place
+          </button>
+        </>
+      )}
+      {asking && (
+        <div style={{ position: "fixed", inset: 0, background: "rgba(10,20,40,0.45)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 999 }}
+          onClick={() => { if (!busy) setAsking(false); }}>
+          <div style={{ background: SURF, borderRadius: 16, padding: "28px 28px 24px", maxWidth: 340, width: "90%", boxShadow: "0 8px 32px rgba(0,0,0,0.18)", textAlign: "center" }}
+            onClick={(e) => e.stopPropagation()}>
+            <p style={{ fontSize: 14, color: C.inkText, margin: "0 0 20px", lineHeight: 1.55 }}>
+              {me === "learner"
+                ? `Confirm your session on ${date} took place? By confirming, you agree this lesson took place and you won't be able to report a no-show for it.`
+                : `Confirm your session on ${date} with ${otherName} took place? ${otherName} will be asked to confirm too.`}
+            </p>
+            {err && <p style={{ fontSize: 12.5, color: RED_C, margin: "0 0 14px", lineHeight: 1.5 }}>{err}</p>}
+            <div style={{ display: "flex", gap: 10 }}>
+              <button onClick={() => setAsking(false)} disabled={busy}
+                style={{ flex: 1, padding: "10px 0", borderRadius: 10, border: `1px solid ${C.inkLine}`, background: "none", color: C.inkText, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
+                Cancel
+              </button>
+              <button onClick={go} disabled={busy}
+                style={{ flex: 1, padding: "10px 0", borderRadius: 10, border: "none", background: C.brass, color: C.brassText, fontSize: 13, fontWeight: 600, cursor: busy ? "not-allowed" : "pointer", opacity: busy ? 0.6 : 1 }}>
+                {busy ? "Confirming…" : "Confirm"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Zoom / Meet links, as the database check accepts them (lesson_room_links).
+// Only real meeting rooms (same rule as the lesson_room_links checks in the DB).
+const ZOOM_URL_RE = /^https:\/\/([A-Za-z0-9-]+\.)?zoom\.us\/(j|my|s|wc)\/\S*$/i;
+const MEET_URL_RE = /^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}([?#]\S*)?$/i;
+const validZoomUrl = (v) => typeof v === "string" && v.length <= 500 && ZOOM_URL_RE.test(v);
+const validMeetUrl = (v) => typeof v === "string" && v.length <= 500 && MEET_URL_RE.test(v);
 
 // "starts in 3h 20m" / "starts in 5 days" — used by the cancel-preview
 // dialog. Anything under a day is shown in hours+minutes, a day or more
@@ -11065,6 +11223,22 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
   const [counters, setCounters] = React.useState([]);
   const [ackCounterKeys, setAckCounterKeys] = React.useState(() => readAckIds("artium_ack_counters_v1"));
   const counterKeyOf = (c) => `${c.id}:${c.date}:${c.time}`;
+  // A learner confirmed a session took place and I haven't yet. Keyed by
+  // session id + their timestamp.
+  const confirmRows = useIncomingConfirmations("teacher", myProfile?.id, !!(networkFeeds && myProfile?.id));
+  const [ackConfirmKeys, setAckConfirmKeys] = React.useState(() => readAckIds("artium_ack_confirm_v1"));
+  const confirmKeyOf = (r) => `${r.sessionId}:${r.theirAt}`;
+  const [confirmNames, setConfirmNames] = React.useState({});
+  React.useEffect(() => {
+    if (!confirmRows.length || !myProfile?.id) return;
+    let live = true;
+    fetchIncomingTeachRequests(myProfile.id).then((rs) => {
+      if (!live) return;
+      const m = {}; rs.forEach((r) => { m[r.learnerId] = r.name; });
+      setConfirmNames(m);
+    });
+    return () => { live = false; };
+  }, [confirmRows.length, myProfile?.id]);
   // Connection requests to me, and my requests that were accepted.
   const conn = useConnections(networkFeeds ? myProfile?.id : null);
   const connIn = conn.rows.filter((r) => r.status === "pending" && r.addressee_id === myProfile?.id);
@@ -11167,6 +11341,7 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
     const counterKeys = counters.map(counterKeyOf);
     try { localStorage.setItem("artium_ack_counters_v1", JSON.stringify(counterKeys)); } catch { /* private mode */ }
     setAckCounterKeys(counterKeys);
+    saveIds("artium_ack_confirm_v1", confirmRows.map(confirmKeyOf), setAckConfirmKeys);
     saveIds("artium_ack_connreq_v1", connIn.map((r) => r.id), setAckConnReq);
     if (showPayoutNote) saveIds("artium_ack_payout_v1", [payoutAckId], setAckPayout);
     if (showTeachLift) saveIds("artium_ack_teachlift_v1", [...ackTeachLift, teachLift.at], setAckTeachLift);
@@ -11310,11 +11485,12 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
   const newPromoDecisions = myPromoDecisions.filter((p) => !ackPromoKeys.includes(promoKeyOf(p)));
   const newTrackDecisions = myTrackDecisions.filter((p) => !ackTrackKeys.includes(promoKeyOf(p)));
   const newCounterCount = counters.filter((c) => !ackCounterKeys.includes(counterKeyOf(c))).length;
+  const newConfirmCount = confirmRows.filter((r) => !ackConfirmKeys.includes(confirmKeyOf(r))).length;
   const newConnReq = connIn.filter((r) => !ackConnReq.includes(r.id)).length;
   const newConnAcc = connAccepted.filter((r) => !seenConnAcc.includes(r.id));
   const newPayoutNote = showPayoutNote && !ackPayout.includes(payoutAckId) ? 1 : 0;
   const newTeachLift = showTeachLift ? 1 : 0;
-  const feedTotal = newTeachLift + newPayoutNote + newConnReq + newConnAcc.length + newCounterCount + newTeachCount + newHireCount + composerBadgeCount + newsBadgeCount + newPromoDecisions.length + newTrackDecisions.length;
+  const feedTotal = newConfirmCount + newTeachLift + newPayoutNote + newConnReq + newConnAcc.length + newCounterCount + newTeachCount + newHireCount + composerBadgeCount + newsBadgeCount + newPromoDecisions.length + newTrackDecisions.length;
   const totalCount = (networkFeeds ? feedTotal : pending.length + promoPending.length) + partnerNew.length;
 
   // A ~40px tinted tile, its icon, a title over a status line, and a
@@ -11600,6 +11776,32 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
                       </p>
                       <p className="tm-nsub" style={{ margin: "2px 0 0", fontSize: 13, color: C.ivoryDim, lineHeight: 1.3 }}>
                         Now {label(c.date, c.time)}{c.changedFrom ? ` · was ${label(c.changedFrom.date, c.changedFrom.time)}` : ""}
+                      </p>
+                    </span>
+                  </button>
+                );
+              })}
+              {/* A learner confirmed a session took place; opens that session. */}
+              {confirmRows.map((r) => {
+                const key = confirmKeyOf(r);
+                const first = confirmNames[r.otherId] ? String(confirmNames[r.otherId]).split(" ")[0] : "";
+                return (
+                  <button key={`confirm-${key}`}
+                    className={`tm-nrow${ackConfirmKeys.includes(key) ? "" : " is-unread"}`}
+                    onClick={() => {
+                      saveIds("artium_ack_confirm_v1", Array.from(new Set([...ackConfirmKeys, key])), setAckConfirmKeys);
+                      setOpen(false);
+                      if (onGoToSession) onGoToSession(r.otherId, r.sessionId); else if (onGoToLessonRoom) onGoToLessonRoom();
+                    }}
+                    style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, textAlign: "left", padding: "13px 16px", border: "none", borderBottom: `1px solid ${C.inkLine}`, background: "transparent", cursor: "pointer", fontFamily: FONT_BODY }}>
+                    <span className="tm-ntile" style={{ width: 40, height: 40, borderRadius: 12, flexShrink: 0, background: "rgba(63,139,92,0.14)", color: C.forest, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                      <CheckCircle2 size={18} strokeWidth={2} />
+                    </span>
+                    <span style={{ flex: 1, minWidth: 0 }}>
+                      <p className="tm-ntitle" style={{ margin: 0, fontSize: 15, fontWeight: 600, color: C.ivory, lineHeight: 1.3 }}>
+                        {first
+                          ? `${first} confirmed your session on ${sessionDayLabel(r.date)} took place. Confirm?`
+                          : `Your learner confirmed your session on ${sessionDayLabel(r.date)} took place. Confirm?`}
                       </p>
                     </span>
                   </button>
@@ -13771,7 +13973,7 @@ function MusicianProfile({ student, conservatory, connCount, onBack, onMessage, 
   const s = student;
   const links = LINK_FIELDS.filter((f) => (s.links || {})[f.key]);
   const t = s.teaching || {};
-  const mode = t.mode === "online" ? "Online" : (t.mode === "in-person" || t.mode === "physical") ? "In person" : "Online & in person";
+  const mode = t.mode === "online" ? "Online sessions" : (t.mode === "in-person" || t.mode === "physical") ? "In person sessions" : "Online & in person sessions";
   const videos = s.performanceVideos || [];
   const concerts = s.concerts || {};
   const first = (s.name || "").split(" ")[0];
@@ -14236,9 +14438,9 @@ function MyProfile({ profile, onEdit, onLogout, onDeleteAccount, onBack, onUpdat
 /* TEACHING + LEARNER MARKETPLACE                                     */
 /* ---------------------------------------------------------------- */
 function teachingModeLabel(mode) {
-  return mode === "online" ? "Online lessons"
-    : mode === "physical" ? "In-person lessons"
-    : mode === "both" ? "Online & in-person"
+  return mode === "online" ? "Online sessions"
+    : mode === "physical" ? "In person sessions"
+    : mode === "both" ? "Online & in person sessions"
     : "—";
 }
 
@@ -15085,6 +15287,9 @@ function LearnerNotificationBell({ authUser, teachers, learnerSessionsByTeacher,
     const id = setInterval(load, 15000);
     return () => { live = false; clearInterval(id); };
   }, [authUser?.id, !!learnerSessionsByTeacher]);
+  const confirmRows = useIncomingConfirmations("learner", authUser?.id, !!authUser?.id);
+  const [ackConfirmKeys, setAckConfirmKeys] = React.useState(() => readAckIds("artium_ack_confirm_v1"));
+  const confirmKeyOf = (r) => `${r.sessionId}:${r.theirAt}`;
   const [ackPropIds, setAckPropIds] = React.useState(() => readAckIds("artium_ack_learner_props_v1"));
   const [ackAgendaTs, setAckAgendaTs] = React.useState(() => readTs("artium_ackts_agenda_v1"));
   const ref = React.useRef(null);
@@ -15132,9 +15337,13 @@ function LearnerNotificationBell({ authUser, teachers, learnerSessionsByTeacher,
   const newAgendaRows = agendaRows.filter((r) => new Date(r.updated_at).getTime() > ackAgendaTs);
 
   const newPropCount = proposals.filter((p) => !ackPropIds.includes(p.id)).length;
-  const totalCount = newPropCount + newAgendaRows.length;
+  const newConfirmCount = confirmRows.filter((r) => !ackConfirmKeys.includes(confirmKeyOf(r))).length;
+  const totalCount = newPropCount + newAgendaRows.length + newConfirmCount;
 
   function acknowledgeAll() {
+    const ck = confirmRows.map(confirmKeyOf);
+    try { localStorage.setItem("artium_ack_confirm_v1", JSON.stringify(ck)); } catch { /* private mode */ }
+    setAckConfirmKeys(ck);
     const propIds = proposals.map((p) => p.id);
     try { localStorage.setItem("artium_ack_learner_props_v1", JSON.stringify(propIds)); } catch { /* private mode */ }
     setAckPropIds(propIds);
@@ -15216,7 +15425,7 @@ function LearnerNotificationBell({ authUser, teachers, learnerSessionsByTeacher,
           </div>
           )}
         >
-          {proposals.length === 0 && newAgendaRows.length === 0 ? (
+          {proposals.length === 0 && newAgendaRows.length === 0 && confirmRows.length === 0 ? (
             <p className="tm-nempty" style={{ fontSize: 13, color: C.ivoryDim, padding: "16px", margin: 0 }}>Nothing new.</p>
           ) : (
             <>
@@ -15231,6 +15440,27 @@ function LearnerNotificationBell({ authUser, teachers, learnerSessionsByTeacher,
                   onClick={() => { ackProposal(p.id); goTo(p.teacherId, p.id); }}
                 />
               ))}
+              {confirmRows.map((r) => {
+                const key = confirmKeyOf(r);
+                return (
+                  <Row
+                    key={`confirm-${key}`}
+                    icon={<CheckCircle2 size={18} strokeWidth={2} />}
+                    tileBg="rgba(63,139,92,0.14)" tileColor={C.forest}
+                    title={teachers.some((t) => t.id === r.otherId && t.name)
+                      ? `${String(teacherName(r.otherId)).split(" ")[0]} confirmed your session on ${sessionDayLabel(r.date)} took place. Confirm?`
+                      : `Your teacher confirmed your session on ${sessionDayLabel(r.date)} took place. Confirm?`}
+                    subtitle="Open your lesson room"
+                    unread={!ackConfirmKeys.includes(key)}
+                    onClick={() => {
+                      const next = Array.from(new Set([...ackConfirmKeys, key]));
+                      try { localStorage.setItem("artium_ack_confirm_v1", JSON.stringify(next)); } catch { /* private mode */ }
+                      setAckConfirmKeys(next);
+                      goTo(r.otherId, r.sessionId);
+                    }}
+                  />
+                );
+              })}
               {newAgendaRows.map((r) => (
                 <Row
                   key={`agenda-${r.id}`}
@@ -16142,7 +16372,7 @@ function VideoSessionTab({ sessions, teacher, zoomLink, meetLink }) {
           <p style={{ fontSize: 14, fontWeight: 600, color: C.inkText, margin: 0 }}>Zoom</p>
         </div>
         {zoomLink ? (
-          <a href={zoomLink} target="_blank" rel="noreferrer"
+          <a href={zoomLink} target="_blank" rel="noopener noreferrer"
             style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 600, color: "#2D8CFF", textDecoration: "none" }}>
             <Link2 size={13} /> Join Zoom meeting
           </a>
@@ -16162,7 +16392,7 @@ function VideoSessionTab({ sessions, teacher, zoomLink, meetLink }) {
           <p style={{ fontSize: 14, fontWeight: 600, color: C.inkText, margin: 0 }}>Google Meet</p>
         </div>
         {meetLink ? (
-          <a href={meetLink} target="_blank" rel="noreferrer"
+          <a href={meetLink} target="_blank" rel="noopener noreferrer"
             style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 600, color: "#34A853", textDecoration: "none" }}>
             <Link2 size={13} /> Join Google Meet
           </a>
@@ -16248,9 +16478,27 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
   const [showCounter, setShowCounter] = useState({});
   const [confirmCancelId, setConfirmCancelId] = useState(null);
   const [selectedSessionId, setSelectedSessionId] = useState(null);
+  // The links this teacher saved for this learner (lesson_room_links).
   const [zoomLink, setZoomLink] = useState("");
   const [meetLink, setMeetLink] = useState("");
-  const [zoomSaved, setZoomSaved] = useState(false);
+  React.useEffect(() => {
+    setZoomLink(""); setMeetLink("");
+    if (!teacher?.id || !authUser?.id) return;
+    let live = true;
+    async function load() {
+      try {
+        const { data, error } = await supabase.from("lesson_room_links").select("zoom_url, meet_url")
+          .eq("teacher_id", teacher.id).eq("learner_id", authUser.id).maybeSingle();
+        if (!live || error) return;
+        setZoomLink(validZoomUrl(data?.zoom_url) ? data.zoom_url : "");
+        setMeetLink(validMeetUrl(data?.meet_url) ? data.meet_url : "");
+      } catch { /* table not there yet */ }
+    }
+    load();
+    const id = setInterval(() => { if (!document.hidden) load(); }, 15000);
+    return () => { live = false; clearInterval(id); };
+  }, [teacher?.id, authUser?.id]);
+  const [confBySession, putConf] = useSessionConfirmations(sessions);
   const [learnerSessionDetailTab, setLearnerSessionDetailTab] = useState({});
   const [learnerAgenda, setLearnerAgenda] = useState({});
   // Which session (if any) the learner most recently clicked "Pay" for and
@@ -16503,7 +16751,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
         // change or a cancellation, and hiding it early loses track of it.
         // Only then does it retire to My Planning, the archive with amounts.
         const stripSessions = sessions
-          .filter((s) => s.status !== "cancelled" && s.status !== "no_show" && new Date(s.date + "T" + (s.time || "00:00")) >= new Date(Date.now() - 24 * 3600 * 1000))
+          .filter((s) => s.status !== "cancelled" && s.status !== "no_show" && (new Date(s.date + "T" + (s.time || "00:00")) >= new Date(Date.now() - 24 * 3600 * 1000) || confirmWindowOpen(s)))
           .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
         return (
           <div>
@@ -16720,13 +16968,16 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                       window server-side, plus a 7-day outer bound) — quiet
                       by design, a plain teacher no-show is rare and this
                       isn't a button to draw the eye. */}
-                  {isConfirmed && sel.paid && timeUntil(sel) < 0 && timeUntil(sel) > -7 * 24 * 60 * 60 * 1000 && (
+                  {isConfirmed && sel.paid && timeUntil(sel) < 0 && timeUntil(sel) > -7 * 24 * 60 * 60 * 1000 && !confBySession[sel.id]?.learner_confirmed_at && (
                     <div style={{ marginTop: 10 }}>
                       <button onClick={() => setConfirmNoShowId(sel.id)} disabled={noShowBusy}
                         style={{ fontSize: 11.5, color: C.ivoryDim, background: "none", border: "none", textDecoration: "underline", cursor: noShowBusy ? "not-allowed" : "pointer", padding: 0 }}>
                         The teacher didn't show?
                       </button>
                     </div>
+                  )}
+                  {isConfirmed && sel.paid && (
+                    <SessionTookPlace session={sel} me="learner" otherName={teacher.name.split(" ")[0]} conf={confBySession[sel.id]} onDone={putConf} />
                   )}
                 </div>
               );
@@ -20502,8 +20753,11 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
   const [counterTime, setCounterTime] = useState({});
   const [pillPage, setPillPage] = useState(0);
   const PILLS_PER_PAGE = 30;
+  // Zoom / Meet links this teacher shares with the open learner (lesson_room_links).
   const [zoomLink, setZoomLink] = useState("");
-  const [zoomSaved, setZoomSaved] = useState(false);
+  const [meetLink, setMeetLink] = useState("");
+  const [savedLinks, setSavedLinks] = useState({ zoom: "", meet: "" });
+  const [linkState, setLinkState] = useState({ busy: false, saved: false, err: "" });
   const [agendaBySession, setAgendaBySession] = useState({});
   const [sessionDetailTab, setSessionDetailTab] = useState({});
   // Arriving from a bell row: open that learner, Schedule & Payments, and the
@@ -20598,6 +20852,37 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
   const [openMonths, setOpenMonths] = useState({ "2026-07": true, "2026-08": false, "2026-09": false });
 
   const sessions = activeLearner ? (sessionsByLearner[activeLearner.id] || []) : [];
+  const [confBySession, putConf] = useSessionConfirmations(Object.values(sessionsByLearner).flat());
+  React.useEffect(() => {
+    setZoomLink(""); setMeetLink(""); setSavedLinks({ zoom: "", meet: "" }); setLinkState({ busy: false, saved: false, err: "" });
+    if (!tid || !activeLearner?.id) return;
+    let live = true;
+    (async () => {
+      try {
+        const { data, error } = await supabase.from("lesson_room_links").select("zoom_url, meet_url")
+          .eq("teacher_id", tid).eq("learner_id", activeLearner.id).maybeSingle();
+        if (!live || error || !data) return;
+        setZoomLink(data.zoom_url || ""); setMeetLink(data.meet_url || "");
+        setSavedLinks({ zoom: data.zoom_url || "", meet: data.meet_url || "" });
+      } catch { /* table not there yet */ }
+    })();
+    return () => { live = false; };
+  }, [tid, activeLearner?.id]);
+  async function saveRoomLinks() {
+    const z = zoomLink.trim(), m = meetLink.trim();
+    if (z && !validZoomUrl(z)) { setLinkState({ busy: false, saved: false, err: "That doesn't look like a Zoom link. It should start with https:// and be on zoom.us." }); return; }
+    if (m && !validMeetUrl(m)) { setLinkState({ busy: false, saved: false, err: "That doesn't look like a Google Meet link. It should start with https://meet.google.com/." }); return; }
+    setLinkState({ busy: true, saved: false, err: "" });
+    try {
+      const { error } = await supabase.from("lesson_room_links")
+        .upsert({ teacher_id: tid, learner_id: activeLearner.id, zoom_url: z || null, meet_url: m || null }, { onConflict: "teacher_id,learner_id" });
+      if (error) { setLinkState({ busy: false, saved: false, err: "The link couldn't be saved. Please try again." }); return; }
+      setSavedLinks({ zoom: z, meet: m });
+      setLinkState({ busy: false, saved: true, err: "" });
+    } catch {
+      setLinkState({ busy: false, saved: false, err: "The link couldn't be saved. Please try again." });
+    }
+  }
   const msgs = activeLearner ? ((conversations || {})[activeLearner.id] || []) : [];
   const teacherThemCount = msgs.filter(m => m.from === "them").length;
   const teacherUnread = activeLearner ? Math.max(0, teacherThemCount - (lastSeenByLearner[activeLearner.id] || 0)) : 0;
@@ -21027,7 +21312,7 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                                   {noShowLabel(sess, sessionReviews[sess.id]) || STATUS_LABEL[sess.status] || sess.status}
                                 </span>
                                 {sess.status === "no_show" && contestWindowOpen(sess) && !(sessionReviews[sess.id] || []).length && <TeacherReportAction session={sess} mode="contest" />}
-                                {sess.status === "confirmed" && sess.paid && absentWindowOpen(sess) && <TeacherReportAction session={sess} mode="absent" />}
+                                {sess.status === "confirmed" && sess.paid && absentWindowOpen(sess) && !confBySession[sess.id]?.teacher_confirmed_at && <TeacherReportAction session={sess} mode="absent" />}
                               </td>
                               <td style={{ padding: "9px 12px", fontWeight: 700, color: amount === "—" ? C.ivoryDim : isRefund ? RED_C : OK_C, fontVariantNumeric: "tabular-nums" }}>
                                 {amount}
@@ -21067,7 +21352,7 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
         // change or a cancellation, and hiding it early loses track of it.
         // Only then does it retire to My Planning, the archive with amounts.
         const stripSessions = sessions
-          .filter((s) => s.status !== "cancelled" && s.status !== "no_show" && new Date(s.date + "T" + (s.time || "00:00")) >= new Date(Date.now() - 24 * 3600 * 1000))
+          .filter((s) => s.status !== "cancelled" && s.status !== "no_show" && (new Date(s.date + "T" + (s.time || "00:00")) >= new Date(Date.now() - 24 * 3600 * 1000) || confirmWindowOpen(s)))
           .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
         return (
           <div style={{ padding: "0 0 8px" }}>
@@ -21309,8 +21594,11 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                       </button>
                     </div>
                   )}
-                  {isConfirmed && sel.paid && absentWindowOpen(sel) && (
+                  {isConfirmed && sel.paid && absentWindowOpen(sel) && !confBySession[sel.id]?.teacher_confirmed_at && (
                     <TeacherReportAction session={sel} mode="absent" />
+                  )}
+                  {isConfirmed && sel.paid && !(sessionReviews[sel.id] || []).length && (
+                    <SessionTookPlace session={sel} me="teacher" otherName={activeLearner.name.split(" ")[0]} conf={confBySession[sel.id]} onDone={putConf} />
                   )}
                 </div>
               );
@@ -21337,16 +21625,26 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
           )}
           <div style={{ marginBottom: 16 }}>
             <p style={{ fontSize: 13, fontWeight: 600, color: C.ivory, marginBottom: 8 }}>Zoom / Meet link</p>
-            <div style={{ display: "flex", gap: 8 }}>
-              <input value={zoomLink} onChange={(e) => { setZoomLink(e.target.value); setZoomSaved(false); }}
-                placeholder="Paste your Zoom or Meet link…"
-                style={{ flex: 1, background: C.inkSoft, border: `1px solid ${C.inkLine}`, borderRadius: 10, padding: "10px 14px", fontSize: 13, color: C.inkText, outline: "none" }} />
-              <button onClick={() => setZoomSaved(true)} disabled={!zoomLink.trim()}
-                style={{ padding: "10px 16px", borderRadius: 10, background: zoomSaved ? OK_C : C.brass, color: zoomSaved ? "#fff" : C.brassText, fontSize: 13, fontWeight: 600, border: "none", cursor: !zoomLink.trim() ? "not-allowed" : "pointer", opacity: !zoomLink.trim() ? 0.5 : 1 }}>
-                {zoomSaved ? "Saved ✓" : "Save"}
-              </button>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <input value={zoomLink} onChange={(e) => { setZoomLink(e.target.value); setLinkState((p) => ({ ...p, saved: false, err: "" })); }}
+                placeholder="Paste your Zoom link…" maxLength={500}
+                style={{ background: C.inkSoft, border: `1px solid ${C.inkLine}`, borderRadius: 10, padding: "10px 14px", fontSize: 13, color: C.inkText, outline: "none" }} />
+              <input value={meetLink} onChange={(e) => { setMeetLink(e.target.value); setLinkState((p) => ({ ...p, saved: false, err: "" })); }}
+                placeholder="Paste your Google Meet link…" maxLength={500}
+                style={{ background: C.inkSoft, border: `1px solid ${C.inkLine}`, borderRadius: 10, padding: "10px 14px", fontSize: 13, color: C.inkText, outline: "none" }} />
+              {(() => {
+                const none = !zoomLink.trim() && !meetLink.trim() && !savedLinks.zoom && !savedLinks.meet;
+                const off = none || linkState.busy;
+                return (
+                  <button onClick={saveRoomLinks} disabled={off}
+                    style={{ alignSelf: "flex-start", padding: "10px 16px", borderRadius: 10, background: linkState.saved ? OK_C : C.brass, color: linkState.saved ? "#fff" : C.brassText, fontSize: 13, fontWeight: 600, border: "none", cursor: off ? "not-allowed" : "pointer", opacity: off ? 0.5 : 1 }}>
+                    {linkState.busy ? "Saving…" : linkState.saved ? "Saved ✓" : "Save"}
+                  </button>
+                );
+              })()}
             </div>
-            {zoomSaved && <p style={{ fontSize: 12, color: OK_C, marginTop: 6 }}>Link shared with {activeLearner.name.split(" ")[0]}</p>}
+            {linkState.saved && <p style={{ fontSize: 12, color: OK_C, marginTop: 6 }}>{`Link shared with ${activeLearner.name.split(" ")[0]}`}</p>}
+            {linkState.err && <p style={{ fontSize: 12, color: RED_C, marginTop: 6 }}>{linkState.err}</p>}
           </div>
           <div style={{ background: C.inkSoft, border: `1px solid ${C.inkLine}`, borderRadius: 12, padding: "20px", textAlign: "center" }}>
             <Video size={28} color={C.ivoryDim} style={{ marginBottom: 8 }} />

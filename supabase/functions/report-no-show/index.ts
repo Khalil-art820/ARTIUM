@@ -220,6 +220,16 @@ Deno.serve(async (req) => {
       return json({ error: "Only a confirmed, paid session can be reported this way." }, 400);
     }
 
+    // The learner themself confirmed "The session took place" (session_confirmations):
+    // they can't then claim it didn't. Checked before any review insert or money movement.
+    const { data: confirmation, error: confirmationError } = await adminClient
+      .from("session_confirmations")
+      .select("learner_confirmed_at")
+      .eq("session_id", sessionId)
+      .maybeSingle();
+    if (confirmationError) throw new Error("confirmation lookup failed");
+    if (confirmation?.learner_confirmed_at) return json({ error: "session_confirmed" }, 409);
+
     const sessionInstantUtc = parisWallClockToUtc(lessonSession.session_date, lessonSession.session_time);
     const msSinceStart = Date.now() - sessionInstantUtc.getTime();
     // NaN (malformed time) would slip past both window checks below.
