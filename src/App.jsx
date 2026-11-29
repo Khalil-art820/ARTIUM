@@ -11076,6 +11076,10 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
   // until payouts are ready. undefined = not read yet, which shows nothing.
   const [payoutNeeds, setPayoutNeeds] = React.useState(undefined);
   const [ackPayout, setAckPayout] = React.useState(() => readAckIds("artium_ack_payout_v1"));
+  // "setup": no Stripe account yet. "fix": Stripe has an account but can't pay
+  // it right now (restricted, or still checking), e.g. after a Stripe update.
+  const [payoutKind, setPayoutKind] = React.useState("setup");
+  const payoutAckId = payoutKind === "fix" ? "payout-fix" : "payout";
   const payoutWatch = !!(networkFeeds && onGoToPayment && myProfile?.id && myProfile?.teaching?.open);
   // Shown when payouts aren't ready AND the teacher can act: nothing submitted
   // yet, or their establishment country is enabled. A submitted profile in a
@@ -11086,6 +11090,7 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
       const acc = await supabase.from("teacher_payout_accounts").select("payout_status").eq("profile_id", myProfile.id).maybeSingle();
       if (acc.error) return;
       if (acc.data?.payout_status === "ready") { setPayoutNeeds(false); return; }
+      setPayoutKind(acc.data?.payout_status === "pending" || acc.data?.payout_status === "disabled" ? "fix" : "setup");
       const prof = await supabase.rpc("my_payout_profile");
       if (prof.error) return;
       const [comp, list] = await Promise.all([
@@ -11163,7 +11168,7 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
     try { localStorage.setItem("artium_ack_counters_v1", JSON.stringify(counterKeys)); } catch { /* private mode */ }
     setAckCounterKeys(counterKeys);
     saveIds("artium_ack_connreq_v1", connIn.map((r) => r.id), setAckConnReq);
-    if (showPayoutNote) saveIds("artium_ack_payout_v1", ["payout"], setAckPayout);
+    if (showPayoutNote) saveIds("artium_ack_payout_v1", [payoutAckId], setAckPayout);
     if (showTeachLift) saveIds("artium_ack_teachlift_v1", [...ackTeachLift, teachLift.at], setAckTeachLift);
     if (includePromos) {
       saveIds("artium_seen_connacc_v1", Array.from(new Set([...seenConnAcc, ...connAccepted.map((r) => r.id)])), setSeenConnAcc);
@@ -11307,7 +11312,7 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
   const newCounterCount = counters.filter((c) => !ackCounterKeys.includes(counterKeyOf(c))).length;
   const newConnReq = connIn.filter((r) => !ackConnReq.includes(r.id)).length;
   const newConnAcc = connAccepted.filter((r) => !seenConnAcc.includes(r.id));
-  const newPayoutNote = showPayoutNote && !ackPayout.includes("payout") ? 1 : 0;
+  const newPayoutNote = showPayoutNote && !ackPayout.includes(payoutAckId) ? 1 : 0;
   const newTeachLift = showTeachLift ? 1 : 0;
   const feedTotal = newTeachLift + newPayoutNote + newConnReq + newConnAcc.length + newCounterCount + newTeachCount + newHireCount + composerBadgeCount + newsBadgeCount + newPromoDecisions.length + newTrackDecisions.length;
   const totalCount = (networkFeeds ? feedTotal : pending.length + promoPending.length) + partnerNew.length;
@@ -11442,15 +11447,15 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
             <>
               {/* Payment account not ready: stays until payouts are, whatever the badge says. */}
               {showPayoutNote && (
-                <button key="payout-note" className={`tm-nrow${ackPayout.includes("payout") ? "" : " is-unread"}`}
-                  onClick={() => { saveIds("artium_ack_payout_v1", ["payout"], setAckPayout); setOpen(false); onGoToPayment(); }}
+                <button key="payout-note" className={`tm-nrow${ackPayout.includes(payoutAckId) ? "" : " is-unread"}`}
+                  onClick={() => { saveIds("artium_ack_payout_v1", [payoutAckId], setAckPayout); setOpen(false); onGoToPayment(); }}
                   style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, textAlign: "left", padding: "13px 16px", border: "none", borderBottom: `1px solid ${C.inkLine}`, background: "transparent", cursor: "pointer", fontFamily: FONT_BODY }}>
                   <span className="tm-ntile" style={{ width: 40, height: 40, borderRadius: 12, flexShrink: 0, background: "rgba(232,134,46,0.14)", color: AMBER_C, display: "flex", alignItems: "center", justifyContent: "center" }}>
                     <CreditCard size={18} strokeWidth={2} />
                   </span>
                   <span style={{ flex: 1, minWidth: 0 }}>
-                    <p className="tm-ntitle" style={{ margin: 0, fontSize: 15, fontWeight: 600, color: C.ivory, lineHeight: 1.3 }}>You haven't set up your payment account yet.</p>
-                    <p className="tm-nsub" style={{ margin: "2px 0 0", fontSize: 13, color: C.ivoryDim, lineHeight: 1.3 }}>Set it up to receive paid bookings.</p>
+                    <p className="tm-ntitle" style={{ margin: 0, fontSize: 15, fontWeight: 600, color: C.ivory, lineHeight: 1.3 }}>{payoutKind === "fix" ? "Your payment account needs attention." : "You haven't set up your payment account yet."}</p>
+                    <p className="tm-nsub" style={{ margin: "2px 0 0", fontSize: 13, color: C.ivoryDim, lineHeight: 1.3 }}>{payoutKind === "fix" ? "Stripe can't pay you right now. Open Payment account to see what it needs." : "Set it up to receive paid bookings."}</p>
                   </span>
                 </button>
               )}
@@ -19001,6 +19006,7 @@ function paymentState(r) {
 }
 const TRANSFER_REASON = {
   country_closed: "Teacher's country was closed (resumes automatically when re-opened)",
+  payout_not_ready: "Teacher's Stripe account can't receive payouts (resumes automatically when Stripe re-enables it)",
   proposal_stale: "Lesson was rescheduled and never re-confirmed",
   session_cancelled: "Lesson cancelled without a late-cancel record",
   dispute_open: "Dispute open",

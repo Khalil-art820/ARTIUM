@@ -6,6 +6,7 @@
 // what actually authenticates the caller.
 import Stripe from "https://esm.sh/stripe@14?target=deno";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { payoutStatusesFor } from "../_shared/payoutStatus.ts";
 
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!, {
   apiVersion: "2024-06-20",
@@ -13,6 +14,9 @@ const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!, {
 });
 
 const webhookSecret = Deno.env.get("STRIPE_WEBHOOK_SECRET")!;
+// Second signing secret, for the "Connected accounts" event destination that
+// points at this same URL. Unset = only the platform destination is accepted.
+const connectWebhookSecret = Deno.env.get("STRIPE_CONNECT_WEBHOOK_SECRET") || "";
 
 const adminClient = createClient(
   Deno.env.get("SUPABASE_URL")!,
@@ -201,6 +205,42 @@ async function syncTransferReversal(p: TransferRow, opts: { refundedCents?: numb
 
 const NEW_FLOW_COLUMNS = "id, teacher_account_id, transfer_status, transfer_id, teacher_amount_cents, gross_amount_cents";
 
+// Brings teacher_payout_accounts in line with what Stripe says right now, with
+// the same rule and fields as stripe-connect-status. Idempotent. An account id
+// we don't know (no row) updates nothing and is a no-op.
+async function syncConnectedAccount(accountId: string, deauthorized: boolean) {
+  const now = new Date().toISOString();
+  let account: Stripe.Account | null = null;
+  try {
+    account = await stripe.accounts.retrieve(accountId);
+  } catch (err) {
+    // Access revoked: the account can't be paid any more, whatever it said before.
+    if (!deauthorized) throw err;
+  }
+  if (!account || deauthorized) {
+    await adminClient.from("teacher_payout_accounts")
+      .update({ payout_status: "disabled", updated_at: now })
+      .eq("stripe_account_id", accountId);
+    return;
+  }
+  const { onboarding, payout } = payoutStatusesFor(account);
+  const update: Record<string, unknown> = {
+    stripe_onboarding_status: onboarding,
+    payout_status: payout,
+    country: account.country || null,
+    requirements_due: account.requirements?.currently_due ?? [],
+    updated_at: now,
+  };
+  // external_accounts may be absent; then leave the stored bank details alone.
+  if (account.external_accounts?.data) {
+    const bank = account.external_accounts.data.find((x: any) => x.object === "bank_account") as any;
+    update.payout_method_last4 = bank?.last4 ?? null;
+    update.payout_method_bank = bank?.bank_name ?? null;
+  }
+  const { error } = await adminClient.from("teacher_payout_accounts").update(update).eq("stripe_account_id", accountId);
+  if (error) throw new Error("payout account update failed");
+}
+
 Deno.serve(async (req) => {
   if (req.method !== "POST") {
     return new Response("Method not allowed", { status: 405 });
@@ -216,9 +256,23 @@ Deno.serve(async (req) => {
   try {
     // constructEventAsync, not constructEvent: Deno's SubtleCrypto is async,
     // and the sync verifier in stripe-node doesn't work in this runtime.
-    event = await stripe.webhooks.constructEventAsync(body, signature, webhookSecret);
+    try {
+      event = await stripe.webhooks.constructEventAsync(body, signature, webhookSecret);
+    } catch (platformErr) {
+      if (!connectWebhookSecret) throw platformErr;
+      event = await stripe.webhooks.constructEventAsync(body, signature, connectWebhookSecret);
+    }
   } catch (err) {
     return new Response(`Webhook signature verification failed: ${err.message}`, { status: 400 });
+  }
+
+  // Events from a teacher's own Stripe account (event.account set) may only
+  // refresh that account's status. Artium's payments live on the platform, so
+  // a charge/refund/dispute from a connected account must never reach the
+  // payment handlers below, even if extra events get ticked in the Dashboard.
+  const ACCOUNT_EVENTS = ["account.updated", "capability.updated", "account.application.deauthorized"];
+  if (event.account && !ACCOUNT_EVENTS.includes(event.type)) {
+    return new Response(JSON.stringify({ received: true, ignored: true }), { headers: { "Content-Type": "application/json" } });
   }
 
   try {
@@ -549,35 +603,16 @@ Deno.serve(async (req) => {
         break;
       }
 
-      case "account.updated": {
-        const account = event.data.object as Stripe.Account;
-        const onboarding = account.details_submitted ? "complete" : "in_progress";
-        const payout = account.charges_enabled && account.payouts_enabled ? "ready"
-          : account.requirements?.disabled_reason ? "disabled"
-          : account.details_submitted ? "pending"
-          : "none";
-        // Same fields stripe-connect-status keeps. Note: this endpoint is
-        // platform-scoped today, so account.updated for connected accounts may
-        // only arrive once a connected-accounts destination is added in the
-        // Stripe Dashboard; until then stripe-connect-status does the work.
-        const update: Record<string, unknown> = {
-          stripe_onboarding_status: onboarding,
-          payout_status: payout,
-          country: account.country || null,
-          requirements_due: account.requirements?.currently_due ?? [],
-          updated_at: new Date().toISOString(),
-        };
-        // external_accounts may be absent from the event; then leave the
-        // stored bank details alone.
-        if (account.external_accounts?.data) {
-          const bank = account.external_accounts.data.find((x: any) => x.object === "bank_account") as any;
-          update.payout_method_last4 = bank?.last4 ?? null;
-          update.payout_method_bank = bank?.bank_name ?? null;
-        }
-        await adminClient
-          .from("teacher_payout_accounts")
-          .update(update)
-          .eq("stripe_account_id", account.id);
+      case "account.updated":
+      case "capability.updated":
+      case "account.application.deauthorized": {
+        // Connected-account events carry event.account; a platform-scoped
+        // account.updated carries the account as its object. Either way the
+        // payload is not trusted: the account is re-fetched from Stripe.
+        const accountId = event.account
+          || (event.type === "account.updated" ? (event.data.object as Stripe.Account).id : undefined);
+        if (!accountId) break;
+        await syncConnectedAccount(accountId, event.type === "account.application.deauthorized");
         break;
       }
 

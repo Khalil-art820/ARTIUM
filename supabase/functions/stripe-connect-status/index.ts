@@ -1,5 +1,6 @@
 import Stripe from "https://esm.sh/stripe@14?target=deno";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { payoutStatusesFor } from "../_shared/payoutStatus.ts";
 
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!, {
   apiVersion: "2024-06-20",
@@ -12,17 +13,8 @@ const CORS = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-// Mirrors the mapping the account.updated webhook handler uses, so a page
-// that calls this right after returning from onboarding sees the same
-// status the webhook would eventually write, without waiting for it.
-function statusesFor(account: Stripe.Account) {
-  const onboarding = account.details_submitted ? "complete" : "in_progress";
-  const payout = account.charges_enabled && account.payouts_enabled ? "ready"
-    : account.requirements?.disabled_reason ? "disabled"
-    : account.details_submitted ? "pending"
-    : "none";
-  return { onboarding, payout };
-}
+// Same rule the stripe-webhook connected-account handler uses (shared copy).
+const statusesFor = (account: Stripe.Account) => payoutStatusesFor(account);
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {

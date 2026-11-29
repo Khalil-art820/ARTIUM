@@ -312,6 +312,16 @@ async function teacherCountryOpen(teacherId: string | null): Promise<boolean | n
   return country?.teacher_paid_lessons_enabled === true;
 }
 
+// true / false, or null when the database could not be read. The account
+// Stripe can pay: teacher_payout_accounts.payout_status is kept current by the
+// connected-account webhook and stripe-connect-status. No row = not payable.
+async function payoutReady(accountId: string | null): Promise<boolean | null> {
+  if (!accountId) return false;
+  const { data, error } = await adminClient.from("teacher_payout_accounts").select("payout_status").eq("stripe_account_id", accountId).maybeSingle();
+  if (error) return null;
+  return data?.payout_status === "ready";
+}
+
 // Payouts held only because the teacher's country was closed go back in the
 // queue as soon as the country re-opens (owner decision 2026-11-29). They are
 // released at once, and processOne re-checks the lesson, the charge and the
@@ -319,21 +329,49 @@ async function teacherCountryOpen(teacherId: string | null): Promise<boolean | n
 async function resumeCountryHolds(): Promise<void> {
   const { data: held, error } = await adminClient
     .from("payments")
-    .select("id, teacher_profile_id")
+    .select("id, teacher_profile_id, teacher_account_id")
     .eq("kind", "lesson")
     .eq("transfer_status", "held")
     .eq("last_transfer_error", "country_closed")
     .order("updated_at", { ascending: true })
     .limit(20);
   if (error) { console.error("release-transfers: country-hold select failed"); return; }
-  for (const h of (held ?? []) as { id: string; teacher_profile_id: string | null }[]) {
+  for (const h of (held ?? []) as { id: string; teacher_profile_id: string | null; teacher_account_id: string | null }[]) {
     const open = await teacherCountryOpen(h.teacher_profile_id);
     if (open !== true) continue; // still closed, or unreadable: try again next run
+    // Also needs a payable account, else processOne would only re-hold it as
+    // payout_not_ready; it stays here until both are true.
+    if ((await payoutReady(h.teacher_account_id)) !== true) continue;
     const { data: moved } = await adminClient.from("payments")
       .update({ transfer_status: "scheduled", release_at: new Date().toISOString(), last_transfer_error: null, updated_at: new Date().toISOString() })
       .eq("id", h.id).eq("transfer_status", "held").eq("last_transfer_error", "country_closed")
       .select("id");
     if (moved?.length) await audit("payment.transfer_resumed_country", h.id, { reason: "country_reopened" });
+  }
+}
+
+// Payouts held because Stripe can't pay the teacher's account (restricted,
+// verification failed, country dropped by Stripe) go back in the queue once the
+// account is 'ready' again AND the country rule passes. processOne re-checks
+// everything before paying.
+async function resumePayoutHolds(): Promise<void> {
+  const { data: held, error } = await adminClient
+    .from("payments")
+    .select("id, teacher_profile_id, teacher_account_id")
+    .eq("kind", "lesson")
+    .eq("transfer_status", "held")
+    .eq("last_transfer_error", "payout_not_ready")
+    .order("updated_at", { ascending: true })
+    .limit(20);
+  if (error) { console.error("release-transfers: payout-hold select failed"); return; }
+  for (const h of (held ?? []) as { id: string; teacher_profile_id: string | null; teacher_account_id: string | null }[]) {
+    if ((await payoutReady(h.teacher_account_id)) !== true) continue;
+    if ((await teacherCountryOpen(h.teacher_profile_id)) !== true) continue;
+    const { data: moved } = await adminClient.from("payments")
+      .update({ transfer_status: "scheduled", release_at: new Date().toISOString(), last_transfer_error: null, updated_at: new Date().toISOString() })
+      .eq("id", h.id).eq("transfer_status", "held").eq("last_transfer_error", "payout_not_ready")
+      .select("id");
+    if (moved?.length) await audit("payment.transfer_resumed_payout", h.id, { reason: "payout_ready_again" });
   }
 }
 
@@ -424,6 +462,12 @@ async function processOne(p: Payment): Promise<Outcome> {
     const countryOpen = await teacherCountryOpen(p.teacher_profile_id);
     if (countryOpen === null) return await release(p, new Date(Date.now() + 5 * 60 * 1000));
     if (!countryOpen) return await hold(p, "country_closed", "payment.transfer_blocked_country");
+
+    // Stripe must be able to pay the account. Checked after the country so a
+    // payment has one hold reason; each resume needs both conditions true.
+    const ready = await payoutReady(p.teacher_account_id);
+    if (ready === null) return await release(p, new Date(Date.now() + 5 * 60 * 1000));
+    if (!ready) return await hold(p, "payout_not_ready", "payment.transfer_blocked_payout");
 
     // 5. Pay. The key carries the attempt number and amount: Stripe caches an
     // error under a key for 24 h and rejects the same key with other params, so
@@ -598,6 +642,7 @@ Deno.serve(async (req) => {
     await recoverStuck();
     await scheduleMissed();
     await resumeCountryHolds();
+    await resumePayoutHolds();
 
     const { data: due, error: dueError } = await adminClient
       .from("payments")
