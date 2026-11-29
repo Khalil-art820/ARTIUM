@@ -18041,6 +18041,26 @@ function AdminCountries({ card }) {
   }
   React.useEffect(() => { load(); }, []);
 
+  // One click opens paid lessons in every country Stripe supports whose
+  // teachers are still pending. Countries the owner DISABLED are never
+  // touched, and countries Stripe adds later stay pending until the next
+  // click (owner decision 2026-11-29). Each row change is audited.
+  const enableable = (rows || []).filter((r) => r.stripe_connect_supported && String(r.teacher_status).startsWith("PENDING"));
+  async function enableAllStripe() {
+    if (!enableable.length) return;
+    const names = enableable.map((r) => r.name).join(", ");
+    if (!window.confirm(`Teachers in these ${enableable.length} countries will be able to take paid lessons:\n\n${names}\n\nFrance is the only country tested end to end so far, so the first payout to another country will be the first real cross-border payout. Continue?`)) return;
+    setSyncBusy(true); setSyncMsg(null);
+    const { data, error } = await supabase.from("countries")
+      .update({ teacher_status: "ENABLED" })
+      .in("iso2", enableable.map((r) => r.iso2))
+      .select("iso2");
+    setSyncBusy(false);
+    if (error) { setSyncMsg({ bad: true, text: error.message }); return; }
+    setSyncMsg({ bad: false, text: `Enabled teachers in ${data?.length || 0} countries.` });
+    await load();
+  }
+
   async function syncNow() {
     setSyncBusy(true); setSyncMsg(null);
     try {
@@ -18099,6 +18119,12 @@ function AdminCountries({ card }) {
           style={{ fontSize: 12.5, fontWeight: 700, padding: "7px 13px", borderRadius: 999, border: `1px solid ${C.inkLine}`, background: "transparent", color: C.ivory, cursor: syncBusy ? "wait" : "pointer" }}>
           {syncBusy ? "Checking…" : "Sync with Stripe now"}
         </button>
+        {enableable.length > 0 && (
+          <button type="button" onClick={enableAllStripe} disabled={syncBusy}
+            style={{ fontSize: 12.5, fontWeight: 700, padding: "7px 13px", borderRadius: 999, border: "none", background: BRASS_GRAD, color: C.brassText, cursor: syncBusy ? "wait" : "pointer" }}>
+            Enable all Stripe countries ({enableable.length})
+          </button>
+        )}
         {syncMsg && <p style={{ margin: 0, flexBasis: "100%", fontSize: 12, color: syncMsg.bad ? C.burgundy : OK_C }}>{syncMsg.text}</p>}
       </div>
       {open ? (
