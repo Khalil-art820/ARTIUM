@@ -96,6 +96,7 @@ const SERVER_ERR_MSG = {
   country_not_available: "Artium isn't available in your country yet.",
   country_payment_restricted: "Payments aren't available from your country yet.",
   country_required: "Please choose your country.",
+  teaching_country_not_eligible: "Teaching isn't available from your country yet: Artium can't pay teachers there.",
   country_check_failed: "Payment couldn't start. Please try again.",
   session_in_past: "Choose a time in the future.",
   invalid_session_time: "Choose a valid time.",
@@ -107,7 +108,7 @@ const SERVER_ERR_MSG = {
 // A profile write the database refused for the country rule raises a message
 // containing the code; turn it into the plain sentence.
 const dbErrMsg = (m) => {
-  const hit = String(m || "").match(/country_not_available|country_required/);
+  const hit = String(m || "").match(/country_not_available|country_required|teaching_country_not_eligible/);
   return hit ? SERVER_ERR_MSG[hit[0]] : m;
 };
 // A lesson_sessions write the database refused raises a message containing
@@ -116,7 +117,7 @@ const sessionErrMsg = (m, fallback) => {
   const hit = String(m || "").match(/session_in_past|invalid_session_time|session_already_started|teacher_cannot_confirm|reschedule_too_close/);
   return hit ? SERVER_ERR_MSG[hit[0]] : fallback;
 };
-const isCountryErr = (m) => /country_not_available|country_required/.test(String(m || ""));
+const isCountryErr = (m) => /country_not_available|country_required|teaching_country_not_eligible/.test(String(m || ""));
 const serverErrMsg = (code, fallback) => SERVER_ERR_MSG[String(code || "")] || fallback;
 const isKnownErrMsg = (m) => Object.values(SERVER_ERR_MSG).includes(m);
 // Returning from a cancelled Stripe checkout: drop every pending-pay flag
@@ -875,6 +876,8 @@ const emptyDraft = () => ({
   id: null,
   email: "", password: "", confirmPassword: "",
   name: "", years: "", instruments: [],
+  // Country of residence (ISO2), saved to profiles.country_code.
+  countryCode: "",
   // Optional home city, used only to place them on the globe.
   homeCity: null, homeCityTouched: false,
   conservatoryId: null, conservatoryEmail: "", conservatoryVerified: false,
@@ -2817,14 +2820,14 @@ export default function App() {
       const pendingLearner = authUser.user_metadata?.pendingLearner;
       if (pendingStudent) {
         supabase.from("profiles").insert(toDbProfile(pendingStudent, authUser.id)).select().single().then(async ({ data: insertedProfile, error }) => {
-          if (error) { setAuthError(error.message); return; }
+          if (error) { setAuthError(dbErrMsg(error.message)); return; }
           // Same reason as the other two inserts: the context fetched a
           // profile that did not exist yet, so it must be told about this one.
           if (insertedProfile) setAuthProfile(insertedProfile);
           supabase.auth.updateUser({ data: { pendingProfile: null } });
           const isDoc = needsReview(pendingStudent);
           if (isDoc) { await insertVerificationRequest(authUser.id, pendingStudent); }
-          const me = { id: authUser.id, name: pendingStudent.name, instruments: instrumentsOf(pendingStudent), conservatoryId: pendingStudent.conservatoryId, year: pendingStudent.years, bio: pendingStudent.bio, tastes: pendingStudent.tastes, pieces: pendingStudent.pieces, links: pendingStudent.links || {}, top: pendingStudent.top, flop: pendingStudent.flop, photoUrl: pendingStudent.photoUrl, teaching: pendingStudent.teaching, online: true };
+          const me = { id: authUser.id, name: pendingStudent.name, instruments: instrumentsOf(pendingStudent), conservatoryId: pendingStudent.conservatoryId, countryCode: pendingStudent.countryCode || "", year: pendingStudent.years, bio: pendingStudent.bio, tastes: pendingStudent.tastes, pieces: pendingStudent.pieces, links: pendingStudent.links || {}, top: pendingStudent.top, flop: pendingStudent.flop, photoUrl: pendingStudent.photoUrl, teaching: pendingStudent.teaching, online: true };
           setMyProfile(me);
           if (isDoc) { setScreen("pendingReview"); return; }
           if (!isAdminEmail(authUser.email)) {
@@ -3495,6 +3498,14 @@ export default function App() {
     window.addEventListener("artium-open-payment", h);
     return () => window.removeEventListener("artium-open-payment", h);
   }, []);
+  // The bell asks for the profile editor at the Teaching step with an event too.
+  const editProfileRef = useRef(null);
+  editProfileRef.current = () => { if (myProfile) editProfile(5); };
+  useEffect(() => {
+    const h = () => editProfileRef.current && editProfileRef.current();
+    window.addEventListener("artium-edit-teaching", h);
+    return () => window.removeEventListener("artium-edit-teaching", h);
+  }, []);
   function backFromPaymentAccount() {
     const r = paymentReturn.current;
     paymentReturn.current = null;
@@ -3590,7 +3601,7 @@ export default function App() {
     }
     if (editingProfile) {
       const { error } = await supabase.from("profiles").update(toDbProfile(draft, myProfile.id)).eq("id", myProfile.id);
-      if (error) { setAuthError(error.message); return; }
+      if (error) { setAuthError(dbErrMsg(error.message)); return; }
       // Private teacher details stay out of the roster copy of the profile.
       const { compliance: _c, complianceLegacy: _l, savedCompliance: _s, ...pub } = draft;
       const updated = { ...myProfile, ...pub };
@@ -3696,7 +3707,7 @@ export default function App() {
     enterApp(userId, email);
   }
   function enterApp(userId, email) {
-    const me = { id: userId || draft.id, name: draft.name || "Your name", instruments: instrumentsOf(draft), conservatoryId: draft.conservatoryId, year: draft.years || "Current student", bio: draft.bio, tastes: draft.tastes, pieces: draft.pieces, links: draft.links || {}, top: draft.top, flop: draft.flop, photoUrl: draft.photoUrl, teaching: draft.teaching, online: true };
+    const me = { id: userId || draft.id, name: draft.name || "Your name", instruments: instrumentsOf(draft), conservatoryId: draft.conservatoryId, countryCode: draft.countryCode || "", year: draft.years || "Current student", bio: draft.bio, tastes: draft.tastes, pieces: draft.pieces, links: draft.links || {}, top: draft.top, flop: draft.flop, photoUrl: draft.photoUrl, teaching: draft.teaching, online: true };
     setMyProfile(me);
     // Same reason as the roster add in the auth effect: the owner does not
     // appear on the map they administer. The email is passed in because this
@@ -7799,6 +7810,9 @@ function SignupFlow({ draft, update, toggleTaste, step, setStep, editing, onSubm
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [confirmFresh, setConfirmFresh] = useState(false);
   const [confirmSubmit, setConfirmSubmit] = useState(false);
+  // Teaching validity reads the payable-country list; re-render once it has loaded.
+  const [, setCountriesTick] = useState(0);
+  useEffect(() => { let live = true; loadCountries().then(() => { if (live) setCountriesTick(1); }).catch(() => {}); return () => { live = false; }; }, []);
   // One signup for the whole app: everyone who reaches this flow now arrives
   // already authenticated (see AuthPrompt / startApply's freshAuthedDraft),
   // so the account-creation step this used to open on never has anything to
@@ -7813,7 +7827,7 @@ function SignupFlow({ draft, update, toggleTaste, step, setStep, editing, onSubm
   const idx = skipAccountStep ? step : step - 1;
   const stepValid = [
     !skipAccountStep ? draft.email.trim().length > 3 && draft.password.length >= 6 && draft.password === draft.confirmPassword : null,
-    draft.name.trim().length > 1 && instrumentsOf(draft).length > 0
+    draft.name.trim().length > 1 && instrumentsOf(draft).length > 0 && !!draft.countryCode
       // A year or Diploma is required; Masters / Doctoral are optional extras.
       && (() => { const st = parseStudy(draft.years); return !!st.year || st.graduated; })(),
     // On the document route the upload is what gates the step — a conservatory
@@ -7849,7 +7863,9 @@ function SignupFlow({ draft, update, toggleTaste, step, setStep, editing, onSubm
     (editing || !!draft.teaching.answered) && (!draft.teaching.open || (!!draft.teaching.mode
       && (draft.teaching.mode === "online" || (draft.teaching.cities || []).length > 0)
       // The price is what learners pay through Stripe — no price, no paid lessons.
-      && Number(draft.teaching.price) > 0)),
+      && Number(draft.teaching.price) > 0)
+      // Only where Artium can pay teachers; otherwise "Not right now" or another country.
+      && teachCountryPayable(teachIso(draft))),
     // Concerts: an answer, and where they can perform if yes.
     (() => { const c = concertsOf(draft); return (editing || c.answered) && (!c.open || c.regions.length > 0); })(),
   ].filter((v) => v !== null);
@@ -7875,7 +7891,9 @@ function SignupFlow({ draft, update, toggleTaste, step, setStep, editing, onSubm
   // What an unfinished step is missing — same order as stepValid.
   const stepHints = [
     !skipAccountStep ? "Enter your email and a password of at least 6 characters, typed the same twice." : null,
-    "Add your name, your year of study (or Diploma), and at least one instrument.",
+    draft.name.trim().length > 1 && instrumentsOf(draft).length > 0 && !!(() => { const st = parseStudy(draft.years); return st.year || st.graduated; })() && !draft.countryCode
+      ? "Choose your country of residence."
+      : "Add your name, your year of study (or Diploma), and at least one instrument.",
     !draft.applicant ? "Choose whether you have a conservatory email."
       : draft.verifyMethod === "document" ? "Upload your proof of enrolment to continue."
       : draft.transferPending ? "Confirm your new conservatory to continue."
@@ -7888,6 +7906,7 @@ function SignupFlow({ draft, update, toggleTaste, step, setStep, editing, onSubm
       : !draft.teaching.mode ? "Choose how you'd like to teach."
       : draft.teaching.mode !== "online" && !(draft.teaching.cities || []).length ? "Add at least one city where you can teach in person."
       : !(Number(draft.teaching.price) > 0) ? "Set your price per session."
+      : !teachCountryPayable(teachIso(draft)) ? "Artium can't pay teachers in your country yet. Choose “Not right now”, or change your country of residence."
       : "",
     !concertsOf(draft).answered && !editing ? "Tell us whether you're open to giving concerts." : "Choose at least one region where you can perform.",
   ].filter((v) => v !== null);
@@ -8312,6 +8331,29 @@ const teacherCountryOpen = (iso) => {
   const r = _countryRows && _countryRows.find((c) => c.iso2 === iso);
   return !r || r.teacher_registration_enabled !== false;
 };
+// Teaching is only open where Artium can pay out: list_countries
+// teacher_paid_lessons_enabled. Unknown (list not loaded, unknown code) counts
+// as payable: the database is the real check.
+const teachCountryPayable = (iso) => {
+  const r = iso && _countryRows && _countryRows.find((c) => c.iso2 === iso);
+  return !r || r.teacher_paid_lessons_enabled === true;
+};
+// In edit mode a saved establishment country (Payment account) wins over the
+// country of residence on the profile.
+const savedTeachCountry = (d) => { const s = d && d.savedCompliance; return s && s.loaded ? (s.establishment || s.residence || "") : ""; };
+const teachIso = (d) => savedTeachCountry(d) || (d && d.countryCode) || "";
+// A country guessed from the home city search, else the conservatory (names, not codes).
+// Step 1 passes only the home city, so its pre-fill is never a conservatory guess.
+function guessCountryIso(rows, d) {
+  const lang = currentLanguage();
+  const raw = d.homeCity?.country || CONSERVATORIES.find((c) => c.id === d.conservatoryId)?.country || "";
+  const want = String(raw).trim().toLowerCase();
+  if (!want || !rows) return "";
+  const iso = COUNTRY_NAME_ALIAS[want];
+  const row = rows.find((c) => (iso && c.iso2 === iso) || String(c.name || "").toLowerCase() === want
+    || countryLabel(c, "en").toLowerCase() === want || countryLabel(c, lang).toLowerCase() === want);
+  return row ? row.iso2 : "";
+}
 const PHONE_ERR_MSG = "Enter your phone number with its country code, for example +33 6 12 34 56 78.";
 // A calm notice for the teacher's own teaching area. One at a time:
 // missing details, then country not enabled, then payouts not ready.
@@ -8718,6 +8760,31 @@ function HomeCityField({ draft, update }) {
 }
 
 function StepIntro({ draft, update }) {
+  // Country of residence: the reference for where they can teach from.
+  const [cRows, setCRows] = useState(_countryRows);
+  const [cFailed, setCFailed] = useState(false);
+  const [cAttempt, setCAttempt] = useState(0);
+  const cPrefilled = useRef(false);
+  useEffect(() => {
+    let live = true;
+    setCFailed(false);
+    loadCountries().then((d) => { if (live) setCRows(d); }).catch(() => { if (live) setCFailed(true); });
+    return () => { live = false; };
+  }, [cAttempt]);
+  useEffect(() => {
+    if (!cRows || cPrefilled.current || draft.countryCode) return;
+    cPrefilled.current = true;
+    const open = (iso) => iso && cRows.some((c) => c.iso2 === iso && c.teacher_registration_enabled !== false);
+    // Only from a home city the member picked themselves. No browser-language
+    // or conservatory guess: this answer decides whether they may teach, so a
+    // silent wrong guess must not stand in for their choice.
+    const guess = draft.homeCity?.country ? guessCountryIso(cRows, { homeCity: draft.homeCity }) : "";
+    const pick = open(guess) ? guess : "";
+    if (pick) update({ countryCode: pick });
+    // eslint-disable-next-line
+  }, [cRows]);
+  const countryF = { list: cRows, failed: cFailed, loading: !cRows && !cFailed, country: draft.countryCode || "",
+    setCountry: (v) => update({ countryCode: v }), retry: () => setCAttempt((n) => n + 1) };
   const picked = instrumentsOf(draft);
   const full = picked.length >= MAX_INSTRUMENTS;
   // The chips are a view of draft.years, not a second copy of it. Parsing on
@@ -8772,6 +8839,9 @@ function StepIntro({ draft, update }) {
             onClick={() => setStudy({ ...study, graduated: !study.graduated, year: "" })}
           >{GRADUATED}</Chip>
         </div>
+      </Field>
+      <Field label="Country of residence" req>
+        <CountrySelect f={countryF} teacher noEmpty={!!draft.countryCode} />
       </Field>
       {/* Thirty-six instruments read as a wall of words; the drawings are what
           the eye finds first, so a cellist stops scanning at the cello. Tiles
@@ -11043,6 +11113,32 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
     return () => { clearInterval(t); document.removeEventListener("visibilitychange", tick); window.removeEventListener("artium-payout-change", loadPayout); };
   }, [payoutWatch, loadPayout]);
   const showPayoutNote = payoutWatch && payoutNeeds === true;
+  // "You can teach again": the country that blocked teaching can now be paid.
+  // Watched for any signed-in musician (blocked people have teaching off). The
+  // server clears the block (lifted_at) and never switches teaching back on.
+  const [teachLift, setTeachLift] = React.useState(null);   // { at, name } | null
+  const [ackTeachLift, setAckTeachLift] = React.useState(() => readAckIds("artium_ack_teachlift_v1"));
+  const liftWatch = !!(networkFeeds && myProfile?.id);
+  const loadLift = React.useCallback(async () => {
+    if (!liftWatch) return;
+    try {
+      const r = await supabase.from("teaching_country_blocks").select("country, lifted_at").eq("profile_id", myProfile.id).maybeSingle();
+      if (r.error) return;
+      if (!r.data || !r.data.lifted_at) { setTeachLift(null); return; }
+      const list = await loadCountries().catch(() => []);
+      const row = list.find((c) => c.iso2 === r.data.country);
+      setTeachLift({ at: String(r.data.lifted_at), name: row ? countryLabel(row, currentLanguage()) : r.data.country });
+    } catch { /* defensive: stay quiet */ }
+  }, [liftWatch, myProfile?.id]);
+  React.useEffect(() => {
+    if (!liftWatch) { setTeachLift(null); return; }
+    loadLift();
+    const tick = () => { if (!document.hidden) loadLift(); };
+    const t = setInterval(tick, 30000);
+    document.addEventListener("visibilitychange", tick);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", tick); };
+  }, [liftWatch, loadLift]);
+  const showTeachLift = !!teachLift && !ackTeachLift.includes(teachLift.at);
   const saveIds = (key, ids, set) => { try { localStorage.setItem(key, JSON.stringify(ids)); } catch { /* private mode */ } set(ids); };
   const ref = React.useRef(null);
 
@@ -11068,6 +11164,7 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
     setAckCounterKeys(counterKeys);
     saveIds("artium_ack_connreq_v1", connIn.map((r) => r.id), setAckConnReq);
     if (showPayoutNote) saveIds("artium_ack_payout_v1", ["payout"], setAckPayout);
+    if (showTeachLift) saveIds("artium_ack_teachlift_v1", [...ackTeachLift, teachLift.at], setAckTeachLift);
     if (includePromos) {
       saveIds("artium_seen_connacc_v1", Array.from(new Set([...seenConnAcc, ...connAccepted.map((r) => r.id)])), setSeenConnAcc);
       const promoKeys = myPromoDecisions.map((p) => promoKeyOf(p));
@@ -11211,7 +11308,8 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
   const newConnReq = connIn.filter((r) => !ackConnReq.includes(r.id)).length;
   const newConnAcc = connAccepted.filter((r) => !seenConnAcc.includes(r.id));
   const newPayoutNote = showPayoutNote && !ackPayout.includes("payout") ? 1 : 0;
-  const feedTotal = newPayoutNote + newConnReq + newConnAcc.length + newCounterCount + newTeachCount + newHireCount + composerBadgeCount + newsBadgeCount + newPromoDecisions.length + newTrackDecisions.length;
+  const newTeachLift = showTeachLift ? 1 : 0;
+  const feedTotal = newTeachLift + newPayoutNote + newConnReq + newConnAcc.length + newCounterCount + newTeachCount + newHireCount + composerBadgeCount + newsBadgeCount + newPromoDecisions.length + newTrackDecisions.length;
   const totalCount = (networkFeeds ? feedTotal : pending.length + promoPending.length) + partnerNew.length;
 
   // A ~40px tinted tile, its icon, a title over a status line, and a
@@ -11353,6 +11451,19 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
                   <span style={{ flex: 1, minWidth: 0 }}>
                     <p className="tm-ntitle" style={{ margin: 0, fontSize: 15, fontWeight: 600, color: C.ivory, lineHeight: 1.3 }}>You haven't set up your payment account yet.</p>
                     <p className="tm-nsub" style={{ margin: "2px 0 0", fontSize: 13, color: C.ivoryDim, lineHeight: 1.3 }}>Set it up to receive paid bookings.</p>
+                  </span>
+                </button>
+              )}
+              {/* Teaching can be turned back on: the block on their country has lifted. */}
+              {showTeachLift && (
+                <button key="teach-lift-note" className="tm-nrow is-unread"
+                  onClick={() => { saveIds("artium_ack_teachlift_v1", [...ackTeachLift, teachLift.at], setAckTeachLift); setOpen(false); try { window.dispatchEvent(new Event("artium-edit-teaching")); } catch { /* old browser */ } }}
+                  style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, textAlign: "left", padding: "13px 16px", border: "none", borderBottom: `1px solid ${C.inkLine}`, background: "transparent", cursor: "pointer", fontFamily: FONT_BODY }}>
+                  <span className="tm-ntile" style={{ width: 40, height: 40, borderRadius: 12, flexShrink: 0, background: brassA("0.14"), color: C.brass, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                    <GraduationCap size={18} strokeWidth={2} />
+                  </span>
+                  <span style={{ flex: 1, minWidth: 0 }}>
+                    <p className="tm-ntitle" style={{ margin: 0, fontSize: 15, fontWeight: 600, color: C.ivory, lineHeight: 1.3 }}>{`Good news: you can now teach on Artium from ${teachLift.name}. Turn teaching back on in your profile.`}</p>
                   </span>
                 </button>
               )}
@@ -14497,28 +14608,33 @@ function StepTeaching({ draft, update, editing }) {
   const setT = (partial) => update({ teaching: { ...t, ...partial } });
   const bannerComp = draft.savedCompliance;
   const openPaymentAccount = () => { try { window.dispatchEvent(new Event("artium-open-payment")); } catch { /* old browser */ } };
-  // Signup has no country field, so the likely country is inferred from the
-  // city search, else the conservatory. Unknown or unmatched = no warning.
-  const [payCountries, setPayCountries] = useState(null);
+  // Where they teach from: the establishment country saved in Payment account
+  // wins, otherwise the country of residence from the first step.
+  const [payCountries, setPayCountries] = useState(_countryRows);
   useEffect(() => {
-    if (editing || !t.open) return undefined;
     let live = true;
     loadCountries().then((d) => { if (live) setPayCountries(d); }).catch(() => {});
     return () => { live = false; };
-  }, [editing, t.open]);
-  const payoutHint = React.useMemo(() => {
-    if (editing || !t.open || !payCountries) return { closed: false, name: "", names: [] };
-    const lang = currentLanguage();
-    const names = eligibleCountryNames(payCountries, countryLabel, lang);
-    const raw = draft.homeCity?.country || CONSERVATORIES.find((c) => c.id === draft.conservatoryId)?.country || "";
-    const want = String(raw).trim().toLowerCase();
-    const iso = COUNTRY_NAME_ALIAS[want];
-    const row = want ? payCountries.find((c) => (iso && c.iso2 === iso)
-      || String(c.name || "").toLowerCase() === want
-      || countryLabel(c, "en").toLowerCase() === want
-      || countryLabel(c, lang).toLowerCase() === want) : null;
-    return { closed: !!row && row.teacher_paid_lessons_enabled !== true, name: row ? countryLabel(row, lang) : "", names };
-  }, [editing, t.open, payCountries, draft.homeCity, draft.conservatoryId]);
+  }, []);
+  // Their own open block (teaching switched off because the country can't be paid).
+  const [block, setBlock] = useState(null);
+  useEffect(() => {
+    if (!editing || !draft.id) return undefined;
+    let live = true;
+    Promise.resolve(supabase.from("teaching_country_blocks").select("country, lifted_at").eq("profile_id", draft.id).maybeSingle())
+      .then(({ data, error }) => { if (live) setBlock(!error && data && !data.lifted_at ? data : null); }, () => {});
+    return () => { live = false; };
+  }, [editing, draft.id]);
+  const lang = currentLanguage();
+  const savedIso = savedTeachCountry(draft);
+  const iso = teachIso(draft);
+  const crow = iso && payCountries ? payCountries.find((c) => c.iso2 === iso) : null;
+  const unpayable = !!crow && crow.teacher_paid_lessons_enabled !== true;
+  const cname = crow ? countryLabel(crow, lang) : "";
+  const eligibleNames = React.useMemo(() => eligibleCountryNames(payCountries, countryLabel, lang), [payCountries, lang]);
+  const blockRow = block && payCountries ? payCountries.find((c) => c.iso2 === block.country) : null;
+  const blockName = blockRow ? countryLabel(blockRow, lang) : (block ? block.country : "");
+  const errBox = { margin: "0 0 16px", padding: "11px 13px", borderRadius: 10, background: "rgba(176,58,46,0.07)", border: "1px solid rgba(176,58,46,0.45)", fontSize: 13, lineHeight: 1.55, color: C.ivory };
   return (
     <div>
       {editing && draft.id && t.open && (
@@ -14530,10 +14646,34 @@ function StepTeaching({ draft, update, editing }) {
       </p>
       <Field label="Are you open to teaching?" req>
         <div className="flex flex-wrap gap-2">
-          <Chip active={t.open} onClick={() => setT({ open: true, answered: true })}>Yes, I'd like to teach</Chip>
+          <Chip active={t.open} disabled={unpayable} onClick={() => setT({ open: true, answered: true })}>Yes, I'd like to teach</Chip>
           <Chip active={!t.open && (t.answered || editing)} onClick={() => setT({ open: false, mode: "", price: "", answered: true })}>Not right now</Chip>
         </div>
       </Field>
+      {savedIso && cname && (
+        <p className="text-sm" style={{ margin: "-8px 0 16px", color: C.ivoryDim, lineHeight: 1.55 }}>
+          {`You teach from ${cname}`}{" "}
+          <button type="button" onClick={openPaymentAccount} style={{ background: "none", border: "none", padding: 0, cursor: "pointer", color: C.brassLabel, fontWeight: 600, textDecoration: "underline", font: "inherit" }}>Change it in Settings → Payment account</button>
+        </p>
+      )}
+      {/* Profile edit: one box. Teaching off by the block, or not available
+          from the saved country; the signup wording ("join as a musician")
+          doesn't fit someone already on Artium. */}
+      {editing && unpayable && (
+        <div role="note" style={errBox}>
+          <p style={{ margin: 0 }}>{block && blockName
+            ? `Teaching was turned off because Artium can't pay teachers in ${blockName}.`
+            : "Teaching isn't available from your country yet: Artium can't pay teachers there."}</p>
+          <p style={{ margin: "4px 0 0" }}>We'll let you know as soon as that changes.</p>
+          <EligibleCountries names={eligibleNames} linkColor={C.brass} textColor={C.ivoryDim} fontSize={13} />
+        </div>
+      )}
+      {!editing && unpayable && (
+        <div role="alert" style={errBox}>
+          <p style={{ margin: 0 }}>{`Artium can't pay teachers based in ${cname} yet, so teaching isn't available there. You can still join as a musician — choose “Not right now” — and we'll let you know when it opens.`}</p>
+          <EligibleCountries names={eligibleNames} linkColor={C.brass} textColor={C.ivoryDim} fontSize={13} />
+        </div>
+      )}
       {t.open && (
         <>
           <Field label="How do you teach?" req>
@@ -14575,15 +14715,11 @@ function StepTeaching({ draft, update, editing }) {
               Optional · {(t.pitch || "").length}/{TEACHING_PITCH_MAX}
             </p>
           </Field>
-          {!editing && (
-            <div role="note" style={{ margin: "4px 0 16px", padding: "11px 13px", borderRadius: 10, background: warm("0.05"), border: `1px solid ${payoutHint.closed ? C.brass : C.inkLine}`, fontSize: 13, lineHeight: 1.55, color: C.ivoryDim }}>
-              {payoutHint.closed
-                ? <p style={{ margin: 0 }}>{`Artium can't pay teachers based in ${payoutHint.name} yet — paid lessons are only open where our payment provider, Stripe, can pay you. You can still create your profile; you'll see your payout status in Settings → Payment account.`}</p>
-                : <>
-                    <p style={{ margin: 0 }}>To be paid for lessons, you'll set up your payment account in Settings → Payment account once your profile is approved.</p>
-                    <p style={{ margin: "4px 0 0" }}>Paid lessons are only available to teachers based in some countries.</p>
-                  </>}
-              <EligibleCountries names={payoutHint.names} linkColor={C.brass} textColor={C.ivoryDim} fontSize={13} />
+          {!editing && !unpayable && (
+            <div role="note" style={{ margin: "4px 0 16px", padding: "11px 13px", borderRadius: 10, background: warm("0.05"), border: `1px solid ${C.inkLine}`, fontSize: 13, lineHeight: 1.55, color: C.ivoryDim }}>
+              <p style={{ margin: 0 }}>To be paid for lessons, you'll set up your payment account in Settings → Payment account once your profile is approved.</p>
+              <p style={{ margin: "4px 0 0" }}>Paid lessons are only available to teachers based in some countries.</p>
+              <EligibleCountries names={eligibleNames} linkColor={C.brass} textColor={C.ivoryDim} fontSize={13} />
             </div>
           )}
           {/* Only once there's a real profile row to attach a Stripe account
@@ -18353,7 +18489,7 @@ function AdminCountries({ card }) {
 // What closing these countries freezes, in plain words, for the admin
 // confirmation (country_close_impact, admin-only, counts and totals only).
 async function closeImpactText(codes, names) {
-  const fallback = "Learners won't be able to pay these teachers, and payouts still waiting will be held until the country is open again (then they're paid automatically).";
+  const fallback = "Learners won't be able to pay these teachers, and payouts still waiting will be held until the country is open again (then they're paid automatically). Teachers based there will have teaching turned off and will be notified when the country reopens.";
   try {
     const { data, error } = await supabase.rpc("country_close_impact", { p_codes: codes });
     if (error || !Array.isArray(data)) return fallback;
@@ -18362,7 +18498,7 @@ async function closeImpactText(codes, names) {
       const name = names[codes.indexOf(r.iso2)] || r.iso2;
       return `${name}: ${r.teachers} teacher${r.teachers === 1 ? "" : "s"} based there, ${r.waiting_payouts} payout${r.waiting_payouts === 1 ? "" : "s"} waiting (${eur(r.waiting_cents)}).`;
     });
-    return `${lines.join("\n")}\n\nLearners won't be able to pay these teachers. Waiting payouts are held, not lost, and are paid automatically when the country is open again.`;
+    return `${lines.join("\n")}\n\nLearners won't be able to pay these teachers. Waiting payouts are held, not lost, and are paid automatically when the country is open again. Teachers based there will have teaching turned off on their profile, and will be notified when the country reopens.`;
   } catch {
     return fallback;
   }

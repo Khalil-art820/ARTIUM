@@ -50,6 +50,8 @@ export function toDbProfile(draft, id) {
     instrument: instrument || null,
     instrument_2: instrument2 || null,
     conservatory_id: draft.conservatoryId,
+    // Country of residence (ISO2); never sent empty, so a save can't erase it.
+    ...(draft.countryCode ? { country_code: draft.countryCode } : {}),
     year: draft.years,
     bio: draft.bio,
     tastes: draft.tastes,
@@ -117,6 +119,7 @@ export function fromDbProfile(row) {
     instruments: instrumentsOf({ instrument: row.instrument, instrument2: row.instrument_2 }),
     instrument: row.instrument,
     conservatoryId: row.conservatory_id,
+    countryCode: row.country_code || "",
     // "Graduated" was renamed "Diploma"; older rows still carry the old word.
     year: typeof row.year === "string" ? row.year.replace(/\bGraduated\b/g, "Diploma") : row.year,
     bio: row.bio,

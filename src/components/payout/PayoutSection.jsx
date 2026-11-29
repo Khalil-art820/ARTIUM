@@ -87,7 +87,7 @@ function ClosedCard({ name, names, onChange }) {
   return (
     <section style={{ border: `1px solid ${PO.cardBorder}`, borderRadius: 12, background: "#fff", padding: "10px 16px 18px" }}>
       <Hero glyph={<DocGlyph />} title={`Payouts aren't available in ${name}`}
-        subtitle="Artium can't pay teachers based there yet. Paid lessons are only open in countries where our payment provider, Stripe, can pay you." />
+        subtitle="Artium can't pay teachers based there yet. Paid lessons are only open in countries where our payment provider, Stripe, can pay you. Teaching is off on your profile while payouts aren't available, and we'll let you know when that changes." />
       <div style={{ marginTop: 6, textAlign: "center" }}><EligibleCountries names={names} /></div>
       <div style={{ marginTop: 18 }}>
         <Button variant="secondary" onClick={onChange}>Change my country</Button>

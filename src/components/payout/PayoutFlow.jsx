@@ -157,6 +157,20 @@ export default function PayoutFlow({ initialStep = 1, profile, compliance, authE
   const row = countryRow(est);
   const countryClosed = !!row && row.teacher_paid_lessons_enabled !== true;
   const eligibleNames = useMemo(() => eligibleCountryNames(countries, countryLabel, lang), [countries, lang]); // eslint-disable-line
+  // Whether teaching is on right now: saving an unpayable country turns it off.
+  const [teachingOn, setTeachingOn] = useState(false);
+  useEffect(() => {
+    if (!deps || !deps.profileId) return undefined;
+    let live = true;
+    Promise.resolve(supabase.from("profiles").select("teaching_open, country_code").eq("id", deps.profileId).maybeSingle())
+      .then(({ data }) => {
+        if (!live || !data) return;
+        setTeachingOn(!!data.teaching_open);
+        // No saved place yet: start from the country of residence on the profile.
+        if (data.country_code) setCmp((x) => (x.residence ? x : { ...x, residence: data.country_code }));
+      }, () => {});
+    return () => { live = false; };
+  }, [deps && deps.profileId]); // eslint-disable-line
 
   // Saved numbers come back masked; they are kept unless the member replaces them.
   const p = profile || {};
@@ -349,7 +363,10 @@ export default function PayoutFlow({ initialStep = 1, profile, compliance, authE
           )}
           {placeMsg && <p role="alert" style={{ margin: "10px 0 0", fontSize: 13, lineHeight: 1.4, color: PO.error }}>{placeMsg}</p>}
           {countryClosed && (
-            <Callout tone="warn" extra={<EligibleCountries names={eligibleNames} />}>
+            <Callout tone="warn" extra={<>
+              {teachingOn && <p style={{ margin: "6px 0 0", fontSize: 14.5, lineHeight: 1.45, color: PO.text }}>Saving this country turns teaching off on your profile.</p>}
+              <EligibleCountries names={eligibleNames} />
+            </>}>
               {`Artium can't pay teachers based in ${countryName(est)} yet. Paid lessons are only open in countries where our payment provider, Stripe, can pay you.`}
             </Callout>
           )}
