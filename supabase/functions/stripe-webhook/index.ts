@@ -47,6 +47,160 @@ async function cancelSessionIfUnfunded(lessonSessionId: string | null | undefine
     .eq("status", "confirmed");
 }
 
+
+// ---------------------------------------------------------------------
+// Stage 5: separate charges and transfers.
+//
+// A payment is "new flow" when teacher_account_id is set (stripe-checkout sets
+// it; destination charges never had it). The platform charge holds the money;
+// release-transfers sends the teacher's share 3 hours after the lesson starts.
+// transfer_status: scheduled -> processing -> transferred -> (partially_)reversed.
+// Old-flow payments ('not_applicable') keep Stripe's reverse_transfer behaviour.
+
+// Lesson start (Paris wall clock) -> UTC. Same conversion as report-no-show /
+// cancel-session; keep the three in step.
+function parisOffsetMinutesAt(utcMs: number): number {
+  const dtf = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Europe/Paris",
+    timeZoneName: "longOffset",
+    hour: "2-digit",
+  });
+  const part = dtf.formatToParts(new Date(utcMs)).find((p) => p.type === "timeZoneName")?.value || "GMT+1";
+  const m = part.match(/GMT([+-]\d{1,2})(?::(\d{2}))?/);
+  if (!m) return 60;
+  const h = parseInt(m[1], 10);
+  const mm = m[2] ? parseInt(m[2], 10) : 0;
+  return h * 60 + (h < 0 ? -mm : mm);
+}
+
+// Wall-clock Europe/Paris -> the real UTC instant, agreeing with Postgres
+// `at time zone 'Europe/Paris'` including the DST hours: the offset is taken at
+// the candidate instant and corrected in two passes. A time that doesn't exist
+// (spring gap) resolves to the later valid instant; an ambiguous one (autumn)
+// to standard time. NaN in, NaN out. Keep identical in every function that
+// has this copy.
+function parisWallClockToUtc(dateStr: string, timeStr: string): Date {
+  const wallMs = Date.parse(`${dateStr}T${timeStr}:00Z`);
+  if (!Number.isFinite(wallMs)) return new Date(NaN);
+  let guess = wallMs - parisOffsetMinutesAt(wallMs) * 60 * 1000;
+  guess = wallMs - parisOffsetMinutesAt(guess) * 60 * 1000;
+  return new Date(guess);
+}
+const RELEASE_DELAY_MS = 3 * 60 * 60 * 1000;
+
+async function audit(action: string, entityId: string, changes: Record<string, unknown>) {
+  const { error } = await adminClient.rpc("write_audit_log", { p_action: action, p_entity: "payments", p_entity_id: entityId, p_changes: changes });
+  if (error) console.error("audit write failed", action, error.message);
+}
+
+// A paid lesson payment: store the charge id and schedule the teacher's
+// transfer. Idempotent (only acts while transfer_status is 'none'), so it is
+// safe on every replay of the paid event.
+async function scheduleTransfer(match: { paymentId?: string; sessionId?: string }, paymentIntentId: string | undefined) {
+  const { data: p } = await adminClient
+    .from("payments")
+    .select("id, kind, status, teacher_account_id, transfer_status, lesson_session_id")
+    .match(match.paymentId ? { id: match.paymentId } : { checkout_session_id: match.sessionId })
+    .maybeSingle();
+  if (!p || p.kind !== "lesson" || p.transfer_status !== "none") return;
+  if (p.status !== "paid" && p.status !== "partially_refunded") return;
+
+  if (!p.teacher_account_id) {
+    // Old flow: the teacher was paid by the destination charge itself.
+    await adminClient.from("payments").update({ transfer_status: "not_applicable", updated_at: new Date().toISOString() })
+      .eq("id", p.id).eq("transfer_status", "none");
+    return;
+  }
+  if (!paymentIntentId) throw new Error("paid lesson without payment intent");
+
+  const intent = await stripe.paymentIntents.retrieve(paymentIntentId);
+  const chargeId = typeof intent.latest_charge === "string" ? intent.latest_charge : intent.latest_charge?.id;
+  if (!chargeId) throw new Error("paid lesson without charge");
+
+  const { data: lesson } = p.lesson_session_id
+    ? await adminClient.from("lesson_sessions").select("session_date, session_time").eq("id", p.lesson_session_id).maybeSingle()
+    : { data: null };
+  if (!lesson) {
+    // No start time to count from: an admin must look at it.
+    await adminClient.from("payments").update({ charge_id: chargeId, transfer_status: "held", updated_at: new Date().toISOString() })
+      .eq("id", p.id).eq("transfer_status", "none");
+    await audit("payment.transfer_blocked", p.id, { reason: "no_session" });
+    return;
+  }
+  const startMs = parisWallClockToUtc(lesson.session_date, lesson.session_time).getTime();
+  if (!Number.isFinite(startMs)) {
+    // A malformed time can't be counted from: an admin must look at it.
+    await adminClient.from("payments").update({ charge_id: chargeId, transfer_status: "held", updated_at: new Date().toISOString() })
+      .eq("id", p.id).eq("transfer_status", "none");
+    await audit("payment.transfer_blocked", p.id, { reason: "bad_session_time" });
+    return;
+  }
+  const releaseAt = new Date(startMs + RELEASE_DELAY_MS);
+  // A release time already in the past is fine: the next cron run pays it.
+  // lesson_start_at is the start as it was when paid: a reschedule can only
+  // delay the payout, never bring it before this + 3 hours.
+  await adminClient.from("payments")
+    .update({ charge_id: chargeId, transfer_status: "scheduled", release_at: releaseAt.toISOString(), lesson_start_at: new Date(startMs).toISOString(), updated_at: new Date().toISOString() })
+    .eq("id", p.id).eq("transfer_status", "none");
+}
+
+type TransferRow = { id: string; transfer_id: string | null; teacher_amount_cents: number; gross_amount_cents: number };
+
+// Bring the reversal of a payment's transfer to what it should be, from
+// Stripe's own figures. `full` takes back everything still with the teacher
+// (dispute); otherwise the teacher keeps teacher_amount_cents minus the
+// proportional share of what was refunded: round(T * refunded / gross).
+// Idempotent: the Stripe key encodes the target total, and the delta is
+// measured against transfer.amount_reversed. Never throws: the refund or
+// dispute is already real, a failed reversal is logged, flagged 'reversal_failed' and retried by release-transfers.
+async function syncTransferReversal(p: TransferRow, opts: { refundedCents?: number; full?: boolean }) {
+  if (!p.transfer_id) return;
+  let target = -1;
+  const record = async (paid: number, reversed: number) => {
+    const status = reversed >= paid ? "reversed" : reversed > 0 ? "partially_reversed" : "transferred";
+    await adminClient.from("payments")
+      .update({ transfer_status: status, transfer_reversed_cents: reversed, last_transfer_error: null, reversal_attempts: 0, updated_at: new Date().toISOString() })
+      .eq("id", p.id)
+      .in("transfer_status", ["transferred", "partially_reversed", "reversed"]);
+  };
+  try {
+    const transfer = await stripe.transfers.retrieve(p.transfer_id);
+    const paid = transfer.amount;
+    const entitled = opts.full
+      ? 0
+      : Math.max(0, p.teacher_amount_cents - Math.round(p.teacher_amount_cents * (opts.refundedCents ?? 0) / p.gross_amount_cents));
+    target = Math.min(paid, Math.max(0, paid - entitled));
+    let reversed = transfer.amount_reversed;
+    if (target > reversed) {
+      await stripe.transfers.createReversal(
+        transfer.id,
+        { amount: target - reversed, metadata: { payment_id: p.id } },
+        { idempotencyKey: `reversal-${p.id}-${target}` },
+      );
+      reversed = target;
+    }
+    await record(paid, reversed);
+  } catch (err) {
+    // An idempotency / in-progress error can mean the reversal actually
+    // happened (a parallel call): only flag a failure if Stripe still shows
+    // less reversed than the target.
+    try {
+      const again = await stripe.transfers.retrieve(p.transfer_id);
+      if (target >= 0 && again.amount_reversed >= target) {
+        await record(again.amount, again.amount_reversed);
+        return;
+      }
+    } catch { /* fall through to the failure path */ }
+    // The refund / dispute already happened: don't fail the request over this.
+    // release-transfers retries rows flagged 'reversal_failed'.
+    console.error("transfer reversal failed for payment", p.id, (err as Error)?.message);
+    await adminClient.from("payments").update({ last_transfer_error: "reversal_failed", updated_at: new Date().toISOString() }).eq("id", p.id);
+    await audit("payment.reversal_failed", p.id, { code: "reversal_failed" });
+  }
+}
+
+const NEW_FLOW_COLUMNS = "id, teacher_account_id, transfer_status, transfer_id, teacher_amount_cents, gross_amount_cents";
+
 Deno.serve(async (req) => {
   if (req.method !== "POST") {
     return new Response("Method not allowed", { status: 405 });
@@ -97,16 +251,22 @@ Deno.serve(async (req) => {
             // Checkouts completed). The money is real, so give it back, and
             // do NOT touch lesson_sessions.paid on its behalf.
             console.error("DUPLICATE PAYMENT for a session already paid — refunding", { paymentId, checkout: session.id, paymentIntentId });
+            // New-flow duplicates are plain platform charges (nothing to
+            // reverse); a duplicate opened before Stage 5 is a destination
+            // charge and keeps reverse_transfer.
+            const { data: dupRow } = await adminClient
+              .from("payments")
+              .select("teacher_account_id")
+              .match(paymentId ? { id: paymentId } : { checkout_session_id: session.id })
+              .maybeSingle();
             if (paymentIntentId) {
-              await stripe.refunds.create({
-                payment_intent: paymentIntentId,
-                reverse_transfer: true,
-                refund_application_fee: true,
-              });
+              await stripe.refunds.create(dupRow?.teacher_account_id
+                ? { payment_intent: paymentIntentId }
+                : { payment_intent: paymentIntentId, reverse_transfer: true, refund_application_fee: true });
             }
             await adminClient
               .from("payments")
-              .update({ status: "refunded", payment_intent_id: paymentIntentId || null, refunded_cents: session.amount_total ?? 0, updated_at: new Date().toISOString() })
+              .update({ status: "refunded", payment_intent_id: paymentIntentId || null, refunded_cents: session.amount_total ?? 0, transfer_status: "not_applicable", updated_at: new Date().toISOString() })
               .match(paymentId ? { id: paymentId } : { checkout_session_id: session.id });
             break;
           }
@@ -138,6 +298,10 @@ Deno.serve(async (req) => {
               .eq("paid", false);
           }
         }
+
+        // New flow: store the charge and schedule the teacher's transfer.
+        // Throws (so Stripe retries) if the charge can't be read.
+        await scheduleTransfer({ paymentId, sessionId: session.id }, paymentIntentId);
 
         // Backfill the actual processing fee from the balance transaction —
         // this is never estimated or hard-coded elsewhere in the codebase.
@@ -247,6 +411,30 @@ Deno.serve(async (req) => {
               .maybeSingle();
             await cancelSessionIfUnfunded(refundedRow?.lesson_session_id);
           }
+
+          // New flow. The refund came out of Artium's balance, not the
+          // teacher's. Before the transfer there is nothing to claw back:
+          // release-transfers pays the reduced share, so only a FULL refund
+          // needs a mark (nothing will ever be transferred). After the
+          // transfer, take back the teacher's proportional share. A transfer
+          // being sent right now ('processing') re-checks Stripe's refund
+          // total itself once it lands.
+          const { data: nf } = await adminClient
+            .from("payments")
+            .select(NEW_FLOW_COLUMNS)
+            .eq("payment_intent_id", paymentIntentId)
+            .maybeSingle();
+          if (nf?.teacher_account_id) {
+            if (["none", "scheduled", "held", "failed"].includes(nf.transfer_status)) {
+              if (fullyRefunded) {
+                await adminClient.from("payments")
+                  .update({ transfer_status: "not_applicable", updated_at: new Date().toISOString() })
+                  .eq("id", nf.id).in("transfer_status", ["none", "scheduled", "held", "failed"]);
+              }
+            } else if (["transferred", "partially_reversed"].includes(nf.transfer_status)) {
+              await syncTransferReversal(nf, { refundedCents: charge.amount_refunded });
+            }
+          }
         }
         break;
       }
@@ -260,6 +448,26 @@ Deno.serve(async (req) => {
             .update({ status: "disputed", updated_at: new Date().toISOString() })
             .eq("payment_intent_id", paymentIntentId)
             .in("status", ["paid", "partially_refunded"]);
+
+          // New flow (read after the update, and independent of whether this
+          // delivery flipped the status, so a retry finishes the job).
+          // Not yet transferred: freeze it. Already transferred: take back
+          // everything still with the teacher. A transfer in flight
+          // ('processing') sees charge.disputed on Stripe and reverses itself.
+          const { data: nf } = await adminClient
+            .from("payments")
+            .select(NEW_FLOW_COLUMNS)
+            .eq("payment_intent_id", paymentIntentId)
+            .maybeSingle();
+          if (nf?.teacher_account_id) {
+            if (nf.transfer_status === "scheduled") {
+              await adminClient.from("payments")
+                .update({ transfer_status: "held", updated_at: new Date().toISOString() })
+                .eq("id", nf.id).eq("transfer_status", "scheduled");
+            } else if (["transferred", "partially_reversed"].includes(nf.transfer_status)) {
+              await syncTransferReversal(nf, { full: true });
+            }
+          }
         }
         break;
       }
@@ -270,9 +478,10 @@ Deno.serve(async (req) => {
         if (paymentIntentId) {
           const { data: row } = await adminClient
             .from("payments")
-            .select("refunded_cents, lesson_session_id")
+            .select(`refunded_cents, lesson_session_id, ${NEW_FLOW_COLUMNS}`)
             .eq("payment_intent_id", paymentIntentId)
             .maybeSingle();
+          const newFlow = !!row?.teacher_account_id;
           if (dispute.status === "won" || dispute.status === "warning_closed") {
             // Funds stay with us (a closed warning never became a dispute).
             // If part of the charge had been refunded before, it still is.
@@ -281,6 +490,25 @@ Deno.serve(async (req) => {
               .update({ status: (row?.refunded_cents ?? 0) > 0 ? "partially_refunded" : "paid", updated_at: new Date().toISOString() })
               .eq("payment_intent_id", paymentIntentId)
               .eq("status", "disputed");
+            if (newFlow) {
+              if (row!.transfer_status === "held") {
+                // Won while the transfer was frozen: back in the queue,
+                // release_at unchanged (a past time pays on the next run).
+                await adminClient.from("payments")
+                  .update({ transfer_status: "scheduled", updated_at: new Date().toISOString() })
+                  .eq("id", row!.id).eq("transfer_status", "held");
+              } else if (row!.transfer_status === "none") {
+                // The dispute arrived before the payment was scheduled
+                // (nothing to hold at the time): schedule it now, with the
+                // charge and release time scheduleTransfer works out. The
+                // payment status was restored to paid just above.
+                await scheduleTransfer({ paymentId: row!.id }, paymentIntentId);
+              } else if (row!.transfer_status === "reversed") {
+                // The transfer was taken back when the dispute opened. Never
+                // re-transferred automatically: an admin decides.
+                await audit("payment.dispute_won_needs_review", row!.id, { dispute_id: dispute.id, transfer_status: "reversed" });
+              }
+            }
           } else if (dispute.status === "charge_refunded") {
             // We refunded the charge ourselves to settle it.
             await adminClient
@@ -288,12 +516,32 @@ Deno.serve(async (req) => {
               .update({ status: "refunded", updated_at: new Date().toISOString() })
               .eq("payment_intent_id", paymentIntentId)
               .in("status", ["disputed", "paid", "partially_refunded"]);
+            if (newFlow) {
+              if (["none", "scheduled", "held", "failed"].includes(row!.transfer_status)) {
+                await adminClient.from("payments")
+                  .update({ transfer_status: "not_applicable", updated_at: new Date().toISOString() })
+                  .eq("id", row!.id).in("transfer_status", ["none", "scheduled", "held", "failed"]);
+              } else if (["transferred", "partially_reversed"].includes(row!.transfer_status)) {
+                await syncTransferReversal(row as TransferRow, { full: true });
+              }
+            }
           } else if (dispute.status === "lost") {
             await adminClient
               .from("payments")
               .update({ status: "refunded", refunded_cents: dispute.amount, updated_at: new Date().toISOString() })
               .eq("payment_intent_id", paymentIntentId)
               .in("status", ["disputed", "paid", "partially_refunded"]);
+            // New flow: nothing will be transferred for money Artium lost; a
+            // transfer already sent is taken back.
+            if (newFlow) {
+              if (["none", "scheduled", "held", "failed"].includes(row!.transfer_status)) {
+                await adminClient.from("payments")
+                  .update({ transfer_status: "not_applicable", updated_at: new Date().toISOString() })
+                  .eq("id", row!.id).in("transfer_status", ["none", "scheduled", "held", "failed"]);
+              } else if (["transferred", "partially_reversed"].includes(row!.transfer_status)) {
+                await syncTransferReversal(row as TransferRow, { full: true });
+              }
+            }
             // The money is gone, so the lesson can't stay a live paid one.
             await cancelSessionIfUnfunded(row?.lesson_session_id);
           }

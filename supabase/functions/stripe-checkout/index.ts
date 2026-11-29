@@ -43,6 +43,38 @@ async function promoTotalCents(adminClient: ReturnType<typeof createClient>) {
   return Number.isInteger(cents) && cents > 0 ? cents : PROMO_TOTAL_CENTS_FALLBACK;
 }
 
+// lesson_sessions holds Paris wall-clock date and time (see report-no-show for
+// the long version). Keep this identical to the copy there.
+function parisOffsetMinutesAt(utcMs: number): number {
+  const dtf = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Europe/Paris",
+    timeZoneName: "longOffset",
+    hour: "2-digit",
+  });
+  const part = dtf.formatToParts(new Date(utcMs)).find((p) => p.type === "timeZoneName")?.value || "GMT+1";
+  const m = part.match(/GMT([+-]\d{1,2})(?::(\d{2}))?/);
+  if (!m) return 60;
+  const h = parseInt(m[1], 10);
+  const mm = m[2] ? parseInt(m[2], 10) : 0;
+  return h * 60 + (h < 0 ? -mm : mm);
+}
+
+// Wall-clock Europe/Paris -> the real UTC instant, agreeing with Postgres
+// `at time zone 'Europe/Paris'` including the DST hours: the offset is taken at
+// the candidate instant and corrected in two passes. A time that doesn't exist
+// (spring gap) resolves to the later valid instant; an ambiguous one (autumn)
+// to standard time. NaN in, NaN out. Keep identical in every function that
+// has this copy.
+function parisWallClockToUtc(dateStr: string, timeStr: string): Date {
+  const wallMs = Date.parse(`${dateStr}T${timeStr}:00Z`);
+  if (!Number.isFinite(wallMs)) return new Date(NaN);
+  let guess = wallMs - parisOffsetMinutesAt(wallMs) * 60 * 1000;
+  guess = wallMs - parisOffsetMinutesAt(guess) * 60 * 1000;
+  return new Date(guess);
+}
+// A lesson can only be bought while it is still at least this far away.
+const MIN_LEAD_MS = 15 * 60 * 1000;
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 async function commissionRateFor(adminClient: ReturnType<typeof createClient>, teacherId: string | null, category: string) {
@@ -128,6 +160,8 @@ Deno.serve(async (req) => {
     let grossCents: number;
     let commissionCents: number;
     let teacherProfileId: string | null = null;
+    let teacherAccountId: string | null = null;
+    let sessionStartMs: number | null = null;
     let productName: string;
 
     if (kind === "lesson") {
@@ -174,6 +208,35 @@ Deno.serve(async (req) => {
         return new Response(JSON.stringify({ error: "teacher_not_ready" }), { status: 400, headers: { ...CORS, "Content-Type": "application/json" } });
       }
 
+      // Stage 5: paid lessons need more than a ready Stripe account. The
+      // teacher must have submitted the payout profile (legal identity, DAC7
+      // certification) and work from a country an admin has opened for paid
+      // lessons. Same code as every other "can't be paid" case, so the app
+      // shows one message.
+      const [{ data: payoutProfile, error: payoutProfileError }, { data: compliance, error: complianceError }] = await Promise.all([
+        adminClient.from("teacher_payout_profile").select("submitted_at").eq("profile_id", teacherId).maybeSingle(),
+        adminClient.from("teacher_compliance").select("establishment_country").eq("profile_id", teacherId).maybeSingle(),
+      ]);
+      if (payoutProfileError || complianceError) {
+        console.error("stripe-checkout teacher eligibility lookup failed");
+        return new Response(JSON.stringify({ error: "server_error" }), { status: 500, headers: { ...CORS, "Content-Type": "application/json" } });
+      }
+      if (!payoutProfile?.submitted_at || !compliance?.establishment_country) {
+        return new Response(JSON.stringify({ error: "teacher_not_ready" }), { status: 400, headers: { ...CORS, "Content-Type": "application/json" } });
+      }
+      const { data: establishmentCountry, error: establishmentError } = await adminClient
+        .from("countries")
+        .select("teacher_paid_lessons_enabled")
+        .eq("iso2", compliance.establishment_country)
+        .maybeSingle();
+      if (establishmentError) {
+        console.error("stripe-checkout establishment country lookup failed");
+        return new Response(JSON.stringify({ error: "server_error" }), { status: 500, headers: { ...CORS, "Content-Type": "application/json" } });
+      }
+      if (establishmentCountry?.teacher_paid_lessons_enabled !== true) {
+        return new Response(JSON.stringify({ error: "teacher_not_ready" }), { status: 400, headers: { ...CORS, "Content-Type": "application/json" } });
+      }
+
       // A lesson charge is always tied to one lesson_sessions row — an
       // untracked charge has nothing for the webhook to flip paid=true on and
       // nothing for cancel-session / report-no-show to refund against. The
@@ -184,7 +247,7 @@ Deno.serve(async (req) => {
       }
       const { data: lessonSession, error: lessonSessionError } = await adminClient
         .from("lesson_sessions")
-        .select("id, paid, status")
+        .select("id, paid, status, session_date, session_time")
         .eq("id", sessionId)
         .eq("teacher_id", teacherId)
         .eq("learner_id", user.id)
@@ -197,6 +260,15 @@ Deno.serve(async (req) => {
       }
       if (lessonSession.status !== "confirmed") {
         return new Response(JSON.stringify({ error: "invalid_session" }), { status: 400, headers: { ...CORS, "Content-Type": "application/json" } });
+      }
+
+      // A session in the past, or about to start, can't be bought (a learner
+      // could otherwise pay for a slot that has already gone). An unreadable
+      // time fails closed as well (!(x >= y) is true for NaN).
+      const startMs = parisWallClockToUtc(lessonSession.session_date, lessonSession.session_time).getTime();
+      sessionStartMs = startMs;
+      if (!(startMs - Date.now() >= MIN_LEAD_MS)) {
+        return new Response(JSON.stringify({ error: "session_too_soon", code: "session_too_soon" }), { status: 400, headers: { ...CORS, "Content-Type": "application/json" } });
       }
 
       // Country gate on the paying learner. A null country_code (every
@@ -280,15 +352,20 @@ Deno.serve(async (req) => {
       const rate = await commissionRateFor(adminClient, teacherId, "lesson");
       commissionCents = Math.round(grossCents * rate);
       teacherProfileId = teacherId;
+      teacherAccountId = payout.stripe_account_id;
       productName = `Lesson with ${teacher.name}`;
 
       sessionParams.line_items = [{
         price_data: { currency, product_data: { name: productName }, unit_amount: grossCents },
         quantity: 1,
       }];
+      // Separate charges and transfers (Stage 5): a plain charge on Artium's
+      // own account, no transfer_data and no application fee. The teacher's
+      // share (teacher_amount_cents, stored below) is transferred by
+      // release-transfers 3 hours after the lesson starts; the transfer_group
+      // ties the later transfer to this charge.
       sessionParams.payment_intent_data = {
-        application_fee_amount: commissionCents,
-        transfer_data: { destination: payout.stripe_account_id },
+        transfer_group: `lesson_${sessionId}`,
       };
     } else {
       // One paid promotion per account. The UI hides the button once paid,
@@ -324,6 +401,9 @@ Deno.serve(async (req) => {
       .insert({
         payer_user_id: user.id,
         teacher_profile_id: teacherProfileId,
+        // Set only on the new flow; release-transfers pays this account. Null
+        // marks a destination charge (old flow) or a promotion.
+        teacher_account_id: teacherAccountId,
         kind,
         currency,
         gross_amount_cents: grossCents,
@@ -346,10 +426,20 @@ Deno.serve(async (req) => {
     sessionParams.metadata = { payment_id: payment.id, kind, teacherId: teacherId || "" };
     // So payment_intent.payment_failed (which carries no checkout session id)
     // can find this row before checkout.session.completed has ever run.
-    sessionParams.payment_intent_data = { ...sessionParams.payment_intent_data, metadata: { payment_id: payment.id } };
+    sessionParams.payment_intent_data = {
+      ...sessionParams.payment_intent_data,
+      metadata: kind === "lesson" ? { payment_id: payment.id, session_id: sessionId } : { payment_id: payment.id },
+    };
     // Stripe's minimum is 30 minutes after creation; 31 leaves room for the
     // time between computing this and Stripe receiving the request.
-    sessionParams.expires_at = Math.floor(Date.now() / 1000) + 31 * 60;
+    // Where Stripe's 30-minute minimum allows, the page expires before the
+    // lesson starts: max(now + 30 min 20 s, min(now + 31 min, start - 1 min)); the 20 s keeps it
+    // above Stripe's minimum whatever the request latency.
+    const nowMs = Date.now();
+    const expiresMs = sessionStartMs === null
+      ? nowMs + 31 * 60 * 1000
+      : Math.max(nowMs + 30 * 60 * 1000 + 20 * 1000, Math.min(nowMs + 31 * 60 * 1000, sessionStartMs - 60 * 1000));
+    sessionParams.expires_at = Math.floor(expiresMs / 1000);
 
     let session: Stripe.Checkout.Session;
     try {

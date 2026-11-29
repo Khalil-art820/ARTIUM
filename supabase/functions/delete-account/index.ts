@@ -102,6 +102,24 @@ Deno.serve(async (req) => {
       blocked = (openPayments ?? 0) > 0;
     }
   }
+  // Stage 5: a teacher whose payout is still pending (scheduled, being
+  // processed, held for a dispute / review, or failed and awaiting an admin) can't leave, whatever the
+  // session's status: the transfer needs the account.
+  if (!blocked) {
+    const { count: pendingPayouts, error: payoutsError } = await adminClient
+      .from("payments")
+      .select("id", { count: "exact", head: true })
+      .eq("teacher_profile_id", user.id)
+      .in("transfer_status", ["scheduled", "processing", "held", "failed"]);
+    if (payoutsError) {
+      console.error("delete-account payout check failed", payoutsError.message);
+      return new Response(JSON.stringify({ error: "server_error" }), {
+        status: 500,
+        headers: { ...CORS, "Content-Type": "application/json" },
+      });
+    }
+    blocked = (pendingPayouts ?? 0) > 0;
+  }
   if (blocked) {
     return new Response(JSON.stringify({ error: "upcoming_paid_sessions" }), {
       status: 409,

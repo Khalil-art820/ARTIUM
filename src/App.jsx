@@ -96,12 +96,24 @@ const SERVER_ERR_MSG = {
   country_payment_restricted: "Payments aren't available from your country yet.",
   country_required: "Please choose your country.",
   country_check_failed: "Payment couldn't start. Please try again.",
+  session_in_past: "Choose a time in the future.",
+  invalid_session_time: "Choose a valid time.",
+  session_already_started: "This lesson has already started. If your teacher didn't come, report a no-show instead.",
+  session_too_soon: "This lesson starts too soon to be paid online. Please agree a new time with your teacher.",
+  teacher_cannot_confirm: "Only the learner can confirm this time. They'll see your proposal.",
+  reschedule_too_close: "A paid lesson can't be moved to less than 24 hours away. Please choose a later time.",
 };
 // A profile write the database refused for the country rule raises a message
 // containing the code; turn it into the plain sentence.
 const dbErrMsg = (m) => {
   const hit = String(m || "").match(/country_not_available|country_required/);
   return hit ? SERVER_ERR_MSG[hit[0]] : m;
+};
+// A lesson_sessions write the database refused raises a message containing
+// one of these codes; turn it into the plain sentence (or keep the fallback).
+const sessionErrMsg = (m, fallback) => {
+  const hit = String(m || "").match(/session_in_past|invalid_session_time|session_already_started|teacher_cannot_confirm|reschedule_too_close/);
+  return hit ? SERVER_ERR_MSG[hit[0]] : fallback;
 };
 const isCountryErr = (m) => /country_not_available|country_required/.test(String(m || ""));
 const serverErrMsg = (code, fallback) => SERVER_ERR_MSG[String(code || "")] || fallback;
@@ -16030,7 +16042,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
     const next = sessions.map((s) => s.id === id ? { ...s, status: "confirmed" } : s);
     persistSessions(next);
     supabase.from("lesson_sessions").update({ status: "confirmed" }).eq("id", id).then(({ error }) => {
-      if (error) console.error("approveSession", error.message);
+      if (error) { console.error("approveSession", error.message); window.alert(sessionErrMsg(error.message, "Something went wrong. Please try again.")); }
     });
   }
 
@@ -16051,7 +16063,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
       session_date: d, session_time: t, status: "student_proposed", proposed_by: "learner",
       details: { changed_from: changedFrom, changed_at: new Date().toISOString() },
     }).eq("id", id).then(({ error }) => {
-      if (error) { console.error("submitCounter", error.message); return; }
+      if (error) { console.error("submitCounter", error.message); window.alert(sessionErrMsg(error.message, "Something went wrong. Please try again.")); return; }
       if (!authUser?.id || !teacher?.id || !changedFrom) return;
       const label = (dd, tt) => `${new Date(dd + "T00:00").toLocaleDateString(dateLocale(), { weekday: "short", day: "numeric", month: "short" })} at ${tt}`;
       supabase.from("direct_messages").insert({
@@ -17393,7 +17405,7 @@ function AdminScreen({ authUser, onlineCount, listProps }) {
 
         {/* Section toggle */}
         <div style={MODERN ? { display: "flex", flexWrap: "wrap", gap: 8, justifyContent: "center" } : { display: "flex", gap: 8, justifyContent: "center" }}>
-          {[{ v: "verifications", t: "Student verifications" }, { v: "conservatories", t: "Conservatories" }, { v: "conslist", t: "Conservatory list" }, { v: "tracks", t: "Recordings" }, { v: "promotions", t: "Promotions" }, { v: "partners", t: "Partnerships" }, { v: "composers", t: "Composers & pieces" }, { v: "countries", t: "Countries" }, { v: "audit", t: "Audit log" }].map(({ v, t }) => (
+          {[{ v: "verifications", t: "Student verifications" }, { v: "conservatories", t: "Conservatories" }, { v: "conslist", t: "Conservatory list" }, { v: "tracks", t: "Recordings" }, { v: "promotions", t: "Promotions" }, { v: "partners", t: "Partnerships" }, { v: "composers", t: "Composers & pieces" }, { v: "countries", t: "Countries" }, { v: "commission", t: "Commission" }, { v: "audit", t: "Audit log" }].map(({ v, t }) => (
             <button key={v} onClick={() => setSection(v)}
               style={{ padding: "9px 18px", borderRadius: MODERN ? 10 : 999, fontSize: 13, fontWeight: 700, cursor: "pointer", background: section === v ? BRASS_GRAD : (MODERN ? "#FFFFFF" : warm("0.07")), color: section === v ? C.brassText : C.ivoryDim, border: section === v ? "none" : `1px solid ${C.inkLine}` }}>{t}</button>
           ))}
@@ -17402,6 +17414,7 @@ function AdminScreen({ authUser, onlineCount, listProps }) {
         {section === "verifications" && <AdminVerifications card={card} STATUS_COLOR={STATUS_COLOR} />}
         {section === "conservatories" && <AdminConservatories card={card} />}
         {section === "countries" && <AdminCountries card={card} />}
+        {section === "commission" && <AdminCommission card={card} />}
         {section === "audit" && <AdminAuditLog card={card} />}
         {section === "conslist" && listProps && (
           <div style={{ ...card, padding: 0, overflow: "hidden" }}>
@@ -18187,6 +18200,192 @@ function CountryEditor({ row, chip, onClose, onSaved }) {
 }
 
 /* ---- Admin: Audit log (latest 200 admin_audit_log entries) ---- */
+// ───────────────────────── Admin: Commission ─────────────────────────
+// platform_settings row key 'artium_commission_rate', value {"rate": 0.10}
+// (a fraction). commission_overrides: id, teacher_id, category, rate (fraction),
+// created_at. Rates are shown and edited as percentages (0-50, one decimal).
+const COMMISSION_KEY = "artium_commission_rate";
+function parseCommissionPct(txt) {
+  const t = String(txt).trim().replace(",", ".");
+  if (!/^\d{1,2}(\.\d)?$/.test(t)) return null;
+  const n = Number(t);
+  return n >= 0 && n <= 50 ? n : null;
+}
+const pctFromRate = (r) => String(Math.round(Number(r) * 1000) / 10);
+const rateFromPct = (n) => Math.round(n * 10) / 1000;
+
+function AdminCommission({ card }) {
+  const [platform, setPlatform] = useState(null);   // percent string
+  const [pctTxt, setPctTxt] = useState("");
+  const [overrides, setOverrides] = useState(null);
+  const [names, setNames] = useState({});
+  const [err, setErr] = useState("");
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [teachers, setTeachers] = useState(null);
+  const [tq, setTq] = useState("");
+  const [pick, setPick] = useState(null);
+  const [newPct, setNewPct] = useState("");
+  const [editId, setEditId] = useState(null);
+  const [editPct, setEditPct] = useState("");
+
+  async function load() {
+    const { data: ps, error: e1 } = await supabase.from("platform_settings").select("value").eq("key", COMMISSION_KEY).maybeSingle();
+    if (e1) setErr(e1.message);
+    else if (ps) { const v = pctFromRate(ps.value?.rate ?? 0.1); setPlatform(v); setPctTxt(v); }
+    else { setPlatform("10"); setPctTxt("10"); }
+    const { data: ov, error: e2 } = await supabase.from("commission_overrides").select("*").order("created_at", { ascending: false });
+    if (e2) { setErr(e2.message); setOverrides([]); return; }
+    setOverrides(ov || []);
+    const ids = [...new Set((ov || []).map((r) => r.teacher_id).filter(Boolean))];
+    if (ids.length) {
+      const { data: pr } = await supabase.from("profiles").select("id, name").in("id", ids);
+      setNames(Object.fromEntries((pr || []).map((x) => [x.id, x.name])));
+    }
+  }
+  React.useEffect(() => { load(); }, []);
+
+  async function savePlatform() {
+    const n = parseCommissionPct(pctTxt);
+    if (n === null) { setErr("Enter a rate between 0 and 50, with at most one decimal."); return; }
+    if (!window.confirm(`New bookings will use ${n}%. Existing bookings keep their rate.`)) return;
+    setBusy(true); setErr(""); setMsg("");
+    const { data, error } = await supabase.from("platform_settings")
+      .update({ value: { rate: rateFromPct(n) } })
+      .eq("key", COMMISSION_KEY).select();
+    setBusy(false);
+    if (error) { setErr(error.message); return; }
+    if (!data || data.length === 0) { setErr("Nothing was saved. The setting row is missing or you don't have permission to change it."); return; }
+    setPlatform(String(n)); setPctTxt(String(n)); setMsg(`Saved. New bookings use ${n}%.`);
+  }
+
+  async function openAdd() {
+    setAdding(true); setPick(null); setTq(""); setNewPct("");
+    if (teachers) return;
+    const { data, error } = await supabase.from("profiles").select("id, name").eq("approved", true).eq("role", "student").neq("is_admin", true).order("name");
+    if (error) { setErr(error.message); return; }
+    setTeachers(data || []);
+  }
+  async function addOverride() {
+    const n = parseCommissionPct(newPct);
+    if (!pick) { setErr("Choose a teacher."); return; }
+    if (n === null) { setErr("Enter a rate between 0 and 50, with at most one decimal."); return; }
+    if ((overrides || []).some((o) => o.teacher_id === pick.id && !o.category)) { setErr(`${pick.name} already has an override. Edit it instead.`); return; }
+    setBusy(true); setErr(""); setMsg("");
+    const { error } = await supabase.from("commission_overrides").insert({ teacher_id: pick.id, rate: rateFromPct(n) });
+    setBusy(false);
+    if (error) { setErr(error.message); return; }
+    setAdding(false); setMsg(`Override added for ${pick.name}.`); load();
+  }
+  async function saveEdit(o) {
+    const n = parseCommissionPct(editPct);
+    if (n === null) { setErr("Enter a rate between 0 and 50, with at most one decimal."); return; }
+    setBusy(true); setErr(""); setMsg("");
+    const { data, error } = await supabase.from("commission_overrides").update({ rate: rateFromPct(n) }).eq("id", o.id).select();
+    setBusy(false);
+    if (error) { setErr(error.message); return; }
+    if (!data || data.length === 0) { setErr("Nothing was saved. You may not have permission to change overrides."); return; }
+    setEditId(null); setMsg("Override updated."); load();
+  }
+  async function remove(o) {
+    const who = o.teacher_id ? (names[o.teacher_id] || "this teacher") : `category ${o.category}`;
+    if (!window.confirm(`Delete the override for ${who}? Their future bookings go back to the platform rate.`)) return;
+    setBusy(true); setErr(""); setMsg("");
+    const { data, error } = await supabase.from("commission_overrides").delete().eq("id", o.id).select();
+    setBusy(false);
+    if (error) { setErr(error.message); return; }
+    if (!data || data.length === 0) { setErr("Nothing was deleted. You may not have permission to change overrides."); return; }
+    setMsg("Override deleted."); load();
+  }
+
+  const input = { padding: "8px 10px", borderRadius: 8, border: `1px solid ${C.inkLine}`, background: "transparent", color: C.ivory, fontSize: 14, width: 90 };
+  const btn = (primary) => ({ padding: "8px 14px", borderRadius: 10, fontSize: 13, fontWeight: 700, cursor: busy ? "default" : "pointer", opacity: busy ? 0.6 : 1,
+    background: primary ? BRASS_GRAD : "transparent", color: primary ? C.brassText : C.ivoryDim, border: primary ? "none" : `1px solid ${C.inkLine}` });
+  const needle = normalizeName(tq);
+  const matches = (teachers || []).filter((t) => !needle || normalizeName(t.name || "").includes(needle)).slice(0, 8);
+
+  return (
+    <div style={{ ...card }}>
+      <p style={{ margin: "0 0 4px", fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600, color: C.ivory }}>Commission</p>
+      <p className="text-sm" style={{ margin: "0 0 14px", color: C.ivoryDim, lineHeight: 1.5 }}>Artium's share of each paid lesson. The teacher receives the rest.</p>
+      {err && <p className="text-sm" role="alert" style={{ color: C.burgundy, margin: "0 0 10px" }}>{err}</p>}
+      {msg && <p className="text-sm" style={{ color: OK_C, margin: "0 0 10px" }}>{msg}</p>}
+
+      <p style={{ margin: "0 0 6px", fontSize: 13, fontWeight: 700, color: C.ivory }}>Platform rate</p>
+      {platform === null ? <p className="text-sm" style={{ color: C.ivoryDim }}>Loading…</p> : (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 20 }}>
+          <input aria-label="Platform commission percent" inputMode="decimal" value={pctTxt} onChange={(e) => setPctTxt(e.target.value)} style={input} />
+          <span style={{ color: C.ivoryDim, fontSize: 14 }}>%</span>
+          <button disabled={busy || pctTxt.trim() === platform} onClick={savePlatform} style={{ ...btn(true), opacity: busy || pctTxt.trim() === platform ? 0.5 : 1 }}>Save</button>
+          <span className="text-sm" style={{ color: C.ivoryDim }}>Between 0 and 50, one decimal.</span>
+        </div>
+      )}
+
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+        <p style={{ margin: 0, fontSize: 13, fontWeight: 700, color: C.ivory }}>Per-teacher overrides</p>
+        {!adding && <button onClick={openAdd} style={btn(false)}>Add override</button>}
+      </div>
+
+      {adding && (
+        <div style={{ padding: 12, borderRadius: 10, border: `1px solid ${C.inkLine}`, background: warm("0.03"), marginBottom: 10 }}>
+          {pick ? (
+            <p style={{ margin: "0 0 8px", fontSize: 14, color: C.ivory, fontWeight: 600 }}>{pick.name} <button onClick={() => setPick(null)} style={{ ...btn(false), padding: "3px 8px", marginLeft: 6 }}>Change</button></p>
+          ) : (
+            <>
+              <span className="artium-aw-field" style={{ marginBottom: 8 }}>
+                <Search size={15} strokeWidth={2} />
+                <input value={tq} onChange={(e) => setTq(e.target.value)} placeholder="Search approved teachers by name" autoFocus />
+              </span>
+              {teachers === null && <p className="text-sm" style={{ color: C.ivoryDim }}>Loading…</p>}
+              {teachers && matches.length === 0 && <p className="text-sm" style={{ color: C.ivoryDim }}>No teacher matches that.</p>}
+              <div style={{ display: "flex", flexDirection: "column", gap: 4, marginBottom: 8 }}>
+                {matches.map((t) => (
+                  <button key={t.id} onClick={() => setPick(t)} style={{ textAlign: "left", padding: "7px 10px", borderRadius: 8, border: `1px solid ${C.inkLine}`, background: "transparent", color: C.ivory, fontSize: 14, cursor: "pointer" }}>{t.name}</button>
+                ))}
+              </div>
+            </>
+          )}
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <input aria-label="Override percent" inputMode="decimal" placeholder="e.g. 5" value={newPct} onChange={(e) => setNewPct(e.target.value)} style={input} />
+            <span style={{ color: C.ivoryDim, fontSize: 14 }}>%</span>
+            <button disabled={busy} onClick={addOverride} style={btn(true)}>Add</button>
+            <button disabled={busy} onClick={() => setAdding(false)} style={btn(false)}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {overrides === null && <p className="text-sm" style={{ color: C.ivoryDim }}>Loading…</p>}
+      {overrides && overrides.length === 0 && <p className="text-sm" style={{ color: C.ivoryDim }}>No overrides. Every teacher uses the platform rate.</p>}
+      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+        {(overrides || []).map((o) => (
+          <div key={o.id} style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "9px 12px", borderRadius: 10, border: `1px solid ${C.inkLine}`, background: warm("0.03") }}>
+            <span style={{ flex: 1, minWidth: 120, fontSize: 14, color: C.ivory, fontWeight: 600, overflowWrap: "anywhere" }}>
+              {o.teacher_id ? (names[o.teacher_id] || o.teacher_id) : "All teachers"}
+              {o.category && <span style={{ color: C.ivoryDim, fontWeight: 500 }}> · {o.category}</span>}
+            </span>
+            {editId === o.id ? (
+              <>
+                <input aria-label="Override percent" inputMode="decimal" value={editPct} onChange={(e) => setEditPct(e.target.value)} style={{ ...input, width: 70 }} />
+                <span style={{ color: C.ivoryDim }}>%</span>
+                <button disabled={busy} onClick={() => saveEdit(o)} style={btn(true)}>Save</button>
+                <button disabled={busy} onClick={() => setEditId(null)} style={btn(false)}>Cancel</button>
+              </>
+            ) : (
+              <>
+                <span style={{ fontSize: 14, color: C.ivory }}>{pctFromRate(o.rate)}%</span>
+                <button disabled={busy} onClick={() => { setEditId(o.id); setEditPct(pctFromRate(o.rate)); }} style={btn(false)}>Edit</button>
+                <button disabled={busy} onClick={() => remove(o)} style={{ ...btn(false), color: C.burgundy }}>Delete</button>
+              </>
+            )}
+          </div>
+        ))}
+      </div>
+      <p className="text-sm" style={{ margin: "14px 0 0", color: C.ivoryDim }}>Every change is recorded in the Audit log.</p>
+    </div>
+  );
+}
+
 function AdminAuditLog({ card }) {
   const [rows, setRows] = useState(null);
   const [names, setNames] = useState({});
@@ -19083,6 +19282,44 @@ function AdminVerifications({ card, STATUS_COLOR }) {
   );
 }
 
+// One small line about where a paid lesson's money is, from the
+// my_lesson_payouts() row. Renders nothing when there is no row or nothing to say.
+function LessonPayoutLine({ row, style }) {
+  if (!row) return null;
+  const loc = dateLocale();
+  const eur = (c) => new Intl.NumberFormat(loc, { style: "currency", currency: "EUR" }).format((Number(c) || 0) / 100);
+  const st = row.transfer_status;
+  // What will actually reach the teacher: their share less the refunded part of it.
+  const gross = Number(row.gross_cents ?? row.gross_amount_cents) || 0;
+  const share = Number(row.teacher_amount_cents) || 0;
+  const net = share - (gross > 0 ? Math.round(share * (Number(row.refunded_cents) || 0) / gross) : 0);
+  const reversed = Number(row.transfer_reversed_cents) || 0;
+  let main = "", sub = "", warn = false;
+  if (st === "scheduled" || st === "processing") {
+    const d = row.release_at ? new Date(row.release_at) : null;
+    if (!d || Number.isNaN(d.getTime())) return null;
+    const when = d.toLocaleString(loc, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    main = `${eur(net)} will be sent to your Stripe account at ${when}.`;
+  } else if (st === "transferred") {
+    if (reversed > 0) { main = `${eur(reversed)} taken back after a refund.`; warn = true; }
+    else { main = `${eur(net)} sent to your Stripe account.`; sub = "Reaches your bank on Stripe's payout schedule."; }
+  } else if (st === "held") {
+    if (row.payment_status === "disputed") main = "On hold: the learner's bank opened a dispute.";
+    else main = "On hold — we're checking this lesson. Contact us if it isn't resolved soon.";
+    warn = true;
+  } else if (st === "reversed" && row.payment_status === "paid") { main = "Under review by Artium."; warn = true; }
+  else if (st === "partially_reversed" || st === "reversed") {
+    main = `${eur(reversed || row.teacher_amount_cents)} taken back after a refund.`; warn = true;
+  } else if (st === "not_applicable") main = row.payment_status === "refunded" ? "Refunded to the learner — no payout for this lesson." : "Paid at booking";
+  else if (st === "failed") { main = "Transfer delayed. We're looking into it."; warn = true; }
+  else return null;
+  return (
+    <p style={{ margin: "3px 0 0", fontSize: 10.5, fontWeight: 500, lineHeight: 1.35, color: warn ? RED_C : C.ivoryDim, ...style }}>
+      {main}{sub && <span style={{ display: "block" }}>{sub}</span>}
+    </p>
+  );
+}
+
 function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversations, dmActions }) {
   // teacherId is only ever passed as myProfile.id (see the one call site),
   // which only exists for a real signed-in profile — always a real uuid here.
@@ -19178,6 +19415,24 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
     }
     load();
     const id = setInterval(load, 15000);
+    return () => { live = false; clearInterval(id); };
+  }, []);
+  // Where each paid lesson's money is: {session_id: my_lesson_payouts row}.
+  // If the RPC errors (migration not run) this stays empty and nothing shows.
+  const [payoutsBySession, setPayoutsBySession] = useState({});
+  React.useEffect(() => {
+    let live = true;
+    async function load() {
+      try {
+        const { data, error } = await supabase.rpc("my_lesson_payouts");
+        if (!live || error || !Array.isArray(data)) return;
+        const map = {};
+        data.forEach((r) => { map[r.session_id] = r; });
+        setPayoutsBySession(map);
+      } catch { /* defensive */ }
+    }
+    load();
+    const id = setInterval(load, 30000);
     return () => { live = false; clearInterval(id); };
   }, []);
   const [newDate, setNewDate] = useState("");
@@ -19333,7 +19588,7 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
     // update or delete by id.
     const rows = dates.map((dateStr) => ({ teacher_id: tid, learner_id: activeLearner.id, session_date: dateStr, session_time: newTime, status: "teacher_proposed", proposed_by: "teacher", paid: false }));
     supabase.from("lesson_sessions").insert(rows).select("id, session_date, session_time, status, proposed_by, paid, details").then(({ data, error }) => {
-      if (error) { console.error("proposeSession", error.message); setProposeErr(error.message); return; }
+      if (error) { console.error("proposeSession", error.message); setProposeErr(sessionErrMsg(error.message, error.message)); return; }
       setProposeErr("");
       const inserted = (data || []).map(dbRowToSession);
       setSessionsByLearner((prev) => ({ ...prev, [activeLearner.id]: [...(prev[activeLearner.id] || []), ...inserted] }));
@@ -19345,7 +19600,7 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
     setSessions((prev) => prev.map((s) => s.id === id ? { ...s, status: "confirmed" } : s));
     setShowCounter((prev) => ({ ...prev, [id]: false }));
     supabase.from("lesson_sessions").update({ status: "confirmed" }).eq("id", id).then(({ error }) => {
-      if (error) console.error("approveCounter", error.message);
+      if (error) { console.error("approveCounter", error.message); window.alert(sessionErrMsg(error.message, "Something went wrong. Please try again.")); }
     });
   }
 
@@ -19356,7 +19611,7 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
     setSessions((prev) => prev.map((s) => s.id === id ? { ...s, date: d, time: t, status: "teacher_proposed" } : s));
     setShowCounter((prev) => ({ ...prev, [id]: false }));
     supabase.from("lesson_sessions").update({ session_date: d, session_time: t, status: "teacher_proposed", proposed_by: "teacher" }).eq("id", id).then(({ error }) => {
-      if (error) console.error("proposeNewTime", error.message);
+      if (error) { console.error("proposeNewTime", error.message); window.alert(sessionErrMsg(error.message, "Something went wrong. Please try again.")); }
     });
   }
 
@@ -19718,6 +19973,7 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                               <td style={{ padding: "9px 12px", fontWeight: 700, color: amount === "—" ? C.ivoryDim : isRefund ? RED_C : OK_C, fontVariantNumeric: "tabular-nums" }}>
                                 {amount}
                                 {split && <p style={{ margin: "2px 0 0", fontSize: 9.5, fontWeight: 500, color: C.ivoryDim, whiteSpace: "nowrap" }}>{split}</p>}
+                                <LessonPayoutLine row={payoutsBySession[sess.id]} />
                               </td>
                             </tr>
                           );
@@ -19893,6 +20149,7 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                   {showingCounter && (
                     <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 10 }}>
                       <p style={{ fontSize: 12, color: C.ivoryDim, margin: 0 }}>Suggest a new time:</p>
+                      {sel.paid && <p style={{ fontSize: 12, color: C.brassLabel, margin: 0 }}>The learner will need to confirm the new time. You'll be paid 3 hours after the confirmed start.</p>}
                       <div style={{ display: "flex", gap: 8 }}>
                         <input type="date" min={localTodayStr()} value={counterDate[sel.id] || ""} onChange={(e) => setCounterDate((p) => ({ ...p, [sel.id]: e.target.value }))}
                           style={{ flex: 1, background: C.inkSoft, border: `1px solid ${C.inkLine}`, borderRadius: 9, padding: "8px 10px", fontSize: 13, color: C.inkText, outline: "none" }} />
@@ -19924,6 +20181,7 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                           ⏳ Awaiting payment from {activeLearner.name.split(" ")[0]}
                         </span>
                       )}
+                      {sel.paid && <LessonPayoutLine row={payoutsBySession[sel.id]} style={{ fontSize: 12, margin: "6px 0 0" }} />}
                     </div>
                   )}
 

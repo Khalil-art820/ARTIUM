@@ -325,6 +325,15 @@ Deno.serve(async (req) => {
     if (typeof body.paperless_dac7 !== "boolean") throw new Invalid("invalid_request", "paperless_dac7");
     const paperless: boolean = body.paperless_dac7;
 
+    // Additional activity: the teacher declares Artium teaching as an
+    // additional activity of their existing registration. Only meaningful for
+    // a French sole trader (SIRET is already required for that status above);
+    // anything else is stored false whatever was sent. Absent = false.
+    if (body.additional_activity !== undefined && typeof body.additional_activity !== "boolean") {
+      throw new Invalid("invalid_request", "additional_activity");
+    }
+    const additionalActivity: boolean = fr && status === "sole_trader" && body.additional_activity === true;
+
     // ---- what changed (field names only, never values) ----
     const [{ data: prevProfile }, { data: prevPrivate }] = await Promise.all([
       adminClient.from("teacher_payout_profile").select("*").eq("profile_id", user.id).maybeSingle(),
@@ -343,6 +352,7 @@ Deno.serve(async (req) => {
       address_country: addrCountry,
       payout_email: payoutEmail,
       paperless_dac7: paperless,
+      additional_activity: additionalActivity,
     };
     const changed: string[] = [];
     for (const [k, v] of Object.entries(next)) {

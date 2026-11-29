@@ -24,13 +24,13 @@ function json(body: unknown, status = 200) {
 // wall-clock values, and a "did the session's start time already pass"
 // check needs the same real-instant conversion the refund-tier check does.
 // Keep this block identical to cancel-session's if either ever changes.
-function parisOffsetMinutesNear(approxUtc: Date): number {
+function parisOffsetMinutesAt(utcMs: number): number {
   const dtf = new Intl.DateTimeFormat("en-US", {
     timeZone: "Europe/Paris",
     timeZoneName: "longOffset",
     hour: "2-digit",
   });
-  const part = dtf.formatToParts(approxUtc).find((p) => p.type === "timeZoneName")?.value || "GMT+1";
+  const part = dtf.formatToParts(new Date(utcMs)).find((p) => p.type === "timeZoneName")?.value || "GMT+1";
   const m = part.match(/GMT([+-]\d{1,2})(?::(\d{2}))?/);
   if (!m) return 60;
   const h = parseInt(m[1], 10);
@@ -38,16 +38,111 @@ function parisOffsetMinutesNear(approxUtc: Date): number {
   return h * 60 + (h < 0 ? -mm : mm);
 }
 
+// Wall-clock Europe/Paris -> the real UTC instant, agreeing with Postgres
+// `at time zone 'Europe/Paris'` including the DST hours: the offset is taken at
+// the candidate instant and corrected in two passes. A time that doesn't exist
+// (spring gap) resolves to the later valid instant; an ambiguous one (autumn)
+// to standard time. NaN in, NaN out. Keep identical in every function that
+// has this copy.
 function parisWallClockToUtc(dateStr: string, timeStr: string): Date {
-  const approxUtc = new Date(`${dateStr}T${timeStr}:00Z`);
-  const offsetMin = parisOffsetMinutesNear(approxUtc);
-  return new Date(approxUtc.getTime() - offsetMin * 60 * 1000);
+  const wallMs = Date.parse(`${dateStr}T${timeStr}:00Z`);
+  if (!Number.isFinite(wallMs)) return new Date(NaN);
+  let guess = wallMs - parisOffsetMinutesAt(wallMs) * 60 * 1000;
+  guess = wallMs - parisOffsetMinutesAt(guess) * 60 * 1000;
+  return new Date(guess);
 }
 
 // A learner can report a no-show only in a 7-day window that opens the
 // instant the session was due to start — before that, the lesson simply
 // hasn't happened yet; indefinitely after, the report stops being credible.
 const NO_SHOW_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+
+// ---------------------------------------------------------------------
+// Stage 5 (separate charges and transfers). A payment with teacher_account_id
+// set is "new flow": the refund comes out of Artium's own balance, so there
+// is no destination transfer to reverse on it (no reverse_transfer, no
+// refund_application_fee). If the teacher's share was ALREADY transferred
+// (release-transfers, 3 hours after the lesson's start), take back the
+// proportional share with a transfer reversal. If it was not, nothing is
+// clawed back: a full refund marks the payment 'not_applicable' (no transfer
+// will ever happen; 'reversed' is kept for transfers that were taken back),
+// and a partial refund just lowers what release-transfers will pay. A transfer
+// being sent at this very moment ('processing') re-checks Stripe's refund
+// total itself once it lands, and the charge.refunded webhook backs this up.
+// Old-flow payments (no teacher_account_id) keep today's Stripe parameters.
+// Keep syncTransferReversal identical to the copy in stripe-webhook.
+async function audit(adminClient: ReturnType<typeof createClient>, action: string, entityId: string, changes: Record<string, unknown>) {
+  const { error } = await adminClient.rpc("write_audit_log", { p_action: action, p_entity: "payments", p_entity_id: entityId, p_changes: changes });
+  if (error) console.error("audit write failed", action, error.message);
+}
+
+type TransferRow = { id: string; transfer_id: string | null; teacher_amount_cents: number; gross_amount_cents: number };
+
+async function syncTransferReversal(adminClient: ReturnType<typeof createClient>, p: TransferRow, opts: { refundedCents?: number; full?: boolean }) {
+  if (!p.transfer_id) return;
+  let target = -1;
+  const record = async (paid: number, reversed: number) => {
+    const status = reversed >= paid ? "reversed" : reversed > 0 ? "partially_reversed" : "transferred";
+    await adminClient.from("payments")
+      .update({ transfer_status: status, transfer_reversed_cents: reversed, last_transfer_error: null, reversal_attempts: 0, updated_at: new Date().toISOString() })
+      .eq("id", p.id)
+      .in("transfer_status", ["transferred", "partially_reversed", "reversed"]);
+  };
+  try {
+    const transfer = await stripe.transfers.retrieve(p.transfer_id);
+    const paid = transfer.amount;
+    const entitled = opts.full
+      ? 0
+      : Math.max(0, p.teacher_amount_cents - Math.round(p.teacher_amount_cents * (opts.refundedCents ?? 0) / p.gross_amount_cents));
+    target = Math.min(paid, Math.max(0, paid - entitled));
+    let reversed = transfer.amount_reversed;
+    if (target > reversed) {
+      await stripe.transfers.createReversal(
+        transfer.id,
+        { amount: target - reversed, metadata: { payment_id: p.id } },
+        { idempotencyKey: `reversal-${p.id}-${target}` },
+      );
+      reversed = target;
+    }
+    await record(paid, reversed);
+  } catch (err) {
+    // An idempotency / in-progress error can mean the reversal actually
+    // happened (a parallel call): only flag a failure if Stripe still shows
+    // less reversed than the target.
+    try {
+      const again = await stripe.transfers.retrieve(p.transfer_id);
+      if (target >= 0 && again.amount_reversed >= target) {
+        await record(again.amount, again.amount_reversed);
+        return;
+      }
+    } catch { /* fall through to the failure path */ }
+    // The refund / dispute already happened: don't fail the request over this.
+    // release-transfers retries rows flagged 'reversal_failed'.
+    console.error("transfer reversal failed for payment", p.id, (err as Error)?.message);
+    await adminClient.from("payments").update({ last_transfer_error: "reversal_failed", updated_at: new Date().toISOString() }).eq("id", p.id);
+    await audit.bind(null, adminClient)("payment.reversal_failed", p.id, { code: "reversal_failed" });
+  }
+}
+
+// After a refund of `refundedTotalCents` (cumulative) on a new-flow payment.
+async function settleTransferAfterRefund(adminClient: ReturnType<typeof createClient>, paymentId: string, grossCents: number, refundedTotalCents: number) {
+  const { data: fresh } = await adminClient
+    .from("payments")
+    .select("id, transfer_status, transfer_id, teacher_amount_cents, gross_amount_cents")
+    .eq("id", paymentId)
+    .maybeSingle();
+  if (!fresh) return;
+  if (["none", "scheduled", "held", "failed"].includes(fresh.transfer_status)) {
+    if (refundedTotalCents >= grossCents) {
+      await adminClient.from("payments")
+        .update({ transfer_status: "not_applicable", updated_at: new Date().toISOString() })
+        .eq("id", paymentId).in("transfer_status", ["none", "scheduled", "held", "failed"]);
+    }
+  } else if (["transferred", "partially_reversed"].includes(fresh.transfer_status)) {
+    await syncTransferReversal(adminClient, fresh, { refundedCents: refundedTotalCents });
+  }
+}
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
@@ -98,6 +193,11 @@ Deno.serve(async (req) => {
 
     const sessionInstantUtc = parisWallClockToUtc(lessonSession.session_date, lessonSession.session_time);
     const msSinceStart = Date.now() - sessionInstantUtc.getTime();
+    // NaN (malformed time) would slip past both window checks below.
+    if (!Number.isFinite(msSinceStart)) {
+      console.error("report-no-show: unreadable session time for session", sessionId);
+      return json({ error: "server_error", message: "Something went wrong. Please try again." }, 500);
+    }
     if (msSinceStart < 0) {
       return json({ error: "This session hasn't started yet." }, 400);
     }
@@ -118,7 +218,7 @@ Deno.serve(async (req) => {
 
     const { data: payment, error: paymentError } = await adminClient
       .from("payments")
-      .select("id, status, payment_intent_id, gross_amount_cents, refunded_cents")
+      .select("id, status, payment_intent_id, gross_amount_cents, refunded_cents, teacher_account_id")
       .eq("lesson_session_id", sessionId)
       .eq("kind", "lesson")
       // Only the live charge: a stale pending/expired/failed checkout row
@@ -147,11 +247,12 @@ Deno.serve(async (req) => {
 
     // Always a full refund — no tier math, unlike a learner-initiated
     // cancellation. The teacher didn't show, so there is no fee to keep.
-    await stripe.refunds.create({
-      payment_intent: payment.payment_intent_id,
-      reverse_transfer: true,
-      refund_application_fee: true,
-    });
+    // New flow: a plain refund from Artium's balance (see the Stage 5 note
+    // above); a transfer already sent is reversed right after. Old flow keeps
+    // reverse_transfer + refund_application_fee.
+    await stripe.refunds.create(payment.teacher_account_id
+      ? { payment_intent: payment.payment_intent_id }
+      : { payment_intent: payment.payment_intent_id, reverse_transfer: true, refund_application_fee: true });
 
     const nowIso = new Date().toISOString();
     const grossCents = payment.gross_amount_cents;
@@ -164,6 +265,10 @@ Deno.serve(async (req) => {
         updated_at: nowIso,
       })
       .eq("id", payment.id).eq("status", "paid");
+
+    if (payment.teacher_account_id) {
+      await settleTransferAfterRefund(adminClient, payment.id, grossCents, payment.refunded_cents + grossCents);
+    }
 
     await adminClient
       .from("lesson_sessions")

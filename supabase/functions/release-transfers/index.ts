@@ -1,0 +1,586 @@
+// Pays teachers: every minute pg_cron (via pg_net) calls this function, which
+// transfers the teacher's share of each due lesson payment from Artium's
+// balance to the teacher's connected account (Stage 5, separate charges and
+// transfers). A payment is due 3 hours after the lesson's START time
+// (payments.release_at; lessons have no length).
+//
+// Called by the database, never by the app, so there is no user JWT: deploy with
+//   supabase functions deploy release-transfers --no-verify-jwt
+// The x-cron-secret header is the authentication: it is checked against the
+// Vault secret 'release_transfers_secret' through check_release_secret().
+//
+// Response: { released, failed, skipped, reversals } (counts only; no personal data).
+//
+// ADMIN RUNBOOK (payments.transfer_status, set by hand in SQL until the Stage 6
+// admin screens exist):
+//   * 'failed' (5 transfer attempts)  -> fix the cause (usually the teacher's Stripe
+//     account), then re-queue: update payments set transfer_status='scheduled',
+//     transfer_attempts=0, release_at=now(), last_transfer_error=null where id=...
+//     (a full refund of a 'failed' or 'held' payment makes it 'not_applicable' by itself)
+//   * 'held' (audit payment.transfer_blocked / transfer_blocked_country)
+//     -> if the payment should be paid, set transfer_status='scheduled',
+//     release_at=now() (the lesson is still re-checked at release time). If not,
+//     'not_applicable'. A 'payment.proposal_stale' hold means a rescheduled session
+//     was never re-confirmed 7 days after its original start: decide, then re-queue
+//     or refund.
+//   * dispute won after the transfer was reversed (audit
+//     payment.dispute_won_needs_review): the transfer stays 'reversed'. To pay the
+//     teacher again, set transfer_status='scheduled', transfer_id=null,
+//     transfer_reversed_cents=0, release_at=now(). A transfer that is FULLY
+//     reversed is ignored by the "already transferred?" lookup below, so a fresh
+//     transfer is created (with a new idempotency key).
+//   * last_transfer_error='reversal_failed' is retried automatically (sweep below,
+//     backoff, 8 tries); after that, reverse by hand in the Stripe Dashboard and
+//     clear the column.
+//
+// Never trusted from the database: whether a lesson is due (live start read each
+// time, malformed times fail closed), refunds and disputes (read from Stripe).
+//
+// Safety rules, in the order they are applied to each payment:
+//   1. Atomic claim: scheduled -> processing, so two overlapping runs never
+//      handle the same payment. A claim older than 10 minutes (a crashed run)
+//      goes back to scheduled at the start of the next run.
+//   2. The lesson is re-read right before the transfer: never for a no-show;
+//      never for a cancellation, EXCEPT a learner's late cancellation where the
+//      refund was partial or zero (cancel-session logs 'late_cancel'): the
+//      kept late fee is the teacher's. A session still being rescheduled waits.
+//   3. Stripe's own figures decide the amount: charge.amount_refunded and
+//      charge.disputed are read just before the transfer, so a refund that
+//      landed a second ago is never paid out. Amount =
+//      teacher_amount_cents - round(teacher_amount_cents * refunded / gross).
+//   4. The transfer uses source_transaction (never ahead of the learner's
+//      funds) and the idempotency key 'transfer-' + payment id. Before
+//      creating it, transfers already made for this payment are looked up, so a
+//      crash after a successful transfer can never pay twice.
+//   5. After the transfer, Stripe's refund / dispute state is read once more;
+//      anything that arrived meanwhile is reversed straight away.
+import Stripe from "https://esm.sh/stripe@14?target=deno";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!, {
+  apiVersion: "2024-06-20",
+  httpClient: Stripe.createFetchHttpClient(),
+});
+
+const adminClient = createClient(
+  Deno.env.get("SUPABASE_URL")!,
+  Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+);
+
+const BATCH = 50;
+const REVERSAL_SWEEP = 20;
+const REVERSAL_MAX_ATTEMPTS = 8;
+// Wait before retrying a failed reversal (minutes), by reversal_attempts.
+const REVERSAL_BACKOFF_MIN = [5, 30, 120, 360, 720, 720, 720, 720];
+const OPEN_DISPUTE = ["needs_response", "under_review", "warning_needs_response", "warning_under_review"];
+const MAX_ATTEMPTS = 5;
+const RELEASE_DELAY_MS = 3 * 60 * 60 * 1000;
+const STUCK_AFTER_MS = 10 * 60 * 1000;
+const RUN_BUDGET_MS = 100 * 1000;
+// Wait before attempt n+1 (minutes), so a teacher whose Stripe account needs
+// attention is not burned through 5 attempts in 5 minutes.
+const BACKOFF_MIN = [5, 30, 120, 360, 720];
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+}
+
+// ---- Paris wall clock -> UTC (same conversion as report-no-show) ----------
+function parisOffsetMinutesAt(utcMs: number): number {
+  const dtf = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Europe/Paris",
+    timeZoneName: "longOffset",
+    hour: "2-digit",
+  });
+  const part = dtf.formatToParts(new Date(utcMs)).find((p) => p.type === "timeZoneName")?.value || "GMT+1";
+  const m = part.match(/GMT([+-]\d{1,2})(?::(\d{2}))?/);
+  if (!m) return 60;
+  const h = parseInt(m[1], 10);
+  const mm = m[2] ? parseInt(m[2], 10) : 0;
+  return h * 60 + (h < 0 ? -mm : mm);
+}
+
+// Wall-clock Europe/Paris -> the real UTC instant, agreeing with Postgres
+// `at time zone 'Europe/Paris'` including the DST hours: the offset is taken at
+// the candidate instant and corrected in two passes. A time that doesn't exist
+// (spring gap) resolves to the later valid instant; an ambiguous one (autumn)
+// to standard time. NaN in, NaN out. Keep identical in every function that
+// has this copy.
+function parisWallClockToUtc(dateStr: string, timeStr: string): Date {
+  const wallMs = Date.parse(`${dateStr}T${timeStr}:00Z`);
+  if (!Number.isFinite(wallMs)) return new Date(NaN);
+  let guess = wallMs - parisOffsetMinutesAt(wallMs) * 60 * 1000;
+  guess = wallMs - parisOffsetMinutesAt(guess) * 60 * 1000;
+  return new Date(guess);
+}
+
+async function audit(action: string, entityId: string, changes: Record<string, unknown>) {
+  const { error } = await adminClient.rpc("write_audit_log", { p_action: action, p_entity: "payments", p_entity_id: entityId, p_changes: changes });
+  if (error) console.error("audit write failed", action, error.message);
+}
+
+const share = (teacherCents: number, grossCents: number, refundedCents: number) =>
+  grossCents > 0 ? Math.round(teacherCents * refundedCents / grossCents) : 0;
+
+// Short internal code from a Stripe / network error. Never the message.
+function errorCode(err: unknown): string {
+  const code = (err as { code?: unknown })?.code;
+  if (typeof code === "string" && /^[a-z0-9_]{1,60}$/.test(code)) return `stripe_${code}`;
+  const type = (err as { type?: unknown })?.type;
+  if (typeof type === "string" && /^[A-Za-z]{1,40}$/.test(type)) return `stripe_${type}`;
+  return "transfer_error";
+}
+
+type Payment = {
+  id: string;
+  lesson_session_id: string | null;
+  teacher_account_id: string;
+  teacher_profile_id: string | null;
+  release_at: string | null;
+  lesson_start_at: string | null;
+  charge_id: string | null;
+  currency: string;
+  gross_amount_cents: number;
+  teacher_amount_cents: number;
+  transfer_attempts: number;
+};
+
+type Outcome = "released" | "failed" | "skipped";
+
+// Back to the queue after a failed attempt, or 'failed' after the last one.
+async function recordFailure(p: Payment, code: string): Promise<Outcome> {
+  const attempts = p.transfer_attempts + 1;
+  const now = Date.now();
+  if (attempts >= MAX_ATTEMPTS) {
+    await adminClient.from("payments")
+      .update({ transfer_status: "failed", transfer_attempts: attempts, last_transfer_error: code, updated_at: new Date(now).toISOString() })
+      .eq("id", p.id).eq("transfer_status", "processing");
+    await audit("payment.transfer_failed", p.id, { code, attempts });
+  } else {
+    const waitMin = BACKOFF_MIN[Math.min(attempts - 1, BACKOFF_MIN.length - 1)];
+    await adminClient.from("payments")
+      .update({
+        transfer_status: "scheduled",
+        transfer_attempts: attempts,
+        last_transfer_error: code,
+        release_at: new Date(now + waitMin * 60 * 1000).toISOString(),
+        updated_at: new Date(now).toISOString(),
+      })
+      .eq("id", p.id).eq("transfer_status", "processing");
+  }
+  return "failed";
+}
+
+// Put a claimed payment back without counting an attempt.
+async function release(p: Payment, releaseAt?: Date): Promise<Outcome> {
+  await adminClient.from("payments")
+    .update({
+      transfer_status: "scheduled",
+      ...(releaseAt ? { release_at: releaseAt.toISOString() } : {}),
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", p.id).eq("transfer_status", "processing");
+  return "skipped";
+}
+
+async function hold(p: Payment, reason: string, action = "payment.transfer_blocked"): Promise<Outcome> {
+  await adminClient.from("payments")
+    .update({ transfer_status: "held", updated_at: new Date().toISOString() })
+    .eq("id", p.id).eq("transfer_status", "processing");
+  await audit(action, p.id, { reason });
+  return "skipped";
+}
+
+// ---- Reversal (keep identical to the copy in stripe-webhook) -------------
+type TransferRow = { id: string; transfer_id: string | null; teacher_amount_cents: number; gross_amount_cents: number };
+
+// `attempt` (retry sweep only) goes into the key: Stripe replays a cached error for
+// the same key for 24 h. The webhook / cancel-session copies use the plain key.
+async function syncTransferReversal(p: TransferRow, opts: { refundedCents?: number; full?: boolean; attempt?: number }) {
+  if (!p.transfer_id) return;
+  let target = -1;
+  const record = async (paid: number, reversed: number) => {
+    const status = reversed >= paid ? "reversed" : reversed > 0 ? "partially_reversed" : "transferred";
+    await adminClient.from("payments")
+      .update({ transfer_status: status, transfer_reversed_cents: reversed, last_transfer_error: null, reversal_attempts: 0, updated_at: new Date().toISOString() })
+      .eq("id", p.id)
+      .in("transfer_status", ["transferred", "partially_reversed", "reversed"]);
+  };
+  try {
+    const transfer = await stripe.transfers.retrieve(p.transfer_id);
+    const paid = transfer.amount;
+    const entitled = opts.full
+      ? 0
+      : Math.max(0, p.teacher_amount_cents - Math.round(p.teacher_amount_cents * (opts.refundedCents ?? 0) / p.gross_amount_cents));
+    target = Math.min(paid, Math.max(0, paid - entitled));
+    let reversed = transfer.amount_reversed;
+    if (target > reversed) {
+      await stripe.transfers.createReversal(
+        transfer.id,
+        { amount: target - reversed, metadata: { payment_id: p.id } },
+        { idempotencyKey: `reversal-${p.id}-${target}${opts.attempt ? `-a${opts.attempt}` : ""}` },
+      );
+      reversed = target;
+    }
+    await record(paid, reversed);
+  } catch (err) {
+    // An idempotency / in-progress error can mean the reversal actually
+    // happened (a parallel call): only flag a failure if Stripe still shows
+    // less reversed than the target.
+    try {
+      const again = await stripe.transfers.retrieve(p.transfer_id);
+      if (target >= 0 && again.amount_reversed >= target) {
+        await record(again.amount, again.amount_reversed);
+        return;
+      }
+    } catch { /* fall through to the failure path */ }
+    console.error("transfer reversal failed for payment", p.id, errorCode(err));
+    await adminClient.from("payments").update({ last_transfer_error: "reversal_failed", updated_at: new Date().toISOString() }).eq("id", p.id);
+    await audit("payment.reversal_failed", p.id, { code: "reversal_failed" });
+  }
+}
+
+// What the teacher has to give back, from Stripe: everything while a dispute is
+// open or was lost, otherwise the proportional share of the refunds.
+async function reversalOpts(charge: Stripe.Charge): Promise<{ refundedCents?: number; full?: boolean }> {
+  if (charge.disputed) {
+    const disputes = await stripe.disputes.list({ charge: charge.id, limit: 10 });
+    if (disputes.data.some((d) => OPEN_DISPUTE.includes(d.status) || d.status === "lost")) return { full: true };
+  }
+  return { refundedCents: charge.amount_refunded };
+}
+
+// A dispute counts only while it is open: charge.disputed stays true after a win.
+async function hasOpenDispute(charge: Stripe.Charge): Promise<boolean> {
+  if (!charge.disputed) return false;
+  const disputes = await stripe.disputes.list({ charge: charge.id, limit: 10 });
+  return disputes.data.some((d) => OPEN_DISPUTE.includes(d.status));
+}
+
+// A transfer for this payment that is still (at least partly) with the
+// teacher. Fully reversed ones are ignored, so a re-queue after a won dispute
+// can create a fresh transfer. Also returns how many reversed ones exist, for
+// the idempotency key.
+async function findTransfer(p: { id: string; lesson_session_id: string | null }) {
+  const list = await stripe.transfers.list({ transfer_group: `lesson_${p.lesson_session_id}`, limit: 20 });
+  const mine = list.data.filter((t) => t.metadata?.payment_id === p.id);
+  return {
+    live: mine.find((t) => t.amount_reversed < t.amount) ?? null,
+    reversedCount: mine.filter((t) => t.amount_reversed >= t.amount).length,
+  };
+}
+
+// Record a transfer that exists on Stripe, then take back whatever a refund or
+// dispute that arrived meanwhile requires.
+async function recordTransfer(p: Payment, transfer: Stripe.Transfer): Promise<boolean> {
+  const { data: saved, error: saveError } = await adminClient.from("payments")
+    .update({
+      transfer_status: "transferred",
+      transfer_id: transfer.id,
+      transferred_at: new Date().toISOString(),
+      transfer_reversed_cents: transfer.amount_reversed ?? 0,
+      last_transfer_error: null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", p.id).eq("transfer_status", "processing")
+    .select("id").maybeSingle();
+  if (saveError || !saved) {
+    // The money moved; a later run finds the transfer again and records it.
+    console.error("release-transfers: transfer made but not saved for payment", p.id);
+    return false;
+  }
+  const charge = await stripe.charges.retrieve(p.charge_id!);
+  await syncTransferReversal(
+    { id: p.id, transfer_id: transfer.id, teacher_amount_cents: p.teacher_amount_cents, gross_amount_cents: p.gross_amount_cents },
+    await reversalOpts(charge),
+  );
+  return true;
+}
+
+// true / false, or null when the database could not be read (never a reason
+// to hold: the caller re-queues).
+async function teacherCountryOpen(teacherId: string | null): Promise<boolean | null> {
+  if (!teacherId) return false;
+  const { data: c, error: cError } = await adminClient.from("teacher_compliance").select("establishment_country").eq("profile_id", teacherId).maybeSingle();
+  if (cError) return null;
+  if (!c?.establishment_country) return false;
+  const { data: country, error: kError } = await adminClient.from("countries").select("teacher_paid_lessons_enabled").eq("iso2", c.establishment_country).maybeSingle();
+  if (kError) return null;
+  return country?.teacher_paid_lessons_enabled === true;
+}
+
+async function processOne(p: Payment): Promise<Outcome> {
+  // 1. Claim.
+  const { data: claimed, error: claimError } = await adminClient
+    .from("payments")
+    .update({ transfer_status: "processing", updated_at: new Date().toISOString() })
+    .eq("id", p.id)
+    .eq("transfer_status", "scheduled")
+    .select("id")
+    .maybeSingle();
+  if (claimError || !claimed) return "skipped";
+
+  try {
+    if (!p.charge_id || !p.teacher_account_id || !p.lesson_session_id) return await hold(p, "missing_charge");
+
+    // 2. Already transferred by an earlier run that died before saving? Checked
+    // first, before any hold or zero-amount exit, so such a transfer is always
+    // recorded (and reversed if the payment was refunded meanwhile).
+    const found = await findTransfer(p);
+    if (found.live) return (await recordTransfer(p, found.live)) ? "released" : "skipped";
+
+    // 3. The lesson, as it is right now.
+    const { data: lesson, error: lessonError } = await adminClient.from("lesson_sessions")
+      .select("status, session_date, session_time").eq("id", p.lesson_session_id).maybeSingle();
+    // A read error is not a reason to hold: try again in 5 minutes.
+    if (lessonError) return await release(p, new Date(Date.now() + 5 * 60 * 1000));
+    if (!lesson) return await hold(p, "no_session");
+
+    if (lesson.status === "no_show") return await hold(p, "session_no_show");
+    if (lesson.status === "cancelled") {
+      // Only a learner's late cancellation leaves money that is the teacher's.
+      const { count, error: eventError } = await adminClient
+        .from("cancellation_events")
+        .select("id", { count: "exact", head: true })
+        .eq("session_id", p.lesson_session_id)
+        .eq("kind", "late_cancel");
+      if (eventError) return await release(p, new Date(Date.now() + 5 * 60 * 1000));
+      if (!count) return await hold(p, "session_cancelled");
+    } else if (lesson.status !== "confirmed") {
+      // A paid session being rescheduled (proposal pending): wait an hour, but
+      // not forever. More than 7 days past the ORIGINAL start (frozen at
+      // payment) it needs an admin; it is never paid automatically.
+      const originalStartMs = p.lesson_start_at
+        ? new Date(p.lesson_start_at).getTime()
+        : parisWallClockToUtc(lesson.session_date, lesson.session_time).getTime();
+      if (!Number.isFinite(originalStartMs)) return await hold(p, "bad_session_time");
+      if (Date.now() > originalStartMs + 7 * 24 * 60 * 60 * 1000) {
+        return await hold(p, "proposal_stale", "payment.proposal_stale");
+      }
+      return await release(p, new Date(Date.now() + 60 * 60 * 1000));
+    }
+
+    // Due = the latest of: release_at, the start frozen at payment + 3 h, the
+    // live start + 3 h. A reschedule can only delay a payout. Anything that
+    // isn't a finite number fails closed.
+    const liveDueMs = parisWallClockToUtc(lesson.session_date, lesson.session_time).getTime() + RELEASE_DELAY_MS;
+    const frozenDueMs = p.lesson_start_at ? new Date(p.lesson_start_at).getTime() + RELEASE_DELAY_MS : 0;
+    const releaseAtMs = p.release_at ? new Date(p.release_at).getTime() : 0;
+    const dueMs = Math.max(releaseAtMs, frozenDueMs, liveDueMs);
+    if (!Number.isFinite(liveDueMs) || !Number.isFinite(dueMs)) return await hold(p, "bad_session_time");
+    if (!(dueMs <= Date.now())) return await release(p, new Date(dueMs));
+
+    // 4. Stripe's figures for the charge.
+    const charge = await stripe.charges.retrieve(p.charge_id);
+    if (await hasOpenDispute(charge)) return await hold(p, "dispute_open");
+    const amount = p.teacher_amount_cents - share(p.teacher_amount_cents, p.gross_amount_cents, charge.amount_refunded);
+    if (amount <= 0) {
+      await adminClient.from("payments")
+        .update({ transfer_status: "not_applicable", updated_at: new Date().toISOString() })
+        .eq("id", p.id).eq("transfer_status", "processing");
+      return "skipped";
+    }
+
+    // The teacher's country can be closed after booking.
+    const countryOpen = await teacherCountryOpen(p.teacher_profile_id);
+    if (countryOpen === null) return await release(p, new Date(Date.now() + 5 * 60 * 1000));
+    if (!countryOpen) return await hold(p, "country_closed", "payment.transfer_blocked_country");
+
+    // 5. Pay. The key carries the attempt number and amount: Stripe caches an
+    // error under a key for 24 h and rejects the same key with other params, so
+    // a retry needs a fresh one. The same attempt replayed (a crash before the
+    // save) reuses it. The metadata lookup above remains the double-pay guard;
+    // a re-queue after a fully reversed transfer adds -r<n>.
+    const transfer = await stripe.transfers.create(
+      {
+        amount,
+        currency: p.currency || "eur",
+        destination: p.teacher_account_id,
+        source_transaction: p.charge_id,
+        transfer_group: `lesson_${p.lesson_session_id}`,
+        metadata: { payment_id: p.id, session_id: p.lesson_session_id },
+      },
+      { idempotencyKey: `transfer-${p.id}-${p.transfer_attempts}-${amount}${found.reversedCount ? `-r${found.reversedCount}` : ""}` },
+    );
+    // Records it, then reverses anything that happened while it was in flight.
+    await recordTransfer(p, transfer);
+    return "released";
+  } catch (err) {
+    const code = errorCode(err);
+    console.error("release-transfers: attempt failed for payment", p.id, code);
+    try {
+      return await recordFailure(p, code);
+    } catch {
+      return "failed";
+    }
+  }
+}
+
+// A row the sweeps below can't resolve this time: move it to the back of the
+// queue (updated_at) so it can't starve newer ones, count the skip in
+// transfer_attempts, and hand it to an admin after 5.
+async function bumpSkip(r: { id: string; transfer_attempts: number | null }, fromStatus: string, reason: string) {
+  const n = (r.transfer_attempts ?? 0) + 1;
+  if (n >= 5) {
+    await adminClient.from("payments")
+      .update({ transfer_status: "held", transfer_attempts: n, updated_at: new Date().toISOString() })
+      .eq("id", r.id).eq("transfer_status", fromStatus);
+    await audit("payment.transfer_blocked", r.id, { reason });
+  } else {
+    await adminClient.from("payments")
+      .update({ transfer_attempts: n, updated_at: new Date().toISOString() })
+      .eq("id", r.id).eq("transfer_status", fromStatus);
+  }
+}
+
+// A run that died after claiming leaves 'processing' behind. Look for the
+// transfer first (it may have been made), record it and reconcile; otherwise
+// put the payment back in the queue. This also covers a payment refunded in
+// full in between, which the due-selection below no longer returns.
+async function recoverStuck() {
+  const { data: stuck } = await adminClient
+    .from("payments")
+    .select("id, lesson_session_id, teacher_account_id, teacher_profile_id, charge_id, currency, gross_amount_cents, teacher_amount_cents, transfer_attempts, release_at, lesson_start_at")
+    .eq("transfer_status", "processing")
+    .lt("updated_at", new Date(Date.now() - STUCK_AFTER_MS).toISOString())
+    .order("updated_at", { ascending: true })
+    .limit(20);
+  for (const p of (stuck ?? []) as Payment[]) {
+    try {
+      const found = p.lesson_session_id ? await findTransfer(p) : { live: null };
+      if (found.live && p.charge_id) {
+        await recordTransfer(p, found.live);
+        continue;
+      }
+    } catch (err) {
+      console.error("release-transfers: recovery lookup failed for payment", p.id, errorCode(err));
+      // Stays 'processing'; updated_at moves, so it is looked at again in 10 minutes.
+      await bumpSkip(p, "processing", "recovery_unresolved");
+      continue;
+    }
+    await adminClient.from("payments")
+      .update({ transfer_status: "scheduled", updated_at: new Date().toISOString() })
+      .eq("id", p.id).eq("transfer_status", "processing");
+  }
+}
+
+// New-flow payments that are paid but never got scheduled (the webhook ran old
+// code, or failed after marking them paid). Scheduled exactly as the webhook's
+// scheduleTransfer does: charge_id, lesson_start_at, release_at.
+async function scheduleMissed() {
+  const { data: rows } = await adminClient
+    .from("payments")
+    .select("id, lesson_session_id, payment_intent_id, transfer_attempts")
+    .eq("kind", "lesson")
+    .eq("transfer_status", "none")
+    .not("teacher_account_id", "is", null)
+    .in("status", ["paid", "partially_refunded"])
+    .lt("created_at", new Date(Date.now() - STUCK_AFTER_MS).toISOString())
+    .order("updated_at", { ascending: true })
+    .limit(20);
+  for (const r of rows ?? []) {
+    try {
+      if (!r.payment_intent_id) { await bumpSkip(r, "none", "schedule_unresolved"); continue; }
+      const intent = await stripe.paymentIntents.retrieve(r.payment_intent_id);
+      const chargeId = typeof intent.latest_charge === "string" ? intent.latest_charge : intent.latest_charge?.id;
+      if (!chargeId) { await bumpSkip(r, "none", "schedule_unresolved"); continue; }
+      const { data: lesson } = r.lesson_session_id
+        ? await adminClient.from("lesson_sessions").select("session_date, session_time").eq("id", r.lesson_session_id).maybeSingle()
+        : { data: null };
+      const startMs = lesson ? parisWallClockToUtc(lesson.session_date, lesson.session_time).getTime() : NaN;
+      if (!Number.isFinite(startMs)) {
+        await adminClient.from("payments").update({ charge_id: chargeId, transfer_status: "held", updated_at: new Date().toISOString() })
+          .eq("id", r.id).eq("transfer_status", "none");
+        await audit("payment.transfer_blocked", r.id, { reason: lesson ? "bad_session_time" : "no_session" });
+        continue;
+      }
+      await adminClient.from("payments")
+        .update({
+          charge_id: chargeId,
+          transfer_status: "scheduled",
+          release_at: new Date(startMs + RELEASE_DELAY_MS).toISOString(),
+          lesson_start_at: new Date(startMs).toISOString(),
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", r.id).eq("transfer_status", "none");
+    } catch (err) {
+      console.error("release-transfers: scheduling a missed payment failed", r.id, errorCode(err));
+      await bumpSkip(r, "none", "schedule_unresolved");
+    }
+  }
+}
+
+// Reversals that failed earlier (refund / dispute after the payout) are
+// retried with a backoff, from Stripe's current figures.
+async function retryReversals(): Promise<number> {
+  const { data: rows } = await adminClient
+    .from("payments")
+    .select("id, transfer_id, charge_id, teacher_amount_cents, gross_amount_cents, reversal_attempts, updated_at")
+    .eq("last_transfer_error", "reversal_failed")
+    .in("transfer_status", ["transferred", "partially_reversed"])
+    .not("transfer_id", "is", null)
+    .not("charge_id", "is", null)
+    .order("updated_at", { ascending: true })
+    .limit(REVERSAL_SWEEP);
+  let done = 0;
+  for (const r of rows ?? []) {
+    if (r.reversal_attempts >= REVERSAL_MAX_ATTEMPTS) continue;
+    const waitMin = REVERSAL_BACKOFF_MIN[Math.min(r.reversal_attempts, REVERSAL_BACKOFF_MIN.length - 1)];
+    if (Date.now() - new Date(r.updated_at).getTime() < waitMin * 60 * 1000) continue;
+    try {
+      await adminClient.from("payments")
+        .update({ reversal_attempts: r.reversal_attempts + 1, updated_at: new Date().toISOString() })
+        .eq("id", r.id);
+      const charge = await stripe.charges.retrieve(r.charge_id);
+      await syncTransferReversal(r, { ...(await reversalOpts(charge)), attempt: r.reversal_attempts + 1 });
+      done++;
+    } catch (err) {
+      console.error("release-transfers: reversal retry failed for payment", r.id, errorCode(err));
+    }
+  }
+  return done;
+}
+
+Deno.serve(async (req) => {
+  if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
+
+  const secret = req.headers.get("x-cron-secret") ?? "";
+  const { data: ok, error: secretError } = await adminClient.rpc("check_release_secret", { p: secret });
+  if (secretError) {
+    console.error("release-transfers: secret check failed");
+    return json({ error: "server_error" }, 500);
+  }
+  if (ok !== true) return json({ error: "forbidden" }, 403);
+
+  const startedAt = Date.now();
+  const counts = { released: 0, failed: 0, skipped: 0, reversals: 0 };
+
+  try {
+    await recoverStuck();
+    await scheduleMissed();
+
+    const { data: due, error: dueError } = await adminClient
+      .from("payments")
+      .select("id, lesson_session_id, teacher_account_id, teacher_profile_id, charge_id, currency, gross_amount_cents, teacher_amount_cents, transfer_attempts, release_at, lesson_start_at")
+      .eq("kind", "lesson")
+      .eq("transfer_status", "scheduled")
+      .lte("release_at", new Date().toISOString())
+      .in("status", ["paid", "partially_refunded"])
+      .order("release_at", { ascending: true })
+      .limit(BATCH);
+    if (dueError) throw new Error("select failed");
+
+    for (const p of (due ?? []) as Payment[]) {
+      if (Date.now() - startedAt > RUN_BUDGET_MS) break; // the rest next minute
+      const outcome = await processOne(p);
+      counts[outcome]++;
+    }
+
+    if (Date.now() - startedAt <= RUN_BUDGET_MS) counts.reversals = await retryReversals();
+  } catch (err) {
+    console.error("release-transfers failed", (err as Error)?.message);
+    return json({ error: "server_error", ...counts }, 500);
+  }
+
+  return json(counts);
+});

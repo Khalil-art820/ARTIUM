@@ -18,9 +18,10 @@ const STRIPE_LOCALE = { en: "en-US", de: "de-DE", es: "es-ES", fr: "fr-FR", it: 
 
 /* ---- Words ---- */
 // Legal status, in the member's own situation. FR offers four, elsewhere two.
-export function statusText(status, establishment) {
+export function statusText(status, establishment, additional) {
   const fr = establishment === "FR";
   if (status === "individual") return fr ? "Particulier" : "Individual";
+  if (status === "sole_trader" && additional) return "Additional activity of my existing registration";
   if (status === "sole_trader") return "Micro-entrepreneur / Entrepreneur individuel (EI)";
   if (status === "company") return fr ? "Société (SASU, EURL, SARL, SAS…)" : "Business / company";
   if (status === "association") return "Association";
@@ -29,6 +30,7 @@ export function statusText(status, establishment) {
 const STATUS_DESC = {
   individual_fr: "I give lessons as a private individual and declare the income myself.",
   sole_trader_fr: "I have a SIRET.",
+  additional_fr: "I already have a SIRET for another activity and declare these lessons as an additional activity.",
 };
 
 // One plain sentence per server code. Never the server's own text.
@@ -81,7 +83,7 @@ function initialForm(profile, compliance, authEmail) {
   const p = profile || {};
   return {
     first: p.legal_first_name || "", last: p.legal_last_name || "", dob: p.birth_date || "",
-    status: p.legal_status || "", company: p.company_name || "",
+    status: p.legal_status || "", additional: p.legal_status === "sole_trader" && !!p.additional_activity, company: p.company_name || "",
     line1: p.address_line1 || "", line2: p.address_line2 || "", postal: p.postal_code || "", city: p.city || "",
     country: p.address_country || compliance.residence || "",
     phone: compliance.phone || "", email: p.payout_email || authEmail || "",
@@ -115,6 +117,9 @@ export default function PayoutFlow({ initialStep = 1, profile, compliance, authE
 
   const opts = statusOptions(est);
   useEffect(() => { if (f.status && !opts.includes(f.status)) setF((x) => ({ ...x, status: "" })); }, [est]); // eslint-disable-line
+  // FR shows a 5th row after Micro/EI. It is still legal_status sole_trader;
+  // only additional_activity differs, so tax questions are identical.
+  const rows = est === "FR" ? opts.flatMap((s) => (s === "sole_trader" ? ["sole_trader", "additional"] : [s])) : opts;
   const plan = taxPlan({ establishment: est, taxResidence: taxRes, status: f.status });
 
   const set = (p) => {
@@ -195,6 +200,7 @@ export default function PayoutFlow({ initialStep = 1, profile, compliance, authE
     if (plan.bizReg && !maskedBiz) tax.business_reg = normBizReg(f.bizReg);
     const body = {
       legal_first_name: f.first.trim(), legal_last_name: f.last.trim(), birth_date: f.dob, legal_status: f.status,
+      ...(f.status === "sole_trader" ? { additional_activity: !!f.additional } : {}),
       ...(needsCompanyName(f.status) ? { company_name: f.company.trim() } : {}),
       address: { line1: f.line1.trim(), ...(f.line2.trim() ? { line2: f.line2.trim() } : {}), postal_code: f.postal.trim(), city: f.city.trim(), country: f.country },
       phone: normalizePhone(f.phone), payout_email: f.email.trim(),
@@ -288,17 +294,17 @@ export default function PayoutFlow({ initialStep = 1, profile, compliance, authE
 
   /* ---- Step 2: legal status (a bottom sheet) ---- */
   if (step === 2) {
-    const pick = (s) => { set({ status: s }); setSheet(false); };
+    const pick = (s) => { set(s === "additional" ? { status: "sole_trader", additional: true } : { status: s, additional: false }); setSheet(false); };
     return (
       <PayoutScreen {...common} step={2}
         footer={<StickyFooter><Button disabled={!f.status} onClick={() => setStep(3)}>Next</Button></StickyFooter>}>
         <Hero glyph={<DocGlyph />} title="Choose your legal status" subtitle="This tells us which tax details to ask for next." />
         <div style={{ marginTop: 18 }}>
-          <PickerField label="Legal status" valueLabel={statusText(f.status, est)} onOpen={() => setSheet(true)} />
+          <PickerField label="Legal status" valueLabel={statusText(f.status, est, f.additional)} onOpen={() => setSheet(true)} />
         </div>
         <BottomSheet open={sheet} onClose={() => setSheet(false)} label="Legal status">
-          {opts.map((s) => (
-            <SheetRow key={s} selected={f.status === s} onClick={() => pick(s)} description={est === "FR" ? STATUS_DESC[`${s}_fr`] : undefined}>{statusText(s, est)}</SheetRow>
+          {rows.map((s) => (
+            <SheetRow key={s} selected={s === "additional" ? f.status === "sole_trader" && f.additional : s === "sole_trader" ? f.status === s && !f.additional : f.status === s} onClick={() => pick(s)} description={est === "FR" ? STATUS_DESC[`${s}_fr`] : undefined}>{s === "additional" ? statusText("sole_trader", est, true) : statusText(s, est)}</SheetRow>
           ))}
         </BottomSheet>
         <AutoOpen when={!f.status} open={() => setSheet(true)} />
