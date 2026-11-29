@@ -18086,6 +18086,13 @@ function AdminCountries({ card }) {
   }
 
   async function syncNow() {
+    // If the pending Stripe update removes countries whose teachers are open,
+    // say what that freezes before applying it.
+    const closing = (rows || []).filter((r) => (pend?.removed || []).includes(r.iso2) && r.teacher_status === "ENABLED");
+    if (closing.length) {
+      const text = await closeImpactText(closing.map((r) => r.iso2), closing.map((r) => r.name));
+      if (!window.confirm(`Stripe no longer lists ${closing.map((r) => r.name).join(", ")}. Syncing closes paid lessons there.\n\n${text}\n\nSync now?`)) return;
+    }
     setSyncBusy(true); setSyncMsg(null);
     try {
       const { data: { session } } = await supabase.auth.getSession();
@@ -18196,6 +18203,24 @@ function AdminCountries({ card }) {
   );
 }
 
+// What closing these countries freezes, in plain words, for the admin
+// confirmation (country_close_impact, admin-only, counts and totals only).
+async function closeImpactText(codes, names) {
+  const fallback = "Learners won't be able to pay these teachers, and payouts still waiting will be held until the country is open again (then they're paid automatically).";
+  try {
+    const { data, error } = await supabase.rpc("country_close_impact", { p_codes: codes });
+    if (error || !Array.isArray(data)) return fallback;
+    const eur = (c) => new Intl.NumberFormat(undefined, { style: "currency", currency: "EUR" }).format((c || 0) / 100);
+    const lines = data.map((r) => {
+      const name = names[codes.indexOf(r.iso2)] || r.iso2;
+      return `${name}: ${r.teachers} teacher${r.teachers === 1 ? "" : "s"} based there, ${r.waiting_payouts} payout${r.waiting_payouts === 1 ? "" : "s"} waiting (${eur(r.waiting_cents)}).`;
+    });
+    return `${lines.join("\n")}\n\nLearners won't be able to pay these teachers. Waiting payouts are held, not lost, and are paid automatically when the country is open again.`;
+  } catch {
+    return fallback;
+  }
+}
+
 function CountryEditor({ row, chip, onClose, onSaved }) {
   const [d, setD] = useState({});           // changed fields only
   const [busy, setBusy] = useState(false);
@@ -18239,6 +18264,11 @@ function CountryEditor({ row, chip, onClose, onSaved }) {
       !window.confirm(`Teachers in ${row.name} will be able to take paid lessons once Stripe confirms. Did you verify this country in the Stripe Dashboard?` +
         (stripeSt !== "confirmed" ? `\n\nStripe approval is still marked '${stripeSt}'.` : "") +
         (!payoutsAllowed ? `\n\nStripe doesn't currently let a French platform pay teachers in ${row.name}, so paid lessons stay off until Stripe adds it.` : ""))) return;
+    // Closing a country that was open: say what it freezes before doing it.
+    if ("teacher_status" in d && row.teacher_status === "ENABLED" && d.teacher_status !== "ENABLED") {
+      const text = await closeImpactText([row.iso2], [row.name]);
+      if (!window.confirm(`Close paid lessons for teachers in ${row.name}?\n\n${text}`)) return;
+    }
     setBusy(true); setMsg(null);
     const { error } = await supabase.from("countries").update(d).eq("iso2", row.iso2);
     if (error) { setBusy(false); setMsg({ bad: true, text: error.message }); return; }

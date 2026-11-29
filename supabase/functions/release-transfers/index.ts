@@ -184,8 +184,10 @@ async function release(p: Payment, releaseAt?: Date): Promise<Outcome> {
 }
 
 async function hold(p: Payment, reason: string, action = "payment.transfer_blocked"): Promise<Outcome> {
+  // The reason is kept on the row (internal code only) so a country hold can
+  // be resumed automatically when the country re-opens (resumeCountryHolds).
   await adminClient.from("payments")
-    .update({ transfer_status: "held", updated_at: new Date().toISOString() })
+    .update({ transfer_status: "held", last_transfer_error: reason, updated_at: new Date().toISOString() })
     .eq("id", p.id).eq("transfer_status", "processing");
   await audit(action, p.id, { reason });
   return "skipped";
@@ -307,6 +309,31 @@ async function teacherCountryOpen(teacherId: string | null): Promise<boolean | n
   const { data: country, error: kError } = await adminClient.from("countries").select("teacher_paid_lessons_enabled").eq("iso2", c.establishment_country).maybeSingle();
   if (kError) return null;
   return country?.teacher_paid_lessons_enabled === true;
+}
+
+// Payouts held only because the teacher's country was closed go back in the
+// queue as soon as the country re-opens (owner decision 2026-11-29). They are
+// released at once, and processOne re-checks the lesson, the charge and the
+// country again before paying. Holds for any other reason stay for an admin.
+async function resumeCountryHolds(): Promise<void> {
+  const { data: held, error } = await adminClient
+    .from("payments")
+    .select("id, teacher_profile_id")
+    .eq("kind", "lesson")
+    .eq("transfer_status", "held")
+    .eq("last_transfer_error", "country_closed")
+    .order("updated_at", { ascending: true })
+    .limit(20);
+  if (error) { console.error("release-transfers: country-hold select failed"); return; }
+  for (const h of (held ?? []) as { id: string; teacher_profile_id: string | null }[]) {
+    const open = await teacherCountryOpen(h.teacher_profile_id);
+    if (open !== true) continue; // still closed, or unreadable: try again next run
+    const { data: moved } = await adminClient.from("payments")
+      .update({ transfer_status: "scheduled", release_at: new Date().toISOString(), last_transfer_error: null, updated_at: new Date().toISOString() })
+      .eq("id", h.id).eq("transfer_status", "held").eq("last_transfer_error", "country_closed")
+      .select("id");
+    if (moved?.length) await audit("payment.transfer_resumed_country", h.id, { reason: "country_reopened" });
+  }
 }
 
 async function processOne(p: Payment): Promise<Outcome> {
@@ -558,6 +585,7 @@ Deno.serve(async (req) => {
   try {
     await recoverStuck();
     await scheduleMissed();
+    await resumeCountryHolds();
 
     const { data: due, error: dueError } = await adminClient
       .from("payments")
