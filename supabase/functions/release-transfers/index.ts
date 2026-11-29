@@ -11,8 +11,9 @@
 //
 // Response: { released, failed, skipped, reversals } (counts only; no personal data).
 //
-// ADMIN RUNBOOK (payments.transfer_status, set by hand in SQL until the Stage 6
-// admin screens exist):
+// ADMIN RUNBOOK. The actions below are available in Admin > Payments (Release /
+// Refund / Close without payout, through the admin-payment-action function,
+// which audits each one); the SQL is only a fallback. Cases (payments.transfer_status):
 //   * 'failed' (5 transfer attempts)  -> fix the cause (usually the teacher's Stripe
 //     account), then re-queue: update payments set transfer_status='scheduled',
 //     transfer_attempts=0, release_at=now(), last_transfer_error=null where id=...

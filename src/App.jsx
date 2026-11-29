@@ -17405,7 +17405,7 @@ function AdminScreen({ authUser, onlineCount, listProps }) {
 
         {/* Section toggle */}
         <div style={MODERN ? { display: "flex", flexWrap: "wrap", gap: 8, justifyContent: "center" } : { display: "flex", gap: 8, justifyContent: "center" }}>
-          {[{ v: "verifications", t: "Student verifications" }, { v: "conservatories", t: "Conservatories" }, { v: "conslist", t: "Conservatory list" }, { v: "tracks", t: "Recordings" }, { v: "promotions", t: "Promotions" }, { v: "partners", t: "Partnerships" }, { v: "composers", t: "Composers & pieces" }, { v: "countries", t: "Countries" }, { v: "commission", t: "Commission" }, { v: "audit", t: "Audit log" }].map(({ v, t }) => (
+          {[{ v: "verifications", t: "Student verifications" }, { v: "conservatories", t: "Conservatories" }, { v: "conslist", t: "Conservatory list" }, { v: "tracks", t: "Recordings" }, { v: "promotions", t: "Promotions" }, { v: "partners", t: "Partnerships" }, { v: "composers", t: "Composers & pieces" }, { v: "countries", t: "Countries" }, { v: "commission", t: "Commission" }, { v: "payouts", t: "Teachers & payouts" }, { v: "payments", t: "Payments" }, { v: "tax", t: "Tax & DAC7" }, { v: "audit", t: "Audit log" }].map(({ v, t }) => (
             <button key={v} onClick={() => setSection(v)}
               style={{ padding: "9px 18px", borderRadius: MODERN ? 10 : 999, fontSize: 13, fontWeight: 700, cursor: "pointer", background: section === v ? BRASS_GRAD : (MODERN ? "#FFFFFF" : warm("0.07")), color: section === v ? C.brassText : C.ivoryDim, border: section === v ? "none" : `1px solid ${C.inkLine}` }}>{t}</button>
           ))}
@@ -17415,6 +17415,9 @@ function AdminScreen({ authUser, onlineCount, listProps }) {
         {section === "conservatories" && <AdminConservatories card={card} />}
         {section === "countries" && <AdminCountries card={card} />}
         {section === "commission" && <AdminCommission card={card} />}
+        {section === "payouts" && <AdminTeacherPayouts card={card} />}
+        {section === "payments" && <AdminPayments card={card} />}
+        {section === "tax" && <AdminTaxExport card={card} />}
         {section === "audit" && <AdminAuditLog card={card} />}
         {section === "conslist" && listProps && (
           <div style={{ ...card, padding: 0, overflow: "hidden" }}>
@@ -18522,6 +18525,420 @@ function AdminCommission({ card }) {
   );
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// ADMIN: Stage 6 (Teachers & payouts, Payments, Tax & DAC7)
+// ─────────────────────────────────────────────────────────────────────────────
+const adminEur = (c) => new Intl.NumberFormat(undefined, { style: "currency", currency: "EUR" }).format((Number(c) || 0) / 100);
+const adminPill = (on) => ({ padding: "5px 11px", borderRadius: 999, fontSize: 12, fontWeight: 600, cursor: "pointer",
+  border: `1px solid ${on ? C.brassLabel : C.inkLine}`, background: on ? warm("0.12") : "transparent", color: on ? C.ivory : C.ivoryDim });
+const adminChip = (text, tone) => {
+  const col = tone === "ok" ? OK_C : tone === "bad" ? C.burgundy : C.ivoryDim;
+  return <span key={text} style={{ fontSize: 11, fontWeight: 600, padding: "2px 8px", borderRadius: 999, border: `1px solid ${col}`, color: col, whiteSpace: "nowrap" }}>{text}</span>;
+};
+const adminBtn = (primary, danger) => ({ padding: "9px 16px", borderRadius: 10, fontSize: 13, fontWeight: 700, cursor: "pointer",
+  background: primary ? BRASS_GRAD : "transparent", color: primary ? C.brassText : danger ? C.burgundy : C.ivory,
+  border: primary ? "none" : `1px solid ${danger ? C.burgundy : C.inkLine}` });
+const NotAvailableYet = () => <p className="text-sm" style={{ color: C.ivoryDim }}>Not available yet. This part of the admin isn't switched on in the database yet.</p>;
+
+const PAYOUT_REASON = {
+  not_approved: "Conservatory verification not approved yet",
+  teaching_closed: "Teaching is turned off",
+  where_you_work_missing: "Hasn't said where they work from",
+  country_not_enabled: "Their country isn't open for paid lessons",
+  payout_profile_missing: "Payment account not filled in",
+  price_missing: "No lesson price set",
+  stripe_not_started: "Hasn't connected a bank account with Stripe",
+  stripe_action_needed: "Stripe needs more information",
+  stripe_pending: "Stripe is checking their details",
+  ready: "Ready to be paid",
+};
+const PAYOUT_QUEUES = [
+  { v: "ready", t: "Ready", r: ["ready"] },
+  { v: "stripe", t: "Waiting for Stripe", r: ["stripe_pending", "stripe_action_needed", "stripe_not_started"] },
+  { v: "missing", t: "Missing information", r: ["where_you_work_missing", "payout_profile_missing", "price_missing"] },
+  { v: "country", t: "Country not open", r: ["country_not_enabled"] },
+  { v: "approval", t: "Not approved / teaching closed", r: ["not_approved", "teaching_closed"] },
+];
+
+function AdminTeacherPayouts({ card }) {
+  const [rows, setRows] = useState(null);
+  const [err, setErr] = useState("");
+  const [queue, setQueue] = useState("ready");
+  const [q, setQ] = useState("");
+  const [openId, setOpenId] = useState(null);
+  React.useEffect(() => {
+    (async () => {
+      const { data, error } = await supabase.rpc("admin_teacher_payouts");
+      if (error) { setErr("na"); setRows([]); return; }
+      setRows(data || []);
+    })();
+  }, []);
+  const count = (qq) => (rows || []).filter((r) => qq.r.includes(r.blocking_reason)).length;
+  const active = PAYOUT_QUEUES.find((x) => x.v === queue);
+  const shown = (rows || []).filter((r) => active.r.includes(r.blocking_reason) && (!q.trim() || (r.name || "").toLowerCase().includes(q.trim().toLowerCase())));
+  const open = rows && openId ? rows.find((r) => r.profile_id === openId) : null;
+  const yn = (b) => (b ? "✓" : "✗");
+
+  if (open) {
+    const fields = [
+      ["Approved", yn(open.approved)], ["Teaching open", yn(open.teaching_open)],
+      ["Country", `${flagEmoji(open.establishment_country)} ${open.country_name || "—"}`.trim()],
+      ["Country open for paid lessons", yn(open.country_paid_enabled)],
+      ["Where they work: complete", yn(open.where_you_work_complete)], ["Phone on file", yn(open.has_phone)],
+      ["Payment account filled in", yn(open.payout_profile_submitted)],
+      ["Legal status", open.legal_status || "—"], ["Additional activity", yn(open.additional_activity)],
+      ["Tax number on file", yn(open.has_tin)], ["SIRET on file", yn(open.has_siret)],
+      ["Stripe onboarding", open.stripe_onboarding_status || "—"], ["Payout status", open.payout_status || "—"],
+      ["Stripe items due", String(open.requirements_due_count ?? 0)],
+      ["Waiting payouts", `${open.waiting_payouts || 0} (${adminEur(open.waiting_cents)})`],
+      ["Paid out in total", adminEur(open.paid_out_cents)],
+    ];
+    return (
+      <div style={{ ...card }}>
+        <button onClick={() => setOpenId(null)} style={{ ...adminBtn(false), marginBottom: 12 }}>← Back</button>
+        <p style={{ margin: 0, fontFamily: FONT_DISPLAY, fontSize: 20, fontWeight: 600, color: C.ivory }}>{open.name}</p>
+        <p className="text-sm" style={{ margin: "4px 0 14px", color: open.blocking_reason === "ready" ? OK_C : C.ivoryDim }}>{PAYOUT_REASON[open.blocking_reason] || open.blocking_reason}</p>
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          {fields.map(([k, v]) => (
+            <div key={k} style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "8px 12px", border: `1px solid ${C.inkLine}`, borderRadius: 10, background: warm("0.03"), fontSize: 13 }}>
+              <span style={{ color: C.ivoryDim }}>{k}</span><span style={{ color: C.ivory, fontWeight: 600, textAlign: "right", overflowWrap: "anywhere" }}>{v}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div style={{ ...card }}>
+      <p style={{ margin: "0 0 4px", fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600, color: C.ivory }}>Teachers & payouts</p>
+      <p className="text-sm" style={{ margin: "0 0 14px", color: C.ivoryDim }}>Why each teacher can or can't be paid yet.</p>
+      {err ? <NotAvailableYet /> : (
+        <>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12 }}>
+            {PAYOUT_QUEUES.map((x) => <button key={x.v} onClick={() => setQueue(x.v)} style={adminPill(queue === x.v)}>{x.t} ({count(x)})</button>)}
+          </div>
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name" style={{ width: "100%", boxSizing: "border-box", padding: "9px 12px", borderRadius: 10, border: `1px solid ${C.inkLine}`, background: warm("0.03"), color: C.ivory, fontSize: 14, marginBottom: 12 }} />
+          {rows === null && <p className="text-sm" style={{ color: C.ivoryDim }}>Loading…</p>}
+          {rows && shown.length === 0 && <p className="text-sm" style={{ color: C.ivoryDim }}>Nobody in this list.</p>}
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            {shown.map((r) => (
+              <button key={r.profile_id} onClick={() => setOpenId(r.profile_id)} style={{ display: "flex", flexDirection: "column", gap: 4, padding: "9px 12px", borderRadius: 10, border: `1px solid ${C.inkLine}`, background: warm("0.03"), cursor: "pointer", textAlign: "left" }}>
+                <span style={{ fontWeight: 600, fontSize: 14, color: C.ivory, overflowWrap: "anywhere" }}>{r.name} <span style={{ fontWeight: 400, color: C.ivoryDim }}>{flagEmoji(r.establishment_country)} {r.country_name || ""}</span></span>
+                <span style={{ fontSize: 12.5, color: r.blocking_reason === "ready" ? OK_C : C.ivoryDim }}>{PAYOUT_REASON[r.blocking_reason] || r.blocking_reason}</span>
+                <span style={{ fontSize: 12, color: C.ivoryDim }}>Waiting: {r.waiting_payouts || 0} ({adminEur(r.waiting_cents)}) · Paid out: {adminEur(r.paid_out_cents)}</span>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// Plain-words state of a payment row, from the exact status strings in the
+// payments migrations.
+function paymentState(r) {
+  const st = r.status, ts = r.transfer_status;
+  const gross = Number(r.gross_amount_cents) || 0;
+  const paidIn = st === "paid" || st === "partially_refunded";
+  return {
+    promo: r.kind === "promotion", paidIn, st, ts,
+    canRelease: paidIn && (ts === "held" || ts === "failed"),
+    canRefund: paidIn && (Number(r.refunded_cents) || 0) < gross,
+    canClose: ts === "held",
+  };
+}
+const TRANSFER_REASON = {
+  country_closed: "Teacher's country was closed (resumes automatically when re-opened)",
+  proposal_stale: "Lesson was rescheduled and never re-confirmed",
+  session_cancelled: "Lesson cancelled without a late-cancel record",
+  dispute_open: "Dispute open",
+  bad_session_time: "Lesson time unreadable",
+  no_session: "Lesson not found",
+};
+function paymentChips(r) {
+  const { st, ts, promo } = paymentState(r); const out = [];
+  const notApp = ts === "not_applicable" && r.is_new_flow !== false && !promo;
+  if (st === "disputed") out.push(adminChip("Disputed", "bad"));
+  else if (st === "refunded") out.push(adminChip("Refunded", "n"));
+  else if (st === "partially_refunded" && !notApp) out.push(adminChip("Partly refunded", "n"));
+  if (promo) { out.push(adminChip("Promotion (Artium income)", "n")); return out; }
+  if (r.last_transfer_error === "reversal_failed") out.push(adminChip("Take-back failed", "bad"));
+  if (ts === "none" && !promo && (st === "paid" || st === "partially_refunded")) out.push(adminChip("Payout being scheduled", "n"));
+  else if (ts === "none" && (st === "pending" || st === "expired" || st === "failed")) out.push(adminChip("Not paid", "n"));
+  else if (ts === "scheduled" || ts === "processing") out.push(adminChip(`Payout scheduled${r.release_at ? " " + new Date(r.release_at).toLocaleString("en-GB", { dateStyle: "short", timeStyle: "short" }) : ""}`, "n"));
+  else if (ts === "transferred") out.push(adminChip("Paid out", "ok"));
+  else if (ts === "partially_reversed") out.push(adminChip("Partly taken back", "n"));
+  else if (ts === "reversed") out.push(adminChip("Payout taken back", "n"));
+  else if (ts === "held") out.push(adminChip("On hold", "bad"));
+  else if (ts === "failed") out.push(adminChip("Payout failed", "bad"));
+  else if (ts === "not_applicable") {
+    const t = r.is_new_flow === false ? (st === "refunded" ? null : "Paid at booking (before Nov 2026)") : st === "refunded" ? "Refunded, no payout" : st === "partially_refunded" ? "Partly refunded, no payout" : "Closed without payout";
+    if (t) out.push(adminChip(t, "n"));
+  }
+  return out;
+}
+const PAYMENT_ERRORS = {
+  forbidden: "You don't have permission to do that.",
+  not_found: "That payment couldn't be found.",
+  invalid_action: "That action isn't valid.",
+  not_releasable: "This payout can't be released any more. It may already be paid or closed.",
+  not_refundable: "This payment can't be refunded any more.",
+  note_required: "Please write a short note first.",
+  not_closable: "This payment can't be closed in its current state.",
+  server_error: "Something went wrong on our side. Nothing was changed. Try again in a moment.",
+};
+
+function AdminPayments({ card }) {
+  const monthStart = () => { const d = new Date(); return new Date(Date.UTC(d.getFullYear(), d.getMonth(), 1)).toISOString().slice(0, 10); };
+  const today = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+  const [from, setFrom] = useState(monthStart);
+  const [to, setTo] = useState(today);
+  const [totals, setTotals] = useState(null);
+  const [totalsErr, setTotalsErr] = useState("");
+  const [filter, setFilter] = useState("attention");
+  const [rows, setRows] = useState(null);
+  const [more, setMore] = useState(false);
+  const [err, setErr] = useState("");
+  const [openId, setOpenId] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const [askNote, setAskNote] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [refunded, setRefunded] = useState({});
+  const reqRef = React.useRef(0);
+  const totReqRef = React.useRef(0);
+  const PAGE = 200;
+
+  async function loadTotals() {
+    if (!from || !to) return;
+    const my = ++totReqRef.current;
+    const { data, error } = await supabase.rpc("admin_payment_totals", { p_from: from, p_to: to });
+    if (my !== totReqRef.current) return;
+    if (error) { setTotalsErr("na"); setTotals(null); return; }
+    const t = Array.isArray(data) ? data[0] || null : data;
+    if (!t) { setTotalsErr("na"); setTotals(null); return; }
+    setTotalsErr(""); setTotals(t);
+  }
+  async function loadRows(append) {
+    const args = { p_filter: filter, p_limit: PAGE };
+    if (append && rows?.length) { args.p_before = rows[rows.length - 1].created_at; args.p_before_id = rows[rows.length - 1].id; }
+    else args.p_before = null;
+    const my = ++reqRef.current;
+    const { data, error } = await supabase.rpc("admin_payments", args);
+    if (my !== reqRef.current) return;
+    if (error) { setErr("na"); setRows([]); setMore(false); return; }
+    setErr("");
+    setRows(append ? [...(rows || []), ...(data || [])] : (data || []));
+    setMore((data || []).length >= PAGE);
+  }
+  React.useEffect(() => { setTotals(null); loadTotals(); /* eslint-disable-next-line */ }, [from, to]);
+  React.useEffect(() => { setRows(null); setOpenId(null); loadRows(false); /* eslint-disable-next-line */ }, [filter]);
+
+  const open = rows && openId ? rows.find((r) => r.id === openId) : null;
+  const fmtDate = (d) => (d ? new Date(d).toLocaleDateString("en-GB") : "—");
+
+  async function act(r, action) {
+    const s = paymentState(r);
+    const left = Math.max(0, (Number(r.gross_amount_cents) || 0) - (Number(r.refunded_cents) || 0));
+    const gross0 = Number(r.gross_amount_cents) || 0;
+    const net = (Number(r.teacher_amount_cents) || 0) - (gross0 > 0 ? Math.round((Number(r.teacher_amount_cents) || 0) * (Number(r.refunded_cents) || 0) / gross0) : 0);
+    let text;
+    if (action === "release") text = `Release the payout of ${adminEur(net)} to ${r.teacher_name}? It will be paid out by the next payout run.`;
+    else if (action === "refund") text = r.kind === "promotion"
+      ? `Refund ${adminEur(left)} to ${r.learner_name}? This is a promotion payment, so no teacher is affected.`
+      : r.is_new_flow === false
+        ? `Refund ${adminEur(left)} to ${r.learner_name}? The teacher's share is taken back from their Stripe account automatically. This can't be undone.`
+        : `Refund ${adminEur(left)} to ${r.learner_name}? The teacher's share${r.transfer_status === "transferred" ? "" : " (if already paid)"} will be taken back from ${r.teacher_name} automatically. This can't be undone.`;
+    else {
+      if (!note.trim()) { setMsg(PAYMENT_ERRORS.note_required); return; }
+      text = `Close this payment without paying ${r.teacher_name} (${adminEur(net)}) and without refunding ${r.learner_name}? The money stays with Artium. This can't be undone.`;
+    }
+    if (!window.confirm(text)) return;
+    setBusy(true); setMsg("");
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/admin-payment-action`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${session?.access_token}` },
+        body: JSON.stringify({ payment_id: r.id, action, ...(action === "close_no_payout" ? { note: note.trim() } : {}) }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) setMsg(PAYMENT_ERRORS[j?.error] || PAYMENT_ERRORS.server_error);
+      else {
+        setMsg(action === "release" ? "Done. The payout will go out with the next run." : action === "refund" ? "Refund requested — the status updates in a moment." : "Done. The payment is closed without payout.");
+        setNote(""); setAskNote(false);
+        if (action === "refund") {
+          setRefunded((m) => ({ ...m, [r.id]: true }));
+          setTimeout(() => { loadRows(false); loadTotals(); }, 3000);
+          setTimeout(() => { loadRows(false); loadTotals(); }, 8000);
+        }
+        await Promise.all([loadRows(false), loadTotals()]);
+      }
+    } catch { setMsg(PAYMENT_ERRORS.server_error); }
+    setBusy(false);
+  }
+
+  const totalCells = totals ? [
+    ["Gross", adminEur(totals.gross_cents)], ["Refunds", adminEur(totals.refunded_cents)],
+    ["Artium commission", adminEur(totals.commission_cents)], ["Paid to teachers", adminEur(totals.teacher_transferred_cents)],
+    ["Taken back", adminEur(totals.teacher_reversed_cents)], ["Disputes", String(totals.disputed_count ?? 0)],
+    ["Lessons", String(totals.lessons_count ?? 0)], ["Promotions", adminEur(totals.promotions_cents)],
+  ] : [];
+  const dateInput = { padding: "7px 10px", borderRadius: 10, border: `1px solid ${C.inkLine}`, background: warm("0.03"), color: C.ivory, fontSize: 13 };
+
+  return (
+    <>
+      <div style={{ ...card }}>
+        <p style={{ margin: "0 0 4px", fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600, color: C.ivory }}>Payments</p>
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", margin: "8px 0 12px", fontSize: 13, color: C.ivoryDim }}>
+          <label>From <input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} style={dateInput} /></label>
+          <label>To (included) <input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} style={dateInput} /></label>
+        </div>
+        {totalsErr ? <p className="text-sm" style={{ color: C.ivoryDim }}>Not available</p> : !totals ? <p className="text-sm" style={{ color: C.ivoryDim }}>Loading…</p> : (
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 8 }}>
+            {totalCells.map(([k, v]) => (
+              <div key={k} style={{ padding: "8px 12px", border: `1px solid ${C.inkLine}`, borderRadius: 10, background: warm("0.03") }}>
+                <p style={{ margin: 0, fontSize: 11.5, color: C.ivoryDim }}>{k}</p>
+                <p style={{ margin: "2px 0 0", fontSize: 16, fontWeight: 700, color: C.ivory }}>{v}</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {open ? (() => {
+        const s = paymentState(open);
+        const { canRelease, canRefund, canClose } = s;
+        const lines = [
+          ["Created", fmtDate(open.created_at)], ["Lesson", `${open.session_date ? fmtDate(open.session_date) : "—"} ${open.session_time || ""}`.trim()],
+          ["Type", open.kind === "promotion" ? "Promotion" : "Lesson"], ["Teacher", open.teacher_name || "—"], ["Learner", open.learner_name || "—"],
+          ["Gross", adminEur(open.gross_amount_cents)], ["Artium commission", adminEur(open.commission_cents)], ["Teacher share", adminEur(open.teacher_amount_cents)],
+          ["Refunded", adminEur(open.refunded_cents)], ["Taken back from teacher", adminEur(open.transfer_reversed_cents)],
+          ["Payout due", fmtDate(open.release_at)], ["Paid out", fmtDate(open.transferred_at)],
+          ["Payment status", String(open.status || "—")], ["Payout status", String(open.transfer_status || "—")],
+          ["Note", open.last_transfer_error ? (TRANSFER_REASON[open.last_transfer_error] || open.last_transfer_error) : "—"],
+        ];
+        return (
+          <div style={{ ...card }}>
+            <button onClick={() => { setOpenId(null); setMsg(""); setAskNote(false); setNote(""); }} style={{ ...adminBtn(false), marginBottom: 12 }}>← Back to list</button>
+            <div style={{ display: "flex", gap: 5, flexWrap: "wrap", marginBottom: 12 }}>{paymentChips(open)}</div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 14 }}>
+              {lines.map(([k, v]) => (
+                <div key={k} style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "7px 12px", border: `1px solid ${C.inkLine}`, borderRadius: 10, background: warm("0.03"), fontSize: 13 }}>
+                  <span style={{ color: C.ivoryDim }}>{k}</span><span style={{ color: C.ivory, fontWeight: 600, textAlign: "right", overflowWrap: "anywhere" }}>{v}</span>
+                </div>
+              ))}
+            </div>
+            {msg && <p className="text-sm" style={{ color: /^(Done|Refund requested)/.test(msg) ? OK_C : C.burgundy }}>{msg}</p>}
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              {canRelease && <button disabled={busy || refunded[open.id]} onClick={() => act(open, "release")} style={adminBtn(true)}>Release payout</button>}
+              {canRefund && <button disabled={busy || refunded[open.id]} onClick={() => act(open, "refund")} style={adminBtn(false, true)}>Refund learner</button>}
+              {canClose && !askNote && <button disabled={busy || refunded[open.id]} onClick={() => { setAskNote(true); setMsg(""); }} style={adminBtn(false, true)}>Close without payout</button>}
+              {!canRelease && !canRefund && !canClose && <p className="text-sm" style={{ margin: 0, color: C.ivoryDim }}>No actions available for this payment.</p>}
+            </div>
+            {canClose && askNote && (
+              <div style={{ marginTop: 12 }}>
+                <p className="text-sm" style={{ margin: "0 0 6px", color: C.ivoryDim }}>Short note (required, kept in the Audit log):</p>
+                <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} style={{ width: "100%", boxSizing: "border-box", padding: "9px 12px", borderRadius: 10, border: `1px solid ${C.inkLine}`, background: warm("0.03"), color: C.ivory, fontSize: 14, marginBottom: 8 }} />
+                <div style={{ display: "flex", gap: 8 }}>
+                  <button disabled={busy || refunded[open.id]} onClick={() => act(open, "close_no_payout")} style={adminBtn(false, true)}>Close without payout</button>
+                  <button disabled={busy} onClick={() => { setAskNote(false); setNote(""); }} style={adminBtn(false)}>Cancel</button>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })() : (
+        <div style={{ ...card }}>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12 }}>
+            {[["attention", "Needs attention"], ["scheduled", "Scheduled"], ["transferred", "Paid out"], ["refunded", "Refunded"], ["all", "All"]].map(([v, t]) => (
+              <button key={v} onClick={() => setFilter(v)} style={adminPill(filter === v)}>{t}</button>
+            ))}
+          </div>
+          {msg && <p className="text-sm" style={{ color: /^(Done|Refund requested)/.test(msg) ? OK_C : C.burgundy }}>{msg}</p>}
+          {err ? <NotAvailableYet /> : (
+            <>
+              {rows === null && <p className="text-sm" style={{ color: C.ivoryDim }}>Loading…</p>}
+              {rows && rows.length === 0 && <p className="text-sm" style={{ color: C.ivoryDim }}>No payments here.</p>}
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                {(rows || []).map((r) => (
+                  <button key={r.id} onClick={() => { setOpenId(r.id); setMsg(""); }} style={{ display: "flex", flexDirection: "column", gap: 5, padding: "9px 12px", borderRadius: 10, border: `1px solid ${C.inkLine}`, background: warm("0.03"), cursor: "pointer", textAlign: "left" }}>
+                    <span style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", fontSize: 11.5, color: C.ivoryDim }}>
+                      <span>{fmtDate(r.created_at)}{r.kind === "promotion" ? " · Promotion" : r.session_date ? ` · Lesson ${fmtDate(r.session_date)} ${r.session_time || ""}` : ""}</span>
+                      <span>Gross {adminEur(r.gross_amount_cents)} · Teacher {adminEur(r.teacher_amount_cents)}</span>
+                    </span>
+                    <span style={{ fontWeight: 600, fontSize: 14, color: C.ivory, overflowWrap: "anywhere" }}>{r.teacher_name || "—"} → {r.learner_name || "—"}</span>
+                    <span style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>{paymentChips(r)}</span>
+                  </button>
+                ))}
+              </div>
+              {more && <button onClick={() => loadRows(true)} style={{ ...adminBtn(false), marginTop: 12 }}>Load more</button>}
+            </>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+function AdminTaxExport({ card }) {
+  const thisYear = new Date().getFullYear();
+  const [year, setYear] = useState(thisYear);
+  const [canTax, setCanTax] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  React.useEffect(() => {
+    (async () => {
+      const { data, error } = await supabase.rpc("has_admin_permission", { p: "view_tax_ids" });
+      setCanTax(error ? false : data === true);
+    })();
+  }, []);
+  async function doExport() {
+    setBusy(true); setMsg("");
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/admin-tax-export`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${session?.access_token}` },
+        body: JSON.stringify({ year: Number(year) }),
+      });
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        setMsg(j?.error === "forbidden" ? "You don't have permission to export." : "The export isn't available yet, or something went wrong. Nothing was downloaded.");
+      } else {
+        const blob = await res.blob();
+        const cd = res.headers.get("Content-Disposition") || "";
+        const m = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(cd);
+        const name = m ? decodeURIComponent(m[1]) : `artium-teacher-payouts-${year}.csv`;
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        setMsg("Done. The file has been downloaded.");
+      }
+    } catch { setMsg("The export isn't available yet, or something went wrong. Nothing was downloaded."); }
+    setBusy(false);
+  }
+  return (
+    <div style={{ ...card }}>
+      <p style={{ margin: "0 0 4px", fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600, color: C.ivory }}>Tax & DAC7</p>
+      <p className="text-sm" style={{ margin: "0 0 14px", color: C.ivoryDim }}>Yearly file for your accountant: one row per teacher paid in the year, with quarterly amounts. DAC7 reports are due by 31 January.</p>
+      <select value={year} onChange={(e) => setYear(Number(e.target.value))} style={{ padding: "9px 12px", borderRadius: 10, border: `1px solid ${C.inkLine}`, background: warm("0.03"), color: C.ivory, fontSize: 14, marginBottom: 12 }}>
+        {[0, 1, 2, 3].filter((i) => thisYear - i >= 2024).map((i) => <option key={i} value={thisYear - i}>{thisYear - i}</option>)}
+      </select>
+      {canTax !== null && (
+        <p className="text-sm" style={{ margin: "0 0 12px", color: C.ivoryDim }}>
+          {canTax ? "Tax numbers will be included (your account has tax-data permission). This export is recorded in the Audit log." : "Tax numbers will be masked. Ask the owner to grant tax-data permission if you need them."}
+        </p>
+      )}
+      <button disabled={busy} onClick={doExport} style={adminBtn(true)}>{busy ? "Preparing…" : "Export CSV"}</button>
+      {msg && <p className="text-sm" style={{ color: /^(Done|Refund requested)/.test(msg) ? OK_C : C.burgundy }}>{msg}</p>}
+      <p className="text-sm" style={{ margin: "14px 0 0", color: C.ivoryDim }}>[Accountant to confirm] which teachers are reportable and whether amounts are reported gross or net.</p>
+    </div>
+  );
+}
+
 function AdminAuditLog({ card }) {
   const [rows, setRows] = useState(null);
   const [names, setNames] = useState({});
@@ -18531,14 +18948,28 @@ function AdminAuditLog({ card }) {
       const { data, error } = await supabase.from("admin_audit_log").select("*").order("created_at", { ascending: false }).limit(200);
       if (error) { setErr(error.message); setRows([]); return; }
       setRows(data || []);
-      const ids = [...new Set((data || []).map((r) => r.actor_id).filter(Boolean))];
+      const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      const ids = [...new Set((data || []).flatMap((r) => [r.actor_id, r.changes?.by]).filter((x) => typeof x === "string" && UUID.test(x)))];
       if (ids.length) {
         const { data: ps } = await supabase.from("profiles").select("id, name").in("id", ids);
         setNames(Object.fromEntries((ps || []).map((p) => [p.id, p.name])));
       }
     })();
   }, []);
-  const show = (x) => (x === null || x === undefined || x === "" ? "—" : typeof x === "object" ? JSON.stringify(x) : String(x));
+  const show = (x, k) => (x === null || x === undefined || x === "" ? "—" : typeof x === "object" ? JSON.stringify(x) : /_cents$/.test(k || "") && !isNaN(Number(x)) ? adminEur(x) : String(x));
+  const line = (k, v) => {
+    if (Array.isArray(v)) return `${k}: ${v.map((x) => show(x)).join(", ") || "—"}`;
+    if (v && typeof v === "object" && ("from" in v || "to" in v)) return `${k}: ${show(v.from, k)} → ${show(v.to, k)}`;
+    if (k === "by" && typeof v === "string" && names[v]) return `${k}: ${names[v]}`;
+    return `${k}: ${show(v, k)}`;
+  };
+  const actorOf = (r) => {
+    const who = r.actor_id || r.changes?.by;
+    if (!who) return "SQL editor / server";
+    if (who === "self") return "the teacher themselves";
+    if (who === "cron") return "automatic job";
+    return names[who] || "Unknown user";
+  };
   return (
     <div style={{ ...card }}>
       <p style={{ margin: "0 0 4px", fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600, color: C.ivory }}>Audit log</p>
@@ -18551,11 +18982,11 @@ function AdminAuditLog({ card }) {
           <div key={r.id} style={{ border: `1px solid ${C.inkLine}`, borderRadius: 10, padding: "9px 12px", background: warm("0.03") }}>
             <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", fontSize: 11.5, color: C.ivoryDim }}>
               <span>{new Date(r.created_at).toLocaleString("en-GB")}</span>
-              <span>{r.actor_id ? (names[r.actor_id] || "Unknown user") : "SQL editor / server"}</span>
+              <span>{actorOf(r)}</span>
             </div>
             <p style={{ margin: "4px 0 0", fontSize: 13, color: C.ivory }}><b>{r.action}</b> <span style={{ fontFamily: FONT_MONO, fontSize: 12, color: C.ivoryDim }}>{r.entity} {r.entity_id}</span></p>
             {r.changes && Object.entries(r.changes).map(([k, c]) => (
-              <p key={k} style={{ margin: "2px 0 0", fontSize: 12, color: C.ivoryDim, wordBreak: "break-word" }}>{k}: {show(c?.from)} → {show(c?.to)}</p>
+              <p key={k} style={{ margin: "2px 0 0", fontSize: 12, color: C.ivoryDim, wordBreak: "break-word" }}>{line(k, c)}</p>
             ))}
           </div>
         ))}

@@ -1,0 +1,199 @@
+// Admin actions on one payment (Stage 6, Admin > Payments).
+//
+// POST { payment_id, action, note? } with the admin's user JWT. The JWT is
+// verified with the anon client's getUser(), then profiles.is_admin is read
+// with the service role; anything else is 403 forbidden. Deploy with JWT
+// verification left on (the default):
+//   supabase functions deploy admin-payment-action
+//
+// Actions:
+//   release          held / failed -> scheduled, release_at = now, attempts 0,
+//                    error cleared. Paid or partially refunded, never disputed.
+//                    release-transfers re-checks everything (lesson, refunds,
+//                    disputes, the teacher's account) before it pays.
+//   refund           Refunds to the learner what is left (gross - refunded)
+//                    through Stripe. Transfer status is NOT touched here: the
+//                    charge.refunded webhook reverses the teacher's share and
+//                    updates the statuses. Not for a fully refunded or
+//                    disputed payment. A lesson paid under the old destination-
+//                    charge flow (no teacher_account_id) is refunded with
+//                    reverse_transfer + refund_application_fee, like
+//                    cancel-session and the webhook do; a new-flow lesson or a
+//                    promotion gets a plain refund.
+//   close_no_payout  held -> not_applicable: the admin decides to neither pay
+//                    nor refund (rare, e.g. a fraud review). Needs note (1..200
+//                    characters), stored in the audit entry.
+//
+// Response: 200 { ok: true, action, payment_id } (refund adds amount_cents).
+// Errors: { error: <code> } with codes forbidden (403), not_found (404),
+// invalid_action, not_releasable, not_refundable, not_closable, note_required (400 / 409),
+// server_error (500). Never Stripe's own text.
+//
+// Audit (entity 'payments', entity id = payment id, changes.by = the admin's
+// user id; the actor column is empty: this function acts as the service role).
+// The audit comes BEFORE money or status moves, and a failed write aborts with
+// server_error: refund writes 'payment.admin_refund_requested' before Stripe is
+// called, then 'payment.admin_refund' (best effort); release and close write
+// 'payment.admin_<action>' first, and if the conditional update then matches
+// nothing, 'payment.admin_action_noop' follows.
+import Stripe from "https://esm.sh/stripe@14?target=deno";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!, {
+  apiVersion: "2024-06-20",
+  httpClient: Stripe.createFetchHttpClient(),
+});
+
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { ...CORS, "Content-Type": "application/json" } });
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ACTIONS = ["release", "refund", "close_no_payout"];
+const SETTLED = ["paid", "partially_refunded"];
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+  if (req.method !== "POST") return new Response("Method not allowed", { status: 405, headers: CORS });
+
+  const authHeader = req.headers.get("Authorization");
+  if (!authHeader) return json({ error: "forbidden" }, 403);
+
+  const anonClient = createClient(
+    Deno.env.get("SUPABASE_URL")!,
+    Deno.env.get("SUPABASE_ANON_KEY")!,
+    { global: { headers: { Authorization: authHeader } } },
+  );
+  const { data: { user }, error: userError } = await anonClient.auth.getUser();
+  if (userError || !user) return json({ error: "forbidden" }, 403);
+
+  const adminClient = createClient(
+    Deno.env.get("SUPABASE_URL")!,
+    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+  );
+
+  try {
+    const { data: caller, error: callerError } = await adminClient
+      .from("profiles").select("is_admin").eq("id", user.id).maybeSingle();
+    if (callerError) throw new Error("caller read failed");
+    if (caller?.is_admin !== true) return json({ error: "forbidden" }, 403);
+
+    let body: any;
+    try {
+      body = await req.json();
+    } catch {
+      return json({ error: "invalid_action" }, 400);
+    }
+    const action = body?.action;
+    const paymentId = body?.payment_id;
+    if (typeof action !== "string" || !ACTIONS.includes(action)) return json({ error: "invalid_action" }, 400);
+    if (typeof paymentId !== "string" || !UUID_RE.test(paymentId)) return json({ error: "not_found" }, 404);
+
+    const { data: p, error: readError } = await adminClient
+      .from("payments")
+      .select("id, kind, status, transfer_status, gross_amount_cents, refunded_cents, payment_intent_id, teacher_account_id")
+      .eq("id", paymentId)
+      .maybeSingle();
+    if (readError) throw new Error("payment read failed");
+    if (!p) return json({ error: "not_found" }, 404);
+
+    // Returns false when the audit row could not be written.
+    const audit = async (name: string, changes: Record<string, unknown>) => {
+      const { error } = await adminClient.rpc("write_audit_log", {
+        p_action: `payment.${name}`,
+        p_entity: "payments",
+        p_entity_id: p.id,
+        p_changes: { by: user.id, ...changes },
+      });
+      if (error) console.error("admin-payment-action audit failed", name);
+      return !error;
+    };
+
+    if (action === "release") {
+      if (!["held", "failed"].includes(p.transfer_status) || !SETTLED.includes(p.status)) {
+        return json({ error: "not_releasable" }, 409);
+      }
+      if (!await audit("admin_release", { from: p.transfer_status, to: "scheduled" })) throw new Error("audit write failed");
+      // Conditional update: two clicks, or a webhook landing meanwhile, can't
+      // re-queue a payment that is no longer held / failed.
+      const { data: updated, error } = await adminClient
+        .from("payments")
+        .update({
+          transfer_status: "scheduled",
+          release_at: new Date().toISOString(),
+          transfer_attempts: 0,
+          last_transfer_error: null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", p.id)
+        .in("transfer_status", ["held", "failed"])
+        .in("status", SETTLED)
+        .select("id");
+      if (error) throw new Error("release update failed");
+      if (!updated || updated.length === 0) {
+        await audit("admin_action_noop", { action });
+        return json({ error: "not_releasable" }, 409);
+      }
+      return json({ ok: true, action, payment_id: p.id });
+    }
+
+    if (action === "refund") {
+      const remaining = p.gross_amount_cents - p.refunded_cents;
+      if (!SETTLED.includes(p.status) || remaining <= 0 || !p.payment_intent_id) {
+        return json({ error: "not_refundable" }, 409);
+      }
+      // Audit first: no record, no refund.
+      if (!await audit("admin_refund_requested", { amount_cents: remaining })) throw new Error("audit write failed");
+      // Old-flow lesson (destination charge): the teacher's transfer and
+      // Artium's fee come back with the refund. New flow and promotions: plain.
+      const oldFlow = p.kind === "lesson" && !p.teacher_account_id;
+      try {
+        await stripe.refunds.create(
+          {
+            payment_intent: p.payment_intent_id,
+            amount: remaining,
+            ...(oldFlow ? { reverse_transfer: true, refund_application_fee: true } : {}),
+            metadata: { payment_id: p.id, source: "admin" },
+          },
+          // Same click twice (or a retry) never refunds twice: the key moves
+          // only when the refunded total does.
+          { idempotencyKey: `admin-refund-${p.id}-${p.refunded_cents}` },
+        );
+      } catch (err) {
+        console.error("admin-payment-action refund failed", (err as Stripe.errors.StripeError)?.code ?? "error");
+        return json({ error: "server_error" }, 500);
+      }
+      await audit("admin_refund", { amount_cents: remaining, refunded_before_cents: p.refunded_cents, transfer_status: p.transfer_status, old_flow: oldFlow });
+      return json({ ok: true, action, payment_id: p.id, amount_cents: remaining });
+    }
+
+    // close_no_payout
+    const note = typeof body.note === "string" ? body.note.trim() : "";
+    if (note.length < 1 || note.length > 200) return json({ error: "note_required" }, 400);
+    // A disputed payment can't be closed: the dispute outcome decides it.
+    if (p.transfer_status !== "held" || !SETTLED.includes(p.status)) return json({ error: "not_closable" }, 409);
+    if (!await audit("admin_close_no_payout", { from: "held", to: "not_applicable", note })) throw new Error("audit write failed");
+    const { data: closed, error: closeError } = await adminClient
+      .from("payments")
+      .update({ transfer_status: "not_applicable", updated_at: new Date().toISOString() })
+      .eq("id", p.id)
+      .eq("transfer_status", "held")
+      .in("status", SETTLED)
+      .select("id");
+    if (closeError) throw new Error("close update failed");
+    if (!closed || closed.length === 0) {
+      await audit("admin_action_noop", { action });
+      return json({ error: "not_closable" }, 409);
+    }
+    return json({ ok: true, action, payment_id: p.id });
+  } catch (err) {
+    console.error("admin-payment-action failed", (err as Error)?.message);
+    return json({ error: "server_error" }, 500);
+  }
+});
