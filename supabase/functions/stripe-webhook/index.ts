@@ -214,8 +214,13 @@ async function syncConnectedAccount(accountId: string, deauthorized: boolean) {
   try {
     account = await stripe.accounts.retrieve(accountId);
   } catch (err) {
-    // Access revoked: the account can't be paid any more, whatever it said before.
-    if (!deauthorized) throw err;
+    // Access revoked, or an account Stripe says isn't ours / doesn't exist
+    // (e.g. the Dashboard's test events): it can't be paid, so mark any row
+    // we hold for it disabled (none = no-op) and acknowledge. Anything else
+    // (network, rate limit) is rethrown so Stripe retries.
+    const e = err as { code?: string; statusCode?: number };
+    const permanent = e?.code === "resource_missing" || e?.statusCode === 404 || e?.statusCode === 403;
+    if (!deauthorized && !permanent) throw err;
   }
   if (!account || deauthorized) {
     await adminClient.from("teacher_payout_accounts")
