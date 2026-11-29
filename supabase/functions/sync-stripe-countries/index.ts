@@ -7,8 +7,10 @@
 // specified country". The supported set is that list plus FR itself, limited to
 // the codes that exist in public.countries.
 //
-// Called by pg_cron once a day (migration 20261201100000) and by an admin's
-// "Sync now" button, so there are two ways in, deploy with:
+// Called by pg_cron once a day (migration 20261201100000) in CHECK mode (it
+// only records what changed on Stripe's side), by the admin page on open in
+// check mode, and by the admin's "Sync now" button in APPLY mode. Two ways in,
+// deploy with:
 //   supabase functions deploy sync-stripe-countries --no-verify-jwt
 //   1. x-cron-secret, checked against the Vault secret through
 //      check_release_secret() (the same secret release-transfers uses);
@@ -140,6 +142,20 @@ Deno.serve(async (req) => {
   if (who === "error") return json({ error: "server_error" }, 500);
   if (who === "forbidden") return json({ error: "forbidden" }, 403);
   const by = who.by;
+  // Two modes (owner decision 2026-11-29: nothing changes until the admin
+  // clicks "Sync with Stripe now"):
+  //   check: compare Stripe's list with Artium's and store the difference as
+  //          `pending` in the settings row, changing no country. The nightly
+  //          cron and the admin page (on open) use it; the admin page shows
+  //          "New update on Stripe list" when pending isn't empty.
+  //   apply: the admin's Sync button; applies the list and clears pending.
+  let mode: "check" | "apply" = by === "cron" ? "check" : "apply";
+  if (by !== "cron") {
+    try {
+      const body = await req.json();
+      if (body && body.mode === "check") mode = "check";
+    } catch { /* empty body = apply */ }
+  }
 
   try {
     // 1. What exists, and what is supported today.
@@ -173,6 +189,9 @@ Deno.serve(async (req) => {
     } catch (err) {
       const code = (err as { code?: unknown })?.code;
       console.error("sync-stripe-countries: Stripe call failed", typeof code === "string" ? code : "stripe_error");
+      // A failed check changes nothing and records nothing; the page just
+      // says it couldn't check.
+      if (mode === "check") return json({ status: "error", mode, count: currentlySupported.length, pending_added: [], pending_removed: [] });
       const count = await recordFailedRun("error", "stripe_call_failed");
       await audit("stripe_countries.sync_suspicious", { reason: "stripe_call_failed", by, current: count });
       return json({ status: "error", count, added: [], removed: [], unknown: [] });
@@ -192,6 +211,20 @@ Deno.serve(async (req) => {
 
     const added = [...target].filter((c) => !byCode.get(c)!.stripe_connect_supported).sort();
     const removed = currentlySupported.filter((c) => !target.has(c)).sort();
+
+    // Check mode: store the difference, change no country.
+    if (mode === "check") {
+      const looksWrong = fromStripe.length === 0 || target.size <= 1 ||
+        (currentlySupported.length > 0 && removed.length > currentlySupported.length * MAX_REMOVED_SHARE);
+      const { data: prev } = await adminClient.from("platform_settings").select("value").eq("key", SETTINGS_KEY).maybeSingle();
+      const pending = { added, removed, checked_at: new Date().toISOString(), looks_wrong: looksWrong };
+      const { error: pendErr } = await adminClient.from("platform_settings").upsert({
+        key: SETTINGS_KEY,
+        value: { ...(prev?.value ?? {}), platform_country: PLATFORM_COUNTRY, pending },
+      }, { onConflict: "key" });
+      if (pendErr) console.error("sync-stripe-countries: pending write failed");
+      return json({ status: "ok", mode, count: currentlySupported.length, pending_added: added, pending_removed: removed, looks_wrong: looksWrong });
+    }
 
     // 3. Safety. Stripe's list is only FR once everything else was dropped.
     if (fromStripe.length === 0 || target.size <= 1) {
@@ -234,6 +267,8 @@ Deno.serve(async (req) => {
         added,
         removed,
         unknown,
+        // Applied: nothing left to sync until Stripe changes again.
+        pending: { added: [], removed: [], checked_at: new Date().toISOString(), looks_wrong: false },
       },
     }, { onConflict: "key" });
     if (settingsError) console.error("sync-stripe-countries: settings write failed");

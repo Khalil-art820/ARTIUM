@@ -18041,6 +18041,30 @@ function AdminCountries({ card }) {
   }
   React.useEffect(() => { load(); }, []);
 
+  // On open, ask the server to compare Stripe's list with Artium's (check
+  // mode changes no country, it only records what's pending). The nightly
+  // job does the same; the message beside the Sync pill reads the result.
+  React.useEffect(() => {
+    let live = true;
+    (async () => {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session) return;
+        await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/sync-stripe-countries`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Authorization": `Bearer ${session.access_token}` },
+          body: JSON.stringify({ mode: "check" }),
+        });
+        if (!live) return;
+        const { data: s } = await supabase.from("platform_settings").select("value").eq("key", "stripe_countries_sync").maybeSingle();
+        if (live) setSync(s?.value || null);
+      } catch { /* the stored result stays on screen */ }
+    })();
+    return () => { live = false; };
+  }, []);
+  const pend = sync?.pending;
+  const pendList = pend ? [...(pend.added || []).map((c) => `+${c}`), ...(pend.removed || []).map((c) => `−${c}`)] : [];
+
   // One click opens paid lessons in every country Stripe supports whose
   // teachers are still pending. Countries the owner DISABLED are never
   // touched, and countries Stripe adds later stay pending until the next
@@ -18119,6 +18143,11 @@ function AdminCountries({ card }) {
           style={{ fontSize: 12.5, fontWeight: 700, padding: "7px 13px", borderRadius: 999, border: `1px solid ${C.inkLine}`, background: "transparent", color: C.ivory, cursor: syncBusy ? "wait" : "pointer" }}>
           {syncBusy ? "Checking…" : "Sync with Stripe now"}
         </button>
+        {pend && (pendList.length > 0
+          ? <span style={{ fontSize: 12, fontWeight: 700, color: AMBER_D }}>
+              {pend.looks_wrong ? "Stripe's list looks unusual, check before syncing" : "New update on Stripe list"} ({pendList.join(", ")})
+            </span>
+          : <span style={{ fontSize: 12, color: OK_C }}>Up to date with Stripe</span>)}
         {enableable.length > 0 && (
           <button type="button" onClick={enableAllStripe} disabled={syncBusy}
             style={{ fontSize: 12.5, fontWeight: 700, padding: "7px 13px", borderRadius: 999, border: "none", background: BRASS_GRAD, color: C.brassText, cursor: syncBusy ? "wait" : "pointer" }}>
