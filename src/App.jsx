@@ -18,7 +18,7 @@ import {
 import { useAuth } from "./contexts/AuthContext";
 import { supabase } from "./lib/supabase";
 import { toDbProfile, fromDbProfile, needsReview, instrumentsOf, MAX_INSTRUMENTS, TERMS_VERSION } from "./lib/profiles";
-import { TERMS_SECTIONS, TERMS_SECTIONS_FR, TERMS_UPDATED, TERMS_UPDATED_FR, PRIVACY_SECTIONS, PRIVACY_SECTIONS_FR, PRIVACY_UPDATED, SAFETY_SECTIONS, SAFETY_SECTIONS_FR, SAFETY_UPDATED, LEGAL_SECTIONS, LEGAL_SECTIONS_FR, LEGAL_UPDATED } from "./lib/terms";
+import { TERMS_SECTIONS, TERMS_SECTIONS_FR, TERMS_UPDATED, TERMS_UPDATED_FR, PRIVACY_SECTIONS, PRIVACY_SECTIONS_FR, PRIVACY_UPDATED, PRIVACY_UPDATED_FR, SAFETY_SECTIONS, SAFETY_SECTIONS_FR, SAFETY_UPDATED, SAFETY_UPDATED_FR, LEGAL_SECTIONS, LEGAL_SECTIONS_FR, LEGAL_UPDATED, LEGAL_UPDATED_FR } from "./lib/terms";
 import {
   INQUIRY_STATUS, createInquiry, listInquiries, getInquiry, setInquiryStatus,
   listMessages, sendMessage as sendConcertMessage, uploadConcertFile,
@@ -2740,18 +2740,6 @@ export default function App() {
     })();
     return () => { live = false; };
   }, [myProfile?.id, authProfile?.role, complianceTick]);
-  // Writes the signup/edit form's teacher details; a failure is said plainly
-  // and never stops the signup (the banner prompts them to finish later).
-  async function persistCompliance(userId, d) {
-    const msg = await saveTeacherCompliance(userId, d);
-    if (msg) setTeacherNotice(msg);
-    else if (d?.teaching?.open && compOf(d).residence) {
-      const e = effCompliance(compOf(d));
-      const ph = normalizePhone(compOf(d).phone);
-      setMyCompliance((cur) => ({ ...(cur || {}), ...e, sameEst: e.establishment === e.residence, sameTax: e.taxResidence === e.residence, phone: validPhone(ph) ? ph : (cur?.phone || ""), loaded: true }));
-    }
-    return msg;
-  }
   // Realtime presence — track how many browser tabs are on the site
   useEffect(() => {
     if (!unlocked) return;
@@ -2829,7 +2817,6 @@ export default function App() {
       if (pendingStudent) {
         supabase.from("profiles").insert(toDbProfile(pendingStudent, authUser.id)).select().single().then(async ({ data: insertedProfile, error }) => {
           if (error) { setAuthError(error.message); return; }
-          await persistCompliance(authUser.id, pendingStudent);
           // Same reason as the other two inserts: the context fetched a
           // profile that did not exist yet, so it must be told about this one.
           if (insertedProfile) setAuthProfile(insertedProfile);
@@ -3592,7 +3579,6 @@ export default function App() {
       if (!needsReview(draft)) await supabase.from("profiles").update({ conservatory_email: null, conservatory_id: null }).eq("id", authUser.id);
       const { data: row, error } = await supabase.from("profiles").update(toDbProfile(draft, authUser.id)).eq("id", authUser.id).select().single();
       if (error) { setAuthError(await friendlyProfileError(error)); return; }
-      await persistCompliance(authUser.id, draft);
       if (needsReview(draft)) await insertVerificationRequest(authUser.id, draft);
       clearSavedDraft();
       setDraft((d) => ({ ...d, compliance: { ...compOf(d), phone: "" } }));
@@ -3611,8 +3597,6 @@ export default function App() {
       setStudents((arr) => arr.map((s) => (s.id === myProfile.id ? updated : s)));
       // The profile is saved either way; if the private details failed, say so
       // here and stay on the form so they can be corrected and saved again.
-      const cmsg = await persistCompliance(myProfile.id, draft);
-      if (cmsg) { setTeacherNotice(""); setAuthError(cmsg); return; }
       setScreen("app"); setAppTabPersist("profile");
     } else if (authUser) {
       // Security-review hardening: key this branch on the session alone. The
@@ -3639,7 +3623,6 @@ export default function App() {
       const { data: insertedProfile, error: insertError } = await supabase
         .from("profiles").insert(toDbProfile(draft, authUser.id)).select().single();
       if (insertError) { setAuthError(await friendlyProfileError(insertError)); return; }
-      await persistCompliance(authUser.id, draft);
       if (insertedProfile) setAuthProfile(insertedProfile);
       clearSavedDraft();
       if (needsReview(draft)) { await insertVerificationRequest(authUser.id, draft); }
@@ -3675,7 +3658,6 @@ export default function App() {
         const { data: insertedProfile, error: insertError } = await supabase
           .from("profiles").insert(toDbProfile(draft, data.user.id)).select().single();
         if (insertError) { setAuthError(await friendlyProfileError(insertError)); return; }
-        await persistCompliance(data.user.id, draft);
         if (insertedProfile) setAuthProfile(insertedProfile);
         clearSavedDraft();
         await supabase.auth.updateUser({ data: { pendingProfile: null } });
@@ -5987,7 +5969,7 @@ export default function App() {
               {!MODERN && netHeaderWith(backFromMyProfile)}
               {myProfile.teaching?.open && authProfile?.role !== "learner" && (
                 <div style={{ maxWidth: 760, margin: "0 auto", padding: "14px 16px 0" }}>
-                  <TeacherStatusBanner profileId={myProfile.id} compliance={myCompliance} onFill={() => editProfileAt("teacher-where-you-work")} onPayout={goToPaymentAccount} />
+                  <TeacherStatusBanner profileId={myProfile.id} compliance={myCompliance} onPayout={goToPaymentAccount} />
                 </div>
               )}
               <MyProfile profile={myProfile} onEdit={editProfile} onLogout={handleLogout}
@@ -6033,7 +6015,7 @@ export default function App() {
             <>
               {netHeaderWith(backFromPaymentAccount)}
               <PaymentAccountPage profileId={myProfile.id} compliance={myCompliance} authEmail={authUser?.email || ""} onProfileSaved={() => setComplianceTick((n) => n + 1)}
-                onFill={() => editProfileAt("teacher-where-you-work")} onDone={backFromPaymentAccount} />
+                onDone={backFromPaymentAccount} />
             </>
           )}
           {appTab === "promote" && !selectedStudentId && myProfile && (
@@ -7866,8 +7848,7 @@ function SignupFlow({ draft, update, toggleTaste, step, setStep, editing, onSubm
     (editing || !!draft.teaching.answered) && (!draft.teaching.open || (!!draft.teaching.mode
       && (draft.teaching.mode === "online" || (draft.teaching.cities || []).length > 0)
       // The price is what learners pay through Stripe — no price, no paid lessons.
-      && Number(draft.teaching.price) > 0)
-      && !complianceProblem(draft, editing)),
+      && Number(draft.teaching.price) > 0)),
     // Concerts: an answer, and where they can perform if yes.
     (() => { const c = concertsOf(draft); return (editing || c.answered) && (!c.open || c.regions.length > 0); })(),
   ].filter((v) => v !== null);
@@ -7906,7 +7887,7 @@ function SignupFlow({ draft, update, toggleTaste, step, setStep, editing, onSubm
       : !draft.teaching.mode ? "Choose how you'd like to teach."
       : draft.teaching.mode !== "online" && !(draft.teaching.cities || []).length ? "Add at least one city where you can teach in person."
       : !(Number(draft.teaching.price) > 0) ? "Set your price per session."
-      : COMPLIANCE_HINT[complianceProblem(draft, editing)] || "",
+      : "",
     !concertsOf(draft).answered && !editing ? "Tell us whether you're open to giving concerts." : "Choose at least one region where you can perform.",
   ].filter((v) => v !== null);
   // Saving from the header skips the remaining steps, so it has to answer for
@@ -8330,63 +8311,14 @@ const teacherCountryOpen = (iso) => {
   const r = _countryRows && _countryRows.find((c) => c.iso2 === iso);
   return !r || r.teacher_registration_enabled !== false;
 };
-// "" when fine, else which hint to show. A teacher who already had teaching
-// open before this release (draft.complianceLegacy, editing) is never blocked
-// on the fields being empty: they get the banner instead.
-function complianceProblem(draft, editing) {
-  if (!draft.teaching || !draft.teaching.open) return "";
-  const c = compOf(draft), e = effCompliance(c);
-  const legacy = editing && !!draft.complianceLegacy;
-  if (c.phone.trim() && !validPhone(c.phone)) return "phone";
-  // Only a newly picked closed country counts: one already saved stays valid
-  // (the database allows unchanged values), so old teachers can still save.
-  const sv = draft.savedCompliance || {};
-  if ([[e.residence, sv.residence], [e.establishment, sv.establishment], [e.taxResidence, sv.taxResidence]].some(([x, was]) => x && x !== was && !teacherCountryOpen(x))) return "closed";
-  if (legacy) return "";
-  if (!e.residence || !e.establishment || !e.taxResidence) return "countries";
-  if (!validPhone(c.phone)) return "phone";
-  return "";
-}
-const COMPLIANCE_HINT = {
-  countries: "Choose your country of residence, establishment and tax residence.",
-  phone: "Add a valid phone number with its country code.",
-  closed: "Artium isn't available in your country yet.",
-};
 const PHONE_ERR_MSG = "Enter your phone number with its country code, for example +33 6 12 34 56 78.";
-// Writes both; returns "" or a plain message (never raw database text).
-async function saveTeacherCompliance(profileId, d) {
-  if (!profileId || !d || !d.teaching || !d.teaching.open) return "";
-  const c = compOf(d), e = effCompliance(c);
-  // Editing: only what changed since it was loaded is written.
-  const sv = d.savedCompliance || null;
-  const countriesChanged = !sv || e.residence !== (sv.residence || "") || e.establishment !== (sv.establishment || "") || e.taxResidence !== (sv.taxResidence || "");
-  const phoneChanged = !sv || normalizePhone(c.phone) !== normalizePhone(sv.phone);
-  let msg = "";
-  if (e.residence && countriesChanged) {
-    const { error } = await supabase.from("teacher_compliance").upsert({
-      profile_id: profileId,
-      residence_country: e.residence,
-      establishment_country: e.establishment || null,
-      tax_residence_country: e.taxResidence || null,
-    }, { onConflict: "profile_id" });
-    if (error) msg = isCountryErr(error.message) ? dbErrMsg(error.message) : "We couldn't save where you work from. You can add it later from Edit profile.";
-  }
-  if (c.phone.trim() && phoneChanged) {
-    if (!validPhone(c.phone)) msg = msg || PHONE_ERR_MSG;
-    else {
-      const { error } = await supabase.from("profile_private").upsert({ id: profileId, phone: normalizePhone(c.phone) }, { onConflict: "id" });
-      if (error) msg = msg || (error.code === "23514" || /profile_private_phone_e164/.test(String(error.message || "")) ? PHONE_ERR_MSG : "We couldn't save your phone number. You can add it later from Edit profile.");
-    }
-  }
-  return msg;
-}
 // A calm notice for the teacher's own teaching area. One at a time:
 // missing details, then country not enabled, then payouts not ready.
-function TeacherStatusBanner({ profileId, compliance, onFill, onPayout, hidePayout }) {
+function TeacherStatusBanner({ profileId, compliance, onPayout, hidePayout }) {
   const [list, setList] = useState(null);
   const [payout, setPayout] = useState(undefined);   // undefined = loading, null = none
   useEffect(() => { let live = true; loadCountries().then((d) => { if (live) setList(d); }).catch(() => {}); return () => { live = false; }; }, []);
-  const complete = !!(compliance && compliance.loaded && compliance.residence && compliance.establishment && compliance.taxResidence && validPhone(compliance.phone));
+  const complete = !!(compliance && compliance.loaded && compliance.residence && compliance.establishment && compliance.taxResidence);
   useEffect(() => {
     if (!complete || !profileId) return;
     let live = true;
@@ -8396,7 +8328,11 @@ function TeacherStatusBanner({ profileId, compliance, onFill, onPayout, hidePayo
   }, [complete, profileId]);
   if (!compliance || !compliance.loaded) return null;
   let text = "", btn = "", act = null;
-  if (!complete) { text = "Add where you work from to finish your teaching profile."; btn = "Add details"; act = onFill; }
+  if (!complete) {
+    // The Payment account page collects the countries itself, so it says nothing here.
+    if (hidePayout) return null;
+    text = "Set up your payment account to receive paid bookings."; btn = "Open Payment account"; act = onPayout;
+  }
   else {
     if (!list) return null;
     const row = list.find((c) => c.iso2 === compliance.establishment);
@@ -8418,70 +8354,6 @@ function TeacherStatusBanner({ profileId, compliance, onFill, onPayout, hidePayo
     </div>
   );
 }
-function ComplianceSection({ draft, update, editing }) {
-  const c = compOf(draft);
-  const legacy = editing && !!draft.complianceLegacy;
-  const set = (p) => update((d) => ({ compliance: { ...compOf(d), ...p } }));
-  const [list, setList] = useState(null);
-  const [failed, setFailed] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  const [phoneSeen, setPhoneSeen] = useState(false);
-  const touched = useRef(false);
-  useEffect(() => {
-    let live = true;
-    setFailed(false);
-    loadCountries().then((d) => { if (live) setList(d); }).catch(() => { if (live) setFailed(true); });
-    return () => { live = false; };
-  }, [attempt]);
-  // Suggest the browser's region, only if that country is open to teachers.
-  useEffect(() => {
-    if (!list || legacy || touched.current || c.residence) return;
-    const r = browserRegion();
-    if (r && list.some((x) => x.iso2 === r && x.teacher_registration_enabled !== false)) set({ residence: r });
-    // eslint-disable-next-line
-  }, [list]);
-  const mk = (value, onChange) => ({ list, failed, loading: !list && !failed, country: value, setCountry: onChange, retry: () => setAttempt((n) => n + 1), blocked: false, payRestricted: false });
-  const problem = complianceProblem(draft, editing);
-  const phoneBad = c.phone.trim() && !validPhone(c.phone);
-  const groupLabel = { fontFamily: FONT_BODY, fontSize: 12.5, fontWeight: 600, letterSpacing: "0.01em", color: MODERN ? "#333333" : "#CFCFCF" };
-  const same = (key) => (
-    <label style={{ display: "flex", alignItems: "center", gap: 10, minHeight: 36, marginBottom: c[key] ? 0 : 8, fontSize: 13.5, color: C.ivoryDim, fontWeight: 400, cursor: "pointer" }}>
-      <input type="checkbox" checked={c[key]} onChange={(e) => set({ [key]: e.target.checked })} style={{ width: 18, height: 18, accentColor: C.brassLabel }} />
-      Same as country of residence
-    </label>
-  );
-  return (
-    <div id="teacher-where-you-work" style={{ marginTop: 18, marginBottom: 8 }}>
-      <h3 style={{ margin: "0 0 6px", fontFamily: FONT_BODY, fontSize: 15, fontWeight: 700, color: C.ivory }}>Where you work from</h3>
-      <p style={{ margin: "0 0 16px", fontSize: 13, lineHeight: 1.55, color: C.ivoryDim }}>
-        Used to set up paid lessons correctly for your country. Nationality doesn't matter — where you live and work does.
-      </p>
-      <Field label="Country of residence" req={!legacy}>
-        <CountrySelect teacher f={mk(c.residence, (v) => { touched.current = true; set({ residence: v }); })} />
-      </Field>
-      {/* A div, not Field's <label>: a label would turn a tap on its caption into a tap on the checkbox. */}
-      <div className="mb-5">
-        <span className="block mb-2 fld-label" style={groupLabel}>Country of professional establishment{!legacy && <b className="fld-req" aria-label="required">*</b>}</span>
-        {same("sameEst")}
-        {!c.sameEst && <CountrySelect teacher f={mk(c.establishment, (v) => set({ establishment: v }))} />}
-      </div>
-      <div className="mb-5">
-        <span className="block mb-2 fld-label" style={groupLabel}>Country of tax residence{!legacy && <b className="fld-req" aria-label="required">*</b>}</span>
-        {same("sameTax")}
-        {!c.sameTax && <CountrySelect teacher f={mk(c.taxResidence, (v) => set({ taxResidence: v }))} />}
-      </div>
-      <Field label="Phone number" req={!legacy}>
-        <input style={inputStyle} type="tel" inputMode="tel" autoComplete="tel" value={c.phone}
-          onChange={(e) => set({ phone: e.target.value })} onBlur={() => setPhoneSeen(true)}
-          placeholder="+33 6 12 34 56 78" />
-        <p className="text-xs mt-1.5" style={{ color: C.ivoryDim }}>Private — never shown on your profile.</p>
-        {phoneSeen && phoneBad && <p style={{ margin: "6px 2px 0", fontSize: 13, lineHeight: 1.5, color: C.burgundy }}>{PHONE_ERR_MSG}</p>}
-      </Field>
-      {problem === "closed" && <p style={{ margin: "0 2px 10px", fontSize: 13, lineHeight: 1.5, color: C.ivoryDim }}>Artium isn't available in your country yet.</p>}
-    </div>
-  );
-}
-
 function PasswordField({ value, onChange, placeholder, autoComplete }) {
   const [visible, setVisible] = useState(false);
   return (
@@ -10757,6 +10629,232 @@ function cancelTierFromMs(msUntil, lateFeePct) {
   if (hoursUntil >= CANCEL_FULL_H) return { tier: "full", pct: 100 };
   if (hoursUntil >= CANCEL_ZERO_H) return { tier: "late", pct: 100 - lateFeePct };
   return { tier: "zero", pct: 0 };
+}
+
+// A lesson's payment rows: the live one (paid, then partly refunded, then
+// refunded) wins over expired / failed / pending attempts, newest first.
+const PAY_RANK = { paid: 0, partially_refunded: 1, refunded: 2 };
+function preferPay(prev, r) {
+  if (!prev) return r;
+  const a = PAY_RANK[prev.status] ?? 3, b = PAY_RANK[r.status] ?? 3;
+  if (a !== b) return b < a ? r : prev;
+  return String(r.created_at || "") > String(prev.created_at || "") ? r : prev;
+}
+function paymentsToMap(rows) {
+  const map = {};
+  (rows || []).forEach((r) => { map[r.lesson_session_id] = preferPay(map[r.lesson_session_id], r); });
+  return map;
+}
+// The fee frozen on a paid lesson (payments.late_fee_pct of its live payment
+// row, newest first); null when there is none yet or the column is missing.
+function useLockedFee(session) {
+  const [locked, setLocked] = React.useState(null);
+  const paid = !!session?.paid;
+  const sid = session?.id;
+  React.useEffect(() => {
+    setLocked(null);
+    if (!paid || !sid) return;
+    let live = true;
+    (async () => {
+      try {
+        const { data, error } = await supabase.from("payments").select("late_fee_pct, status, created_at")
+          .eq("lesson_session_id", sid).eq("kind", "lesson")
+          .in("status", ["paid", "partially_refunded", "refunded"]).order("created_at", { ascending: false });
+        if (!live || error || !Array.isArray(data)) return;
+        const hit = data.find((r) => r.late_fee_pct != null);
+        if (hit) setLocked(Number(hit.late_fee_pct));
+      } catch { /* column not there yet: keep the current rule */ }
+    })();
+    return () => { live = false; };
+  }, [paid, sid]);
+  return locked;
+}
+
+// Session reviews visible to this account (RLS: the session's teacher and
+// learner), only the columns they may read: {lesson_session_id: [rows]}.
+function useSessionReviews() {
+  const [map, setMap] = React.useState({});
+  React.useEffect(() => {
+    let live = true;
+    async function load() {
+      try {
+        const { data, error } = await supabase.from("session_reviews")
+          .select("id, lesson_session_id, kind, status, outcome, created_at, resolved_at")
+          .in("kind", ["learner_absent", "no_show_disputed"]).limit(500);
+        if (!live || error || !Array.isArray(data)) return;
+        const m = {};
+        data.forEach((r) => { (m[r.lesson_session_id] = m[r.lesson_session_id] || []).push(r); });
+        setMap(m);
+      } catch { /* table not there yet */ }
+    }
+    load();
+    const id = setInterval(load, 20000);
+    return () => { live = false; clearInterval(id); };
+  }, []);
+  return map;
+}
+
+// session_date + session_time are Paris wall-clock; this gives the real
+// instant (ms), whatever the browser's own time zone is.
+function parisWallToMs(date, time) {
+  const [y, m, d] = String(date).split("-").map(Number);
+  const [hh, mm] = String(time || "00:00").split(":").map(Number);
+  const wall = Date.UTC(y, m - 1, d, hh || 0, mm || 0);
+  if (!Number.isFinite(wall)) return NaN;
+  const fmt = new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Paris", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const offsetAt = (ms) => {
+    const t = Math.floor(ms / 60000) * 60000;
+    const p = Object.fromEntries(fmt.formatToParts(new Date(t)).map((x) => [x.type, x.value]));
+    return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute) - t;
+  };
+  let t = wall - offsetAt(wall);
+  t = wall - offsetAt(t);
+  return t;
+}
+const DAY_MS = 24 * 60 * 60 * 1000;
+// Teacher buttons: "didn't show up" from start + 15 min to start + 7 days;
+// "contest" within 14 days of the start.
+function absentWindowOpen(sess) {
+  const since = Date.now() - parisWallToMs(sess.date, sess.time);
+  return since >= 15 * 60000 && since < 7 * DAY_MS;
+}
+function contestWindowOpen(sess) {
+  const since = Date.now() - parisWallToMs(sess.date, sess.time);
+  return since >= 0 && since < 14 * DAY_MS;
+}
+const parisStamp = (d) => (d ? new Date(d).toLocaleString("en-GB", { timeZone: "Europe/Paris", dateStyle: "short", timeStyle: "short" }) : "—");
+
+// The cancellation terms, in the same three tiers cancel-session applies.
+// Before payment the fee is the teacher's current rule (feePct); once the
+// lesson is paid it is the fee frozen on the payment (payments.late_fee_pct),
+// otherwise the current rule stays shown.
+function CancelTerms({ session, feePct, style }) {
+  const locked = useLockedFee(session);
+  const pct = locked != null ? locked : feePct;
+  if (pct == null) return null;
+  return (
+    <p style={{ fontSize: 12, color: C.ivoryDim, lineHeight: 1.5, margin: "0 0 8px", ...style }}>
+      {`Free cancellation up to ${CANCEL_FULL_H} h before.`}{" "}
+      {`Between ${CANCEL_FULL_H} h and ${CANCEL_ZERO_H} h before: ${pct}% of the price is kept.`}{" "}
+      {`Less than ${CANCEL_ZERO_H} h before: no refund.`}
+    </p>
+  );
+}
+
+// Seller type (professional business or private individual) of teachers, one
+// batched teacher_seller_type call for everyone asked for in the same tick.
+// No row, no RPC yet, or an error: nothing is shown.
+// globalThis.Map: this file imports lucide's Map icon, which shadows the global.
+const sellerTypeCache = new globalThis.Map();
+let sellerTypeQueue = null;
+function fetchSellerType(id) {
+  if (sellerTypeCache.has(id)) return Promise.resolve(sellerTypeCache.get(id));
+  if (!sellerTypeQueue) {
+    const q = { ids: new Set(), waiters: [] };
+    sellerTypeQueue = q;
+    setTimeout(async () => {
+      sellerTypeQueue = null;
+      const ids = [...q.ids];
+      let rows = null;
+      try {
+        const { data, error } = await supabase.rpc("teacher_seller_type", { p_ids: ids });
+        if (!error && Array.isArray(data)) rows = data;
+      } catch { /* RPC missing */ }
+      if (rows) {
+        const map = new globalThis.Map(rows.map((r) => [r.profile_id, r.seller_type]));
+        ids.forEach((i) => sellerTypeCache.set(i, map.get(i) || null));
+      }
+      q.waiters.forEach((w) => w(rows ? sellerTypeCache.get(w.id) || null : null));
+    }, 25);
+  }
+  sellerTypeQueue.ids.add(id);
+  return new Promise((resolve) => { resolve.id = id; sellerTypeQueue.waiters.push(resolve); });
+}
+function SellerTypeLine({ id, style }) {
+  const [type, setType] = React.useState(sellerTypeCache.get(id) || null);
+  React.useEffect(() => {
+    if (!id) { setType(null); return; }
+    let live = true;
+    fetchSellerType(id).then((v) => { if (live) setType(v); });
+    return () => { live = false; };
+  }, [id]);
+  if (type !== "professional" && type !== "private") return null;
+  return (
+    <p style={{ fontSize: 12, color: C.ivoryDim, lineHeight: 1.5, margin: "4px 0 6px", ...style }}>
+      {type === "professional" ? "Professional teacher (registered business)" : "Teaches as a private individual"}
+    </p>
+  );
+}
+
+// A no-show row reads "under review" while an open no_show_disputed review
+// exists for the session; otherwise the normal label stays.
+function noShowLabel(sess, reviews) {
+  if (sess.status !== "no_show") return null;
+  return (reviews || []).some((r) => r.kind === "no_show_disputed" && r.status === "open") ? "No-show — under review" : null;
+}
+
+// Teacher side of a missed lesson: "Learner didn't show up" (paid, confirmed,
+// started less than 7 days ago) or "Contest this report" (the learner
+// reported the teacher absent, status no_show). Both go to Artium for review.
+const sentSessionReports = new Set();
+function TeacherReportAction({ session, mode, style }) {
+  const key = `${mode}:${session.id}`;
+  const [open, setOpen] = React.useState(false);
+  const [msg, setMsg] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [err, setErr] = React.useState("");
+  const [sent, setSent] = React.useState(sentSessionReports.has(key));
+  const contest = mode === "contest";
+  if (sent) return <p style={{ fontSize: 12, color: C.ivoryDim, margin: "6px 0 0", ...style }}>Sent — Artium will review it.</p>;
+  async function send() {
+    if (contest && !msg.trim()) return;
+    setBusy(true); setErr("");
+    try {
+      const { error } = await supabase.rpc(contest ? "teacher_contest_no_show" : "teacher_mark_learner_absent",
+        { p_session: session.id, p_message: msg.trim() || null });
+      if (error) {
+        const m = String(error.message || "");
+        setErr(/already_reported/.test(m) ? "You've already reported this lesson."
+          : /too_early/.test(m) ? "You can report this 15 minutes after the lesson starts."
+          : /too_late/.test(m) ? "It's too late to report this lesson."
+          : /invalid_message/.test(m) ? "Please write a short message (up to 1000 characters)."
+          : "This can't be reported now.");
+      } else {
+        sentSessionReports.add(key);
+        setSent(true);
+      }
+    } catch {
+      setErr("This can't be reported now.");
+    }
+    setBusy(false);
+  }
+  return (
+    <div style={{ marginTop: 10, ...style }}>
+      {!open ? (
+        <button onClick={() => setOpen(true)}
+          style={{ fontSize: 11.5, color: C.ivoryDim, background: "none", border: "none", textDecoration: "underline", cursor: "pointer", padding: 0 }}>
+          {contest ? "Contest this report" : "Learner didn't show up"}
+        </button>
+      ) : (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <textarea value={msg} onChange={(e) => setMsg(e.target.value.slice(0, 1000))} rows={3}
+            placeholder={contest ? "Tell Artium what happened (required)" : "Add a short note (optional)"}
+            style={{ width: "100%", background: C.inkSoft, border: `1px solid ${C.inkLine}`, borderRadius: 9, padding: "8px 10px", fontSize: 13, color: C.inkText, outline: "none", resize: "vertical", boxSizing: "border-box" }} />
+          <div style={{ display: "flex", gap: 8 }}>
+            <button onClick={send} disabled={busy || (contest && !msg.trim())}
+              style={{ padding: "7px 14px", borderRadius: 9, background: C.brass, color: C.brassText, fontSize: 12, fontWeight: 600, border: "none", cursor: busy || (contest && !msg.trim()) ? "not-allowed" : "pointer", opacity: busy || (contest && !msg.trim()) ? 0.6 : 1 }}>
+              {busy ? "Sending…" : "Send to Artium"}
+            </button>
+            <button onClick={() => { setOpen(false); setErr(""); }} disabled={busy}
+              style={{ padding: "7px 12px", borderRadius: 9, background: "none", border: `1px solid ${C.inkLine}`, color: C.ivoryDim, fontSize: 12, cursor: "pointer" }}>
+              Cancel
+            </button>
+          </div>
+          {err && <p style={{ fontSize: 12, color: RED_C, margin: 0 }}>{err}</p>}
+        </div>
+      )}
+    </div>
+  );
 }
 
 // "starts in 3h 20m" / "starts in 5 days" — used by the cancel-preview
@@ -13465,7 +13563,7 @@ function StudentProfile({ student, conservatory, onBack, onMessage, locked, onAp
         )}
         {student.top && <Row label="Recent win">{student.top}</Row>}
         {student.flop && <Row label="Current challenge">{student.flop}</Row>}
-        <Row label="Teaching"><TeachingCell teaching={student.teaching} /></Row>
+        <Row label="Teaching"><TeachingCell teaching={student.teaching} />{student.teaching?.open && <SellerTypeLine id={student.id} />}</Row>
         {student.composerDay && <Row label="A day with a composer">{student.composerDay}</Row>}
       </div>
     </>
@@ -13695,6 +13793,7 @@ function MusicianProfile({ student, conservatory, connCount, onBack, onMessage, 
               {t.price && <div><dt>Price</dt><dd>{`€${t.price} per session`}</dd></div>}
               {t.mode !== "online" && (t.cities || []).length > 0 && <div><dt>Locations</dt><dd data-no-translate="">{t.cities.join(", ")}</dd></div>}
             </dl>
+            {!owner && <SellerTypeLine id={s.id} />}
           </section>
         )}
         {t.open && t.pitch && (
@@ -14105,16 +14204,16 @@ function TeachingPayoutsPanel({ profileId, onOpenPayment }) {
 // A full page for an approved teacher's payout setup. It hosts the same
 // TeachingPayoutsPanel Edit profile → Teaching shows (one piece of logic), with
 // the same "what's missing" banner above it.
-function PaymentAccountPage({ profileId, compliance, onFill, authEmail, onDone, onProfileSaved }) {
+function PaymentAccountPage({ profileId, compliance, authEmail, onDone, onProfileSaved }) {
   const [countries, setCountries] = useState(null);
   useEffect(() => { let live = true; loadCountries().then((d) => { if (live) setCountries(d); }).catch(() => {}); return () => { live = false; }; }, []);
   // What the payout screens borrow from here (they live in their own files).
-  const deps = { countryLabel, normalizePhone, validPhone, fontFamily: FONT_BODY, lang: currentLanguage() };
+  const deps = { countryLabel, normalizePhone, validPhone, fontFamily: FONT_BODY, lang: currentLanguage(), profileId, isCountryErr, dbErrMsg };
   return (
     <main style={{ maxWidth: 560, margin: "0 auto", padding: "22px 16px 96px", color: C.inkText }}>
-      <TeacherStatusBanner profileId={profileId} compliance={compliance} onFill={onFill} hidePayout />
+      <TeacherStatusBanner profileId={profileId} compliance={compliance} hidePayout />
       <PayoutSection profileId={profileId} compliance={compliance} authEmail={authEmail} countries={countries} deps={deps}
-        onDone={onDone} onEditWhere={onFill} onProfileSaved={onProfileSaved} />
+        onDone={onDone} onProfileSaved={onProfileSaved} />
     </main>
   );
 }
@@ -14180,9 +14279,9 @@ function TeachCities({ t, setT }) {
 // first for French browsers; it is the version that prevails in France).
 const LEGAL_DOCS = {
   terms:   { en: ["Terms & Conditions", TERMS_UPDATED, TERMS_SECTIONS], fr: ["Conditions générales", TERMS_UPDATED_FR, TERMS_SECTIONS_FR] },
-  privacy: { en: ["Privacy Policy", PRIVACY_UPDATED, PRIVACY_SECTIONS], fr: ["Confidentialité", TERMS_UPDATED_FR, PRIVACY_SECTIONS_FR] },
-  safety:  { en: ["Community & Safety", SAFETY_UPDATED, SAFETY_SECTIONS], fr: ["Communauté et sécurité", TERMS_UPDATED_FR, SAFETY_SECTIONS_FR] },
-  legal:   { en: ["Legal Notice", LEGAL_UPDATED, LEGAL_SECTIONS], fr: ["Mentions légales", TERMS_UPDATED_FR, LEGAL_SECTIONS_FR] },
+  privacy: { en: ["Privacy Policy", PRIVACY_UPDATED, PRIVACY_SECTIONS], fr: ["Confidentialité", PRIVACY_UPDATED_FR, PRIVACY_SECTIONS_FR] },
+  safety:  { en: ["Community & Safety", SAFETY_UPDATED, SAFETY_SECTIONS], fr: ["Communauté et sécurité", SAFETY_UPDATED_FR, SAFETY_SECTIONS_FR] },
+  legal:   { en: ["Legal Notice", LEGAL_UPDATED, LEGAL_SECTIONS], fr: ["Mentions légales", LEGAL_UPDATED_FR, LEGAL_SECTIONS_FR] },
 };
 // Courtesy translations of the English documents (src/lib/terms.<lang>.js),
 // loaded when someone reads them in that language. French prevails.
@@ -14383,17 +14482,12 @@ function StepConcerts({ draft, update, editing }) {
 function StepTeaching({ draft, update, editing }) {
   const t = draft.teaching;
   const setT = (partial) => update({ teaching: { ...t, ...partial } });
-  // The banner follows what the form says once the details are complete,
-  // and what is saved until then.
-  const live = effCompliance(compOf(draft));
-  const liveOk = !!(live.residence && live.establishment && live.taxResidence && validPhone(compOf(draft).phone));
-  const bannerComp = liveOk ? { ...live, phone: normalizePhone(compOf(draft).phone), loaded: true } : draft.savedCompliance;
+  const bannerComp = draft.savedCompliance;
   const openPaymentAccount = () => { try { window.dispatchEvent(new Event("artium-open-payment")); } catch { /* old browser */ } };
-  const goTo = (id) => () => { const el = document.getElementById(id); if (el) el.scrollIntoView({ behavior: "smooth", block: "center" }); };
   return (
     <div>
       {editing && draft.id && t.open && (
-        <TeacherStatusBanner profileId={draft.id} compliance={bannerComp} onFill={goTo("teacher-where-you-work")} onPayout={openPaymentAccount} />
+        <TeacherStatusBanner profileId={draft.id} compliance={bannerComp} onPayout={openPaymentAccount} />
       )}
       <p className="text-sm mb-6" style={{ color: C.ivoryDim, lineHeight: 1.6 }}>
         Artium also connects piano enthusiasts with conservatory students who teach.
@@ -14446,7 +14540,6 @@ function StepTeaching({ draft, update, editing }) {
               Optional · {(t.pitch || "").length}/{TEACHING_PITCH_MAX}
             </p>
           </Field>
-          <ComplianceSection draft={draft} update={update} editing={editing} />
           {!editing && (
             <p role="note" style={{ margin: "4px 0 16px", padding: "11px 13px", borderRadius: 10, background: warm("0.05"), border: `1px solid ${C.inkLine}`, fontSize: 13, lineHeight: 1.55, color: C.ivoryDim }}>
               To be paid for lessons, you'll set up your payment account in Settings → Payment account once your profile is approved.
@@ -15016,18 +15109,17 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
   // RLS scopes the select to payments this account is party to; My Planning
   // uses it so amounts are the money that actually moved, not price guesses.
   const [paymentsBySession, setPaymentsBySession] = useState({});
+  const sessionReviews = useSessionReviews();
   React.useEffect(() => {
     if (!authUser?.id) return;
     let live = true;
     async function load() {
       try {
         const { data } = await supabase.from("payments")
-          .select("lesson_session_id, status, gross_amount_cents, commission_cents, teacher_amount_cents, refunded_cents")
+          .select("lesson_session_id, status, created_at, gross_amount_cents, commission_cents, teacher_amount_cents, refunded_cents")
           .eq("kind", "lesson").not("lesson_session_id", "is", null);
         if (!live || !data) return;
-        const map = {};
-        data.forEach((r) => { map[r.lesson_session_id] = r; });
-        setPaymentsBySession(map);
+        setPaymentsBySession(paymentsToMap(data));
       } catch { /* table reachable states only */ }
     }
     load();
@@ -15497,6 +15589,7 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
               {selected.flop && <Row label="Current challenge">{selected.flop}</Row>}
               <Row label="Teaching">
                 <TeachingCell teaching={selected.teaching} />
+                {selected.teaching?.open && <SellerTypeLine id={selected.id} />}
                 {selected.teaching?.open && payReadyIds && !isPayReady(selected.id) && (
                   <p style={{ fontSize: 12, color: "#717171", margin: "6px 0 0", lineHeight: 1.4 }}>Not taking paid bookings yet</p>
                 )}
@@ -15610,7 +15703,7 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
                                 </td>
                                 <td style={{ padding: "9px 12px", color: C.ivory }}>{dt.toLocaleDateString(dateLocale(), { day: "numeric", month: "short" })} · {s.time}</td>
                                 <td style={{ padding: "9px 12px" }}>
-                                  <span style={{ fontSize: 11, fontWeight: 600, color: STATUS_COLOR[s.status] || C.ivoryDim }}>{STATUS_LABEL[s.status] || s.status}</span>
+                                  <span style={{ fontSize: 11, fontWeight: 600, color: STATUS_COLOR[s.status] || C.ivoryDim }}>{noShowLabel(s, sessionReviews[s.id]) || STATUS_LABEL[s.status] || s.status}</span>
                                 </td>
                                 <td style={{ padding: "9px 12px", fontWeight: 700, color: amount === "—" ? C.ivoryDim : isRefund ? RED_C : OK_C }}>{amount}</td>
                               </tr>
@@ -16029,6 +16122,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
   }, [teacher?.id]);
   const [cancelBusy, setCancelBusy] = useState(false);
   const [cancelPreviewId, setCancelPreviewId] = useState(null);
+  const lockedFee = useLockedFee(sessions.find((x) => x.id === cancelPreviewId));
   const [confirmNoShowId, setConfirmNoShowId] = useState(null);
   const [noShowBusy, setNoShowBusy] = useState(false);
 
@@ -16137,8 +16231,10 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
       // 30 days and hands the count back — repeated ones eventually 403 a
       // future booking (see stripe-checkout), so surface the warning here,
       // before that happens, rather than only at the point of refusal.
-      if (typeof data.lateCancelCount === "number" && data.lateCancelCount >= 3) {
-        msg += `\n\nHeads up: ${data.lateCancelCount} late cancellations in 30 days — repeated late cancellations temporarily restrict booking.`;
+      const blockEvents = Number(data.bookingBlockEvents) || 5;
+      const blockDays = Number(data.bookingBlockDays) || 30;
+      if (typeof data.lateCancelCount === "number" && data.lateCancelCount >= Math.max(1, blockEvents - 2)) {
+        msg += `\n\nHeads up: ${data.lateCancelCount} late cancellations, no-show reports or warnings in ${blockDays} days — bookings are paused after ${blockEvents} in ${blockDays} days.`;
       }
       window.alert(msg);
     } catch (e) {
@@ -16163,7 +16259,13 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
       const data = await res.json();
       if (!res.ok) throw new Error(serverErrMsg(data?.error, "Something went wrong. Please try again."));
       persistSessions(sessions.map((x) => x.id === id ? { ...x, status: "no_show" } : x));
-      window.alert(`Reported — €${euroAmount(data.refundedCents)} refunded in full.`);
+      if (data?.status === "under_review") {
+        window.alert(data.payout_already_sent
+          ? "Your teacher reported that you didn't attend this lesson, and had already been paid. Artium will review both reports and refund you if your report is confirmed."
+          : "Your teacher reported that you didn't attend this lesson. Artium will review both reports and get back to you. The payment is on hold meanwhile.");
+      } else {
+        window.alert(`Reported — €${euroAmount(data.refundedCents)} refunded in full.`);
+      }
     } catch (e) {
       window.alert(isKnownErrMsg(e?.message) ? e.message : "Something went wrong. Please try again.");
     } finally {
@@ -16226,10 +16328,8 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
             {sessions.length === 0 && (
               <EmptyState icon={Calendar} title="No sessions yet" line={`Ask ${teacher.name.split(" ")[0]} in Chat to schedule one.`} />
             )}
-            {sessions.length > 0 && (
-              <p style={{ fontSize: 11, color: C.ivoryDim, fontStyle: "italic", padding: "10px 4px 0", margin: 0 }}>
-                Free cancellation until {CANCEL_FULL_H}h before · {CANCEL_ZERO_H}–{CANCEL_FULL_H}h before keeps {teacherRules.late_fee_pct}% · under {CANCEL_ZERO_H}h, no refund
-              </p>
+            {sessions.length > 0 && !(sel && sel.status === "confirmed") && (
+              <CancelTerms session={null} feePct={teacherRules.late_fee_pct} style={{ fontSize: 11, fontStyle: "italic", padding: "10px 4px 0", margin: 0 }} />
             )}
             {/* Horizontal scroll strip of square cards */}
             {sessions.length > 0 && (
@@ -16359,6 +16459,9 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                     );
                   })()}
 
+                  {isConfirmed && teacher.teaching?.open && teacher.teaching?.price && <SellerTypeLine id={teacher.id} style={{ margin: "0 0 6px" }} />}
+                  {isConfirmed && <CancelTerms session={sel} feePct={teacherRules.late_fee_pct} />}
+
                   {isConfirmed && teacher.teaching?.open && teacher.teaching?.price && (
                     sel.paid ? (
                       <span style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 14px", borderRadius: 8, background: OK_BG, color: OK_C, fontSize: 12, fontWeight: 700, marginBottom: 8 }}>
@@ -16458,7 +16561,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
         if (!s) return null;
         const gross = parseFloat(String(teacher.teaching?.price ?? "").replace(/[^0-9.]/g, "")) || 0;
         const msUntil = timeUntil(s);
-        const { tier, pct } = cancelTierFromMs(msUntil, teacherRules.late_fee_pct);
+        const { tier, pct } = cancelTierFromMs(msUntil, lockedFee != null ? lockedFee : teacherRules.late_fee_pct);
         const refund = gross * pct / 100;
         return (
           <div style={{ position: "fixed", inset: 0, background: "rgba(10,20,40,0.45)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 999 }}
@@ -17414,7 +17517,7 @@ function AdminScreen({ authUser, onlineCount, listProps }) {
         {section === "verifications" && <AdminVerifications card={card} STATUS_COLOR={STATUS_COLOR} />}
         {section === "conservatories" && <AdminConservatories card={card} />}
         {section === "countries" && <AdminCountries card={card} />}
-        {section === "commission" && <AdminCommission card={card} />}
+        {section === "commission" && <><AdminCommission card={card} /><AdminLearnerLimits card={card} /></>}
         {section === "payouts" && <AdminTeacherPayouts card={card} />}
         {section === "payments" && <AdminPayments card={card} />}
         {section === "tax" && <AdminTaxExport card={card} />}
@@ -18524,6 +18627,77 @@ function AdminCommission({ card }) {
     </div>
   );
 }
+// Learner protection limits: how many no-show reports a learner may file, and
+// how many late cancellations / no-show reports block their bookings.
+const LIMIT_FIELDS = [
+  ["no_show_reports_max", "No-show reports allowed", 1, 50],
+  ["no_show_reports_days", "days", 1, 365],
+  ["booking_block_events", "Late cancellations / no-show reports before bookings are blocked", 1, 50],
+  ["booking_block_days", "days", 1, 365],
+];
+function AdminLearnerLimits({ card }) {
+  const [vals, setVals] = useState(null);
+  const [saved, setSaved] = useState(null);
+  const [gone, setGone] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [msg, setMsg] = useState("");
+  React.useEffect(() => {
+    (async () => {
+      try {
+        const { data, error } = await supabase.from("platform_settings").select("value").eq("key", "learner_limits").maybeSingle();
+        if (error || !data?.value) { setGone(true); return; }
+        const v = {}; LIMIT_FIELDS.forEach(([k]) => { v[k] = String(data.value[k] ?? ""); });
+        setVals(v); setSaved(data.value);
+      } catch { setGone(true); }
+    })();
+  }, []);
+  if (gone) return null;
+  async function save() {
+    const next = { ...(saved || {}) };
+    for (const [k, label, lo, hi] of LIMIT_FIELDS) {
+      const raw = String(vals[k]).trim();
+      const n = Number(raw);
+      if (!/^\d+$/.test(raw) || n < lo || n > hi) { setErr(`Enter a whole number from ${lo} to ${hi} (${k === "no_show_reports_days" || k === "booking_block_days" ? "days" : label}).`); setMsg(""); return; }
+      next[k] = n;
+    }
+    if (!window.confirm(`Save these limits? No-show reports: ${next.no_show_reports_max} per ${next.no_show_reports_days} days. Bookings blocked after ${next.booking_block_events} late cancellations or no-show reports in ${next.booking_block_days} days.`)) return;
+    setBusy(true); setErr(""); setMsg("");
+    const { data, error } = await supabase.from("platform_settings").update({ value: next }).eq("key", "learner_limits").select();
+    setBusy(false);
+    if (error) { setErr(error.message); return; }
+    if (!data || data.length === 0) { setErr("Nothing was saved. The setting row is missing or you don't have permission to change it."); return; }
+    setSaved(next); setMsg("Saved.");
+  }
+  const input = { padding: "8px 10px", borderRadius: 8, border: `1px solid ${C.inkLine}`, background: "transparent", color: C.ivory, fontSize: 14, width: 80 };
+  const field = (k) => (
+    <input type="number" min={1} max={k.endsWith("days") ? 365 : 50} step={1} aria-label={LIMIT_FIELDS.find((f) => f[0] === k)[1] + (k.endsWith("days") ? " (" + (k.startsWith("no_show") ? "no-show reports" : "bookings blocked") + ")" : "")}
+      value={vals[k]} onChange={(e) => setVals((v) => ({ ...v, [k]: e.target.value }))} style={input} />
+  );
+  return (
+    <div style={{ ...card }}>
+      <p style={{ margin: "0 0 4px", fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600, color: C.ivory }}>Learner protection limits</p>
+      <p className="text-sm" style={{ margin: "0 0 14px", color: C.ivoryDim, lineHeight: 1.5 }}>Keeps teachers safe from repeated misuse by a learner.</p>
+      {err && <p className="text-sm" role="alert" style={{ color: C.burgundy, margin: "0 0 10px" }}>{err}</p>}
+      {msg && <p className="text-sm" style={{ color: OK_C, margin: "0 0 10px" }}>{msg}</p>}
+      {vals === null ? <p className="text-sm" style={{ color: C.ivoryDim }}>Loading…</p> : (
+        <>
+          <p style={{ margin: "0 0 6px", fontSize: 13, fontWeight: 700, color: C.ivory }}>No-show reports allowed</p>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 16 }}>
+            {field("no_show_reports_max")}<span style={{ color: C.ivoryDim, fontSize: 14 }}>per</span>{field("no_show_reports_days")}<span style={{ color: C.ivoryDim, fontSize: 14 }}>days</span>
+          </div>
+          <p style={{ margin: "0 0 6px", fontSize: 13, fontWeight: 700, color: C.ivory }}>Late cancellations / no-show reports before bookings are blocked</p>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 16 }}>
+            {field("booking_block_events")}<span style={{ color: C.ivoryDim, fontSize: 14 }}>per</span>{field("booking_block_days")}<span style={{ color: C.ivoryDim, fontSize: 14 }}>days</span>
+          </div>
+          <button disabled={busy} onClick={save} style={{ ...adminBtn(true), opacity: busy ? 0.6 : 1 }}>{busy ? "Saving…" : "Save"}</button>
+          <p className="text-sm" style={{ margin: "14px 0 0", color: C.ivoryDim }}>Between 1 and 50 events, 1 and 365 days. Recorded in the Audit log.</p>
+        </>
+      )}
+    </div>
+  );
+}
+
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ADMIN: Stage 6 (Teachers & payouts, Payments, Tax & DAC7)
@@ -18685,9 +18859,130 @@ const PAYMENT_ERRORS = {
   not_releasable: "This payout can't be released any more. It may already be paid or closed.",
   not_refundable: "This payment can't be refunded any more.",
   note_required: "Please write a short note first.",
+  outcome_required: "Choose who was right.",
+  review_not_found: "That review couldn't be found.",
+  already_resolved: "This review is already resolved.",
   not_closable: "This payment can't be closed in its current state.",
   server_error: "Something went wrong on our side. Nothing was changed. Try again in a moment.",
 };
+
+// Lesson reviews: a teacher says the learner didn't come, or contests a
+// no-show report. Artium reads both sides, then marks the review resolved
+// (the money itself is moved with the existing Refund / Release actions on the
+// payment). Hidden entirely if admin_session_reviews isn't there yet.
+const REVIEW_KIND = {
+  learner_absent: "Teacher says the learner didn't come",
+  no_show_contest: "Teacher contests a no-show report",
+  no_show_disputed: "No-show reported, but the teacher had said the learner didn't come; payout on hold",
+};
+function AdminSessionReviews({ card, onOpenPayment }) {
+  const [rows, setRows] = useState(null);
+  const [gone, setGone] = useState(false);
+  const [resolveId, setResolveId] = useState(null);
+  const [outcome, setOutcome] = useState(null);
+  const [days, setDays] = useState(null);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  React.useEffect(() => {
+    (async () => {
+      try {
+        const { data } = await supabase.from("platform_settings").select("value").eq("key", "learner_limits").maybeSingle();
+        const d = Number(data?.value?.booking_block_days);
+        if (d > 0) setDays(d);
+      } catch { /* shown as "recently" */ }
+    })();
+  }, []);
+  async function load() {
+    try {
+      const { data, error } = await supabase.rpc("admin_session_reviews", { p_status: "open" });
+      if (error || !Array.isArray(data)) { setGone(true); return; }
+      setGone(false); setRows(data);
+    } catch { setGone(true); }
+  }
+  React.useEffect(() => { load(); }, []);
+  async function resolve(id, kind) {
+    if ((kind === "no_show_contest" || kind === "no_show_disputed") && !outcome) { setMsg("Choose who was right."); return; }
+    if (!note.trim()) { setMsg(PAYMENT_ERRORS.note_required); return; }
+    setBusy(true); setMsg("");
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/admin-payment-action`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${session?.access_token}` },
+        body: JSON.stringify({ action: "resolve_review", review_id: id, note: note.trim(), ...(kind === "no_show_contest" || kind === "no_show_disputed" ? { outcome } : {}) }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) setMsg(PAYMENT_ERRORS[j?.error] || PAYMENT_ERRORS.server_error);
+      else { setMsg("Done. The review is marked resolved."); setResolveId(null); setOutcome(null); setNote(""); await load(); }
+    } catch { setMsg(PAYMENT_ERRORS.server_error); }
+    setBusy(false);
+  }
+  if (gone || rows === null) return null;
+  const when = (d) => (d ? new Date(d).toLocaleDateString("en-GB") : "—");
+  return (
+    <div style={{ ...card }}>
+      <p style={{ margin: "0 0 4px", fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600, color: C.ivory }}>Lesson reviews ({rows.length} open)</p>
+      <p className="text-sm" style={{ margin: "0 0 12px", color: C.ivoryDim }}>Open the payment to Refund or Release, then mark the review resolved.</p>
+      {msg && <p className="text-sm" style={{ color: /^Done/.test(msg) ? OK_C : C.burgundy }}>{msg}</p>}
+      {rows.length === 0 && <p className="text-sm" style={{ margin: 0, color: C.ivoryDim }}>Nothing to review.</p>}
+      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        {rows.map((r) => {
+          const id = r.id ?? r.review_id;
+          return (
+            <div key={id} style={{ padding: "10px 12px", border: `1px solid ${C.inkLine}`, borderRadius: 10, background: warm("0.03") }}>
+              <p style={{ margin: 0, fontSize: 13, fontWeight: 700, color: C.ivory }}>{REVIEW_KIND[r.kind] || r.kind}</p>
+              <p style={{ margin: "3px 0 0", fontSize: 12.5, color: C.ivoryDim, overflowWrap: "anywhere" }}>
+                {r.teacher_name || "—"} (teacher) · {r.learner_name || "—"} (learner) · Lesson {when(r.session_date)} {r.session_time || ""}
+              </p>
+              {r.message && <p style={{ margin: "6px 0 0", fontSize: 13, color: C.ivory, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{r.message}</p>}
+              {r.kind === "no_show_disputed" && (r.teacher_marked_absent_at || r.learner_reported_at) && (
+                <p style={{ margin: "6px 0 0", fontSize: 12.5, color: C.ivoryDim }}>
+                  Teacher marked absent at {parisStamp(r.teacher_marked_absent_at)} · learner reported at {parisStamp(r.learner_reported_at)} (Paris time)
+                </p>
+              )}
+              {(r.teacher_absent_marks != null || r.teacher_disputes_lost != null) && (
+                <p style={{ margin: "6px 0 0", fontSize: 12.5, color: C.ivoryDim }}>
+                  Teacher: {r.teacher_absent_marks ?? 0} absence report(s), {r.teacher_disputes_lost ?? 0} dispute(s) lost
+                </p>
+              )}
+              {(r.learner_warnings != null || r.learner_recent_events != null) && (
+                <p style={{ margin: "6px 0 0", fontSize: 12.5, color: C.ivoryDim }}>
+                  Learner: {r.learner_warnings ?? 0} warning(s), {r.learner_recent_events ?? 0} event(s) in the last {days ? `${days} days` : "recently"}
+                </p>
+              )}
+              {r.kind === "no_show_disputed" && (
+                <p style={{ margin: "6px 0 0", fontSize: 12.5, color: C.ivoryDim, lineHeight: 1.5 }}>
+                  If the teacher is right: choose "Teacher was right", then press Release payout.<br />
+                  If the learner is right: press Refund learner first, then choose "Learner was right".
+                </p>
+              )}
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+                {r.payment_id && <button onClick={() => onOpenPayment(r.payment_id)} style={adminBtn(false)}>Open payment</button>}
+                {resolveId !== id && (r.kind === "no_show_contest" || r.kind === "no_show_disputed") ? (
+                  <>
+                    <button onClick={() => { setResolveId(id); setOutcome("teacher_right"); setNote(""); setMsg(""); }} style={adminBtn(true)}>{r.kind === "no_show_disputed" ? "Teacher was right (release the payout)" : "Teacher was right (add a warning to the learner)"}</button>
+                    <button onClick={() => { setResolveId(id); setOutcome("learner_right"); setNote(""); setMsg(""); }} style={adminBtn(false)}>{r.kind === "no_show_disputed" ? "Learner was right (refund)" : "Learner was right"}</button>
+                  </>
+                ) : resolveId !== id && <button onClick={() => { setResolveId(id); setOutcome(null); setNote(""); setMsg(""); }} style={adminBtn(true)}>Mark resolved</button>}
+              </div>
+              {resolveId === id && (
+                <div style={{ marginTop: 10 }}>
+                  <p className="text-sm" style={{ margin: "0 0 6px", color: C.ivoryDim }}>Short note (required, kept in the Audit log):</p>
+                  <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} style={{ width: "100%", boxSizing: "border-box", padding: "9px 12px", borderRadius: 10, border: `1px solid ${C.inkLine}`, background: warm("0.03"), color: C.ivory, fontSize: 14, marginBottom: 8 }} />
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button disabled={busy} onClick={() => resolve(id, r.kind)} style={adminBtn(true)}>{busy ? "Saving…" : (r.kind === "no_show_contest" || r.kind === "no_show_disputed") ? (outcome === "teacher_right" ? "Confirm: teacher was right" : "Confirm: learner was right") : "Mark resolved"}</button>
+                    <button disabled={busy} onClick={() => { setResolveId(null); setOutcome(null); setNote(""); }} style={adminBtn(false)}>Cancel</button>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 function AdminPayments({ card }) {
   const monthStart = () => { const d = new Date(); return new Date(Date.UTC(d.getFullYear(), d.getMonth(), 1)).toISOString().slice(0, 10); };
@@ -18734,6 +19029,17 @@ function AdminPayments({ card }) {
   }
   React.useEffect(() => { setTotals(null); loadTotals(); /* eslint-disable-next-line */ }, [from, to]);
   React.useEffect(() => { setRows(null); setOpenId(null); loadRows(false); /* eslint-disable-next-line */ }, [filter]);
+  // "Open payment" from a lesson review: show every payment, page on until
+  // the one asked for is in the list, then open it.
+  const [wantId, setWantId] = useState(null);
+  function openPaymentById(id) { setMsg(""); setWantId(id); if (filter !== "all") { setRows(null); setFilter("all"); } }
+  React.useEffect(() => {
+    if (!wantId || rows === null || filter !== "all") return;
+    if (rows.some((r) => r.id === wantId)) { setOpenId(wantId); setWantId(null); }
+    else if (more) loadRows(true);
+    else { setWantId(null); setMsg("That payment couldn't be found."); }
+    /* eslint-disable-next-line */
+  }, [wantId, rows, filter, more]);
 
   const open = rows && openId ? rows.find((r) => r.id === openId) : null;
   const fmtDate = (d) => (d ? new Date(d).toLocaleDateString("en-GB") : "—");
@@ -18806,6 +19112,8 @@ function AdminPayments({ card }) {
           </div>
         )}
       </div>
+
+      <AdminSessionReviews card={card} onOpenPayment={openPaymentById} />
 
       {open ? (() => {
         const s = paymentState(open);
@@ -19967,17 +20275,16 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
   // Ledger view for My Planning: {lesson_session_id: payment row}. RLS
   // scopes the rows to this teacher; amounts shown are what actually moved.
   const [paymentsBySession, setPaymentsBySession] = useState({});
+  const sessionReviews = useSessionReviews();
   React.useEffect(() => {
     let live = true;
     async function load() {
       try {
         const { data } = await supabase.from("payments")
-          .select("lesson_session_id, status, gross_amount_cents, commission_cents, teacher_amount_cents, refunded_cents")
+          .select("lesson_session_id, status, created_at, gross_amount_cents, commission_cents, teacher_amount_cents, refunded_cents")
           .eq("kind", "lesson").not("lesson_session_id", "is", null);
         if (!live || !data) return;
-        const map = {};
-        data.forEach((r) => { map[r.lesson_session_id] = r; });
-        setPaymentsBySession(map);
+        setPaymentsBySession(paymentsToMap(data));
       } catch { /* defensive */ }
     }
     load();
@@ -20534,8 +20841,10 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                               </td>
                               <td style={{ padding: "9px 12px" }}>
                                 <span style={{ fontSize: 11, fontWeight: 600, color: STATUS_COLOR[sess.status] || C.ivoryDim }}>
-                                  {STATUS_LABEL[sess.status] || sess.status}
+                                  {noShowLabel(sess, sessionReviews[sess.id]) || STATUS_LABEL[sess.status] || sess.status}
                                 </span>
+                                {sess.status === "no_show" && contestWindowOpen(sess) && !(sessionReviews[sess.id] || []).length && <TeacherReportAction session={sess} mode="contest" />}
+                                {sess.status === "confirmed" && sess.paid && absentWindowOpen(sess) && <TeacherReportAction session={sess} mode="absent" />}
                               </td>
                               <td style={{ padding: "9px 12px", fontWeight: 700, color: amount === "—" ? C.ivoryDim : isRefund ? RED_C : OK_C, fontVariantNumeric: "tabular-nums" }}>
                                 {amount}
@@ -20816,6 +21125,9 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                         {cancelBusy ? "Cancelling…" : "Cancel session"}
                       </button>
                     </div>
+                  )}
+                  {isConfirmed && sel.paid && absentWindowOpen(sel) && (
+                    <TeacherReportAction session={sel} mode="absent" />
                   )}
                 </div>
               );

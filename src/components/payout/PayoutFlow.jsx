@@ -9,6 +9,7 @@ import {
   ageOn, compact, digits, maxBirthDate, needsCompanyName, normVat, statusOptions, taxPlan, tinLabel,
   validBizReg, validEmail, validFrPostcode, validName, normBizReg, validNumeroFiscal, validSiret, validTinGeneric, validVat,
 } from "./rules.js";
+import { supabase } from "../../lib/supabase.js";
 import { createEmbeddedSession, refreshStripeStatus, savePayoutProfile, startHostedOnboarding, stripeKey } from "./api.js";
 
 const EmbeddedOnboarding = React.lazy(() => import("./EmbeddedOnboarding.jsx"));
@@ -36,7 +37,7 @@ const STATUS_DESC = {
 // One plain sentence per server code. Never the server's own text.
 const SAVE_MSG = {
   not_eligible: "Payouts open once your conservatory verification is approved.",
-  where_you_work_missing: "Add where you work from in Edit profile first.",
+  where_you_work_missing: "Go back to the first step and choose where you live and work.",
   invalid_name: "Enter your name as it appears on your ID.",
   invalid_birth_date: "Enter a valid date of birth.",
   too_young: "You must be 18 or older to receive payouts.",
@@ -71,7 +72,7 @@ const ONBOARD_MSG = {
   not_eligible: "Payouts open once your conservatory verification is approved.",
   profile_incomplete: "Please finish your information first, then connect your bank.",
   country_not_enabled: "Your country isn't enabled for teacher payouts on Artium yet. Your information is saved, and we'll let you know when payouts open.",
-  where_you_work_missing: "Add where you work from in Edit profile first.",
+  where_you_work_missing: "Go back to the first step and choose where you live and work.",
   account_country_mismatch: "Your payment account was set up for another country. Please contact us at contact@art-ium.com so we can move it.",
   server_error: "We couldn't start the secure setup. Please try again.",
 };
@@ -93,10 +94,21 @@ function initialForm(profile, compliance, authEmail) {
   };
 }
 
-export default function PayoutFlow({ initialStep = 1, profile, compliance, authEmail, countries, deps, onExit, onSaved, onFinished, onEditWhere }) {
-  const { countryLabel, normalizePhone, validPhone, fontFamily, lang } = deps;
-  const est = compliance.establishment || "";
-  const taxRes = compliance.taxResidence || "";
+export default function PayoutFlow({ initialStep = 1, profile, compliance, authEmail, countries, deps, onExit, onSaved, onFinished }) {
+  const { countryLabel, normalizePhone, validPhone, fontFamily, lang, isCountryErr, dbErrMsg } = deps;
+  // Where the member lives and works: asked in step 1, saved when leaving it.
+  // The two "same as" boxes are on unless a saved value differs.
+  const [cmp, setCmp] = useState(() => ({
+    residence: compliance.residence || "",
+    establishment: compliance.establishment || "",
+    taxResidence: compliance.taxResidence || "",
+    sameEst: !compliance.establishment || compliance.establishment === compliance.residence,
+    sameTax: !compliance.taxResidence || compliance.taxResidence === compliance.residence,
+  }));
+  const est = (cmp.sameEst ? cmp.residence : cmp.establishment) || "";
+  const taxRes = (cmp.sameTax ? cmp.residence : cmp.taxResidence) || "";
+  const [placeBusy, setPlaceBusy] = useState(false);
+  const [placeMsg, setPlaceMsg] = useState("");
   const [step, setStep] = useState(initialStep);
   const [f, setF] = useState(() => initialForm(profile, compliance, authEmail));
   const [srv, setSrv] = useState({});           // field -> message from the server
@@ -135,6 +147,13 @@ export default function PayoutFlow({ initialStep = 1, profile, compliance, authE
     .filter((c) => c.teacher_registration_enabled !== false || c.iso2 === f.country)
     .map((c) => ({ iso2: c.iso2, label: countryLabel(c, lang) }))
     .sort((a, b) => a.label.localeCompare(b.label, lang)), [countries, f.country, lang]); // eslint-disable-line
+  // Teacher-filtered: closed countries are hidden unless already chosen.
+  const placeOpts = (cur) => (countries || [])
+    .filter((c) => c.teacher_registration_enabled !== false || c.iso2 === cur)
+    .map((c) => ({ iso2: c.iso2, label: countryLabel(c, lang) }))
+    .sort((a, b) => a.label.localeCompare(b.label, lang));
+  const setPlace = (patch) => { setCmp((x) => ({ ...x, ...patch })); setPlaceMsg(""); };
+  const placeOk = !!(cmp.residence && est && taxRes);
   const row = countryRow(est);
   const countryClosed = !!row && row.teacher_status !== "ENABLED";
 
@@ -177,7 +196,7 @@ export default function PayoutFlow({ initialStep = 1, profile, compliance, authE
   // A server message wins; a rule's message shows once the field was left (or
   // right away for the under-18 case, which the spec wants inline).
   const err = (k) => srv[k] || (bad[k] && (touched[k] || bad[k] === "young") && !(bad[k] === "empty" && !touched[k]) ? CLIENT_MSG[k]?.[bad[k]] : "") || "";
-  const step1Ok = !bad.first && !bad.last && !bad.dob;
+  const step1Ok = !bad.first && !bad.last && !bad.dob && placeOk && !placeBusy;
   const step3Ok = Object.keys(bad).length === 0 && f.certified && !saving;
 
   /* ---- Navigation ---- */
@@ -186,6 +205,25 @@ export default function PayoutFlow({ initialStep = 1, profile, compliance, authE
     if (phase === "finishing") return;
     if (step > 1) setStep(step - 1); else onExit();
   };
+
+  /* ---- Step 1: save where the member lives and works, then go on ---- */
+  async function leaveStep1() {
+    const same = cmp.residence === (compliance.residence || "") && est === (compliance.establishment || "") && taxRes === (compliance.taxResidence || "");
+    if (!same) {
+      setPlaceBusy(true); setPlaceMsg("");
+      const { error } = await supabase.from("teacher_compliance").upsert({
+        profile_id: deps.profileId,
+        residence_country: cmp.residence,
+        establishment_country: est,
+        tax_residence_country: taxRes,
+      }, { onConflict: "profile_id" });
+      setPlaceBusy(false);
+      if (error) { setPlaceMsg(isCountryErr && isCountryErr(error.message) ? dbErrMsg(error.message) : "We couldn't save where you live and work. Please try again."); return; }
+      onSaved && onSaved(null);
+    }
+    if (!f.country) set({ country: cmp.residence });
+    setStep(2);
+  }
 
   /* ---- Step 3: save ---- */
   async function submit() {
@@ -276,7 +314,7 @@ export default function PayoutFlow({ initialStep = 1, profile, compliance, authE
   if (step === 1) {
     return (
       <PayoutScreen {...common} step={1}
-        footer={<StickyFooter><Button disabled={!step1Ok} onClick={() => setStep(2)}>Next</Button></StickyFooter>}>
+        footer={<StickyFooter><Button disabled={!step1Ok} loading={placeBusy} onClick={leaveStep1}>Next</Button></StickyFooter>}>
         <Hero glyph={<DocGlyph />} title="Set up your payment account" subtitle="Takes about 5 minutes. You can stop and finish later." />
         <Callout>Your information is used to pay you and for the yearly tax reporting Artium must do in France (DAC7). Please make sure it's accurate.</Callout>
         <div style={{ marginTop: 8 }}>
@@ -284,8 +322,28 @@ export default function PayoutFlow({ initialStep = 1, profile, compliance, authE
             helper="As it appears on your ID. Accents are fine." />
           <TextField label="Legal last name" value={f.last} onChange={(v) => set({ last: v })} onBlur={blur("last")} error={err("last")} autoComplete="family-name" autoCapitalize="words" />
           <TextField label="Date of birth" type="date" value={f.dob} onChange={(v) => set({ dob: v })} onBlur={blur("dob")} error={err("dob")} max={maxBirthDate()} min="1900-01-01" autoComplete="bday" />
-          <ReadOnlyField label="Country of residence" value={compliance.residence ? countryName(compliance.residence) : "—"}
-            action={onEditWhere && <button type="button" className="po-link" style={{ fontSize: 13, flexShrink: 0 }} onClick={onEditWhere}>Change in Edit profile</button>} />
+          <p style={{ margin: "18px 0 0", fontSize: 13.5, lineHeight: 1.5, color: PO.textSecondary }}>Nationality doesn't matter — where you live and work does.</p>
+          <SelectField label="Country of residence" value={cmp.residence} onChange={(v) => setPlace({ residence: v })} autoComplete="country">
+            <option value="" />
+            {placeOpts(cmp.residence).map((c) => <option key={c.iso2} value={c.iso2}>{c.label}</option>)}
+          </SelectField>
+          <p style={{ margin: "16px 0 0", fontSize: 13.5, fontWeight: 600, color: PO.text }}>Country of professional establishment</p>
+          <Checkbox checked={cmp.sameEst} onChange={(v) => setPlace({ sameEst: v })}>Same as country of residence</Checkbox>
+          {!cmp.sameEst && (
+            <SelectField label="Country of professional establishment" value={cmp.establishment} onChange={(v) => setPlace({ establishment: v })}>
+              <option value="" />
+              {placeOpts(cmp.establishment).map((c) => <option key={c.iso2} value={c.iso2}>{c.label}</option>)}
+            </SelectField>
+          )}
+          <p style={{ margin: "16px 0 0", fontSize: 13.5, fontWeight: 600, color: PO.text }}>Country of tax residence</p>
+          <Checkbox checked={cmp.sameTax} onChange={(v) => setPlace({ sameTax: v })}>Same as country of residence</Checkbox>
+          {!cmp.sameTax && (
+            <SelectField label="Country of tax residence" value={cmp.taxResidence} onChange={(v) => setPlace({ taxResidence: v })}>
+              <option value="" />
+              {placeOpts(cmp.taxResidence).map((c) => <option key={c.iso2} value={c.iso2}>{c.label}</option>)}
+            </SelectField>
+          )}
+          {placeMsg && <p role="alert" style={{ margin: "10px 0 0", fontSize: 13, lineHeight: 1.4, color: PO.error }}>{placeMsg}</p>}
         </div>
         {helpSheet}
       </PayoutScreen>

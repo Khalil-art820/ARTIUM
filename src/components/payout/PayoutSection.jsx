@@ -9,7 +9,7 @@ import { fetchPayoutAccount, fetchPayoutProfile, refreshStripeStatus } from "./a
 // The body of Settings → Payment account: the entry card, the status card, and
 // the full-screen setup flow. Reads my_payout_profile() and the account row.
 
-export default function PayoutSection({ profileId, compliance, authEmail, countries, deps, onDone, onEditWhere, onProfileSaved }) {
+export default function PayoutSection({ profileId, compliance, authEmail, countries, deps, onDone, onProfileSaved }) {
   const [profile, setProfile] = useState(undefined);   // undefined = loading, null = none
   const [account, setAccount] = useState(null);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -42,15 +42,13 @@ export default function PayoutSection({ profileId, compliance, authEmail, countr
   }, [reload]);
 
   const open = (step) => { setFlowKey((k) => k + 1); setFlow({ step }); };
-  const complete = !!(compliance && compliance.loaded && compliance.residence && compliance.establishment && compliance.taxResidence && deps.validPhone(compliance.phone));
 
   if (flow) {
     return (
-      <PayoutFlow key={flowKey} initialStep={flow.step} profile={profile} compliance={compliance} authEmail={authEmail} countries={countries} deps={deps}
+      <PayoutFlow key={flowKey} initialStep={flow.step} profile={profile} compliance={compliance || {}} authEmail={authEmail} countries={countries} deps={deps}
         onExit={() => { setFlow(null); reload(); }}
         onSaved={() => { reload(); onProfileSaved && onProfileSaved(); }}
-        onFinished={async () => { await reload(); setFlow(null); }}
-        onEditWhere={onEditWhere} />
+        onFinished={async () => { await reload(); setFlow(null); }} />
     );
   }
 
@@ -61,8 +59,8 @@ export default function PayoutSection({ profileId, compliance, authEmail, countr
       <PoStyle />
       {loadFailed && <p role="alert" style={{ fontSize: 13.5, color: PO.error, margin: "0 0 12px" }}>We couldn't load your payment account. Please try again in a moment.</p>}
       {!profile || !profile.submitted_at
-        ? <EntryCard disabled={!complete} onStart={() => open(1)} />
-        : <StatusView profile={profile} account={account} compliance={compliance} countries={countries} deps={deps}
+        ? <EntryCard disabled={!compliance || !compliance.loaded} onStart={() => open(1)} />
+        : <StatusView profile={profile} account={account} compliance={compliance || {}} countries={countries} deps={deps}
             onContinue={() => open(4)} onUpdate={() => open(1)} onDone={onDone} onChanged={reload} />}
     </div>
   );

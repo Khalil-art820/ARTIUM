@@ -6,8 +6,8 @@
 // NOT legal advice: have a French avocat sign off before relying on them.
 // Placeholders in [brackets] must be completed (company registration details,
 // consumer mediator).
-export const TERMS_UPDATED = "25 October 2026";
-export const TERMS_UPDATED_FR = "25 octobre 2026";
+export const TERMS_UPDATED = "29 November 2026";
+export const TERMS_UPDATED_FR = "29 novembre 2026";
 const MAIL = "contact@art-ium.com";
 
 /* ======================================================================== */
@@ -71,7 +71,7 @@ export const TERMS_SECTIONS = [
     "You may close your account at any time, free of charge, from your profile. We may suspend or close an account as set out in section 6. Sections that by their nature should continue (including 8, 10, 12, 15 and 20) survive closure.",
   ]],
   ["15. Legal guarantee and liability", [
-    "Artium is provided free of charge to users, who in exchange provide personal data. You benefit from the legal guarantee of conformity for digital services (articles L224-25-12 and following of the French Consumer Code): if the service is not in conformity, you may ask us to bring it into conformity, and failing that obtain the other remedies provided by law. We do not otherwise guarantee that Artium will be uninterrupted or that you will find a teacher, student, engagement or connection.",
+    "Artium is free for learners and free to join. Teachers pay Artium a commission on paid lessons (article 9), and optional promotions can be bought. Users also provide personal data, as described in the Privacy Policy. You benefit from the legal guarantee of conformity for digital services (articles L224-25-12 and following of the French Consumer Code): if the service is not in conformity, you may ask us to bring it into conformity, and failing that obtain the other remedies provided by law. We do not otherwise guarantee that Artium will be uninterrupted or that you will find a teacher, student, engagement or connection.",
     "Our liability to consumers is limited to direct and foreseeable damage resulting from a breach of our own obligations (article 1231-3 of the Civil Code). For users acting as professionals, our total liability is limited to the greater of €100 or the commissions paid to Artium by that user in the 12 months before the claim, and the user agrees to compensate Artium for losses arising from their breach of these Terms. None of this limits liability that cannot legally be limited.",
   ]],
   ["16. Privacy", [
@@ -152,7 +152,7 @@ export const TERMS_SECTIONS_FR = [
     "Vous pouvez fermer votre compte à tout moment, sans frais, depuis votre profil. Nous pouvons suspendre ou fermer un compte dans les conditions prévues à l'article 6. Les stipulations qui, par nature, doivent survivre (notamment les articles 8, 10, 12, 15 et 20) demeurent applicables après la fermeture.",
   ]],
   ["15. Garantie légale et responsabilité", [
-    "Artium est fourni gratuitement aux utilisateurs, qui fournissent en contrepartie des données personnelles. Vous bénéficiez de la garantie légale de conformité des services numériques (articles L224-25-12 et suivants du Code de la consommation) : en cas de défaut de conformité, vous pouvez exiger la mise en conformité du service et, à défaut, les autres recours prévus par la loi. Nous ne garantissons pas pour le reste qu'Artium sera ininterrompu ni que vous trouverez un enseignant, un élève, un engagement ou une connexion.",
+    "Artium est gratuit pour les apprenants et l'inscription est gratuite. Les enseignants versent à Artium une commission sur les cours payants (article 9), et des promotions facultatives peuvent être achetées. Les utilisateurs fournissent également des données personnelles, comme décrit dans la Politique de confidentialité. Vous bénéficiez de la garantie légale de conformité des services numériques (articles L224-25-12 et suivants du Code de la consommation) : en cas de défaut de conformité, vous pouvez exiger la mise en conformité du service et, à défaut, les autres recours prévus par la loi. Nous ne garantissons pas pour le reste qu'Artium sera ininterrompu ni que vous trouverez un enseignant, un élève, un engagement ou une connexion.",
     "Notre responsabilité envers les consommateurs est limitée aux dommages directs et prévisibles résultant d'un manquement à nos propres obligations (article 1231-3 du Code civil). Pour les utilisateurs agissant en tant que professionnels, notre responsabilité totale est limitée au plus élevé des montants suivants : 100 € ou les commissions versées à Artium par cet utilisateur au cours des 12 mois précédant la réclamation, et l'utilisateur s'engage à indemniser Artium des préjudices résultant de son manquement aux présentes Conditions. Rien de ce qui précède ne limite une responsabilité qui ne peut légalement l'être.",
   ]],
   ["16. Données personnelles", [
@@ -176,6 +176,7 @@ export const TERMS_SECTIONS_FR = [
 /* PRIVACY POLICY — English                                                  */
 /* ======================================================================== */
 export const PRIVACY_UPDATED = "25 October 2026";
+export const PRIVACY_UPDATED_FR = "25 octobre 2026";
 export const PRIVACY_SECTIONS = [
   ["1. Who we are", [
     "Artium, a company established in France, is the data controller for personal data processed through art-ium.com and the Artium app. Contact: " + MAIL + ".",
@@ -279,6 +280,7 @@ export const PRIVACY_SECTIONS_FR = [
 /* COMMUNITY & SAFETY GUIDELINES — English                                   */
 /* ======================================================================== */
 export const SAFETY_UPDATED = "25 October 2026";
+export const SAFETY_UPDATED_FR = "25 octobre 2026";
 export const SAFETY_SECTIONS = [
   ["Our community", ["Artium connects musicians, learners and the people who hire them. It works because people are who they say they are and treat each other with respect. These guidelines are part of the Terms and apply on Artium and to any lesson, concert or meeting that comes from it."]],
   ["Be yourself", ["Use your real name and a photo of you. Don't impersonate anyone, create fake profiles, or claim studies, diplomas or skills you don't have."]],
@@ -314,6 +316,7 @@ export const SAFETY_SECTIONS_FR = [
 /* LEGAL NOTICE / MENTIONS LÉGALES (LCEN, art. 6 III)                        */
 /* ======================================================================== */
 export const LEGAL_UPDATED = "25 October 2026";
+export const LEGAL_UPDATED_FR = "25 octobre 2026";
 export const LEGAL_SECTIONS = [
   ["Publisher", [
     "Artium — [legal form, e.g. SAS] with a share capital of [amount] €, registered with the Trade and Companies Register of [city] under number [RCS number], VAT number [number]. Registered office: [address], France.",

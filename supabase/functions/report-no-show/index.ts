@@ -52,6 +52,35 @@ function parisWallClockToUtc(dateStr: string, timeStr: string): Date {
   return new Date(guess);
 }
 
+// Learner-protection limits: platform_settings row 'learner_limits', editable by
+// admins. Each value falls back to its default when missing or invalid
+// (whole number, events/reports 1..50, days 1..365). Keep identical in
+// stripe-checkout and report-no-show.
+const LEARNER_LIMIT_DEFAULTS = {
+  no_show_reports_max: 3,
+  no_show_reports_days: 90,
+  booking_block_events: 5,
+  booking_block_days: 30,
+};
+async function learnerLimits(adminClient: ReturnType<typeof createClient>) {
+  const { data } = await adminClient
+    .from("platform_settings")
+    .select("value")
+    .eq("key", "learner_limits")
+    .maybeSingle();
+  const v = (data?.value ?? {}) as Record<string, unknown>;
+  const pick = (k: keyof typeof LEARNER_LIMIT_DEFAULTS, max: number) => {
+    const n = v[k];
+    return Number.isInteger(n) && (n as number) >= 1 && (n as number) <= max ? (n as number) : LEARNER_LIMIT_DEFAULTS[k];
+  };
+  return {
+    no_show_reports_max: pick("no_show_reports_max", 50),
+    no_show_reports_days: pick("no_show_reports_days", 365),
+    booking_block_events: pick("booking_block_events", 50),
+    booking_block_days: pick("booking_block_days", 365),
+  };
+}
+
 // A learner can report a no-show only in a 7-day window that opens the
 // instant the session was due to start — before that, the lesson simply
 // hasn't happened yet; indefinitely after, the report stops being credible.
@@ -205,20 +234,22 @@ Deno.serve(async (req) => {
       return json({ error: "This session is too old to report — no-shows must be reported within 7 days." }, 400);
     }
 
-    // Abuse cap: three no-show reports in 90 days and further reports are
-    // refused (stripe-checkout also counts these toward its booking guard).
-    const ninetyDaysAgoIso = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString();
+    // Abuse cap: learner_limits.no_show_reports_max reports in
+    // no_show_reports_days (default 3 in 90) and further reports are refused
+    // (stripe-checkout also counts these toward its booking guard).
+    const limits = await learnerLimits(adminClient);
+    const reportsSinceIso = new Date(Date.now() - limits.no_show_reports_days * 24 * 60 * 60 * 1000).toISOString();
     const { count: recentReports } = await adminClient
       .from("cancellation_events")
       .select("id", { count: "exact", head: true })
       .eq("learner_id", user.id)
       .eq("kind", "no_show_report")
-      .gte("created_at", ninetyDaysAgoIso);
-    if ((recentReports ?? 0) >= 3) return json({ error: "booking_restricted" }, 403);
+      .gte("created_at", reportsSinceIso);
+    if ((recentReports ?? 0) >= limits.no_show_reports_max) return json({ error: "booking_restricted" }, 403);
 
     const { data: payment, error: paymentError } = await adminClient
       .from("payments")
-      .select("id, status, payment_intent_id, gross_amount_cents, refunded_cents, teacher_account_id")
+      .select("id, status, payment_intent_id, gross_amount_cents, refunded_cents, teacher_account_id, transfer_status")
       .eq("lesson_session_id", sessionId)
       .eq("kind", "lesson")
       // Only the live charge: a stale pending/expired/failed checkout row
@@ -244,6 +275,59 @@ Deno.serve(async (req) => {
     const charge = intent.latest_charge as Stripe.Charge | null;
     const paidAtMs = (charge?.created ?? intent.created) * 1000;
     if (paidAtMs >= sessionInstantUtc.getTime()) return json({ error: "not_eligible_no_show" }, 409);
+
+    // The teacher already said the learner didn't come (teacher_mark_learner_absent):
+    // two opposite accounts, so no automatic refund. The report is recorded as
+    // usual, the payment is held and Artium decides (Admin > session reviews,
+    // then the usual Refund / Release actions). If the teacher was already paid,
+    // nothing is reversed here.
+    const { data: absentReview, error: absentError } = await adminClient
+      .from("session_reviews")
+      .select("id")
+      .eq("lesson_session_id", sessionId)
+      .eq("kind", "learner_absent")
+      .maybeSingle();
+    if (absentError) throw new Error("review lookup failed");
+    if (absentReview) {
+      // Review first: if it can't be saved nothing else changes. The learner's
+      // 'no_show_report' strike is NOT recorded here; resolve_session_review adds
+      // it only if an admin decides the teacher was right.
+      const { error: disputeInsertError } = await adminClient.from("session_reviews").insert({
+        lesson_session_id: sessionId,
+        kind: "no_show_disputed",
+        opened_by: user.id,
+      });
+      if (disputeInsertError) {
+        console.error("report-no-show: dispute review not saved for session", sessionId, disputeInsertError.message);
+        return json({ error: "server_error", message: "Something went wrong. Please try again." }, 500);
+      }
+      const heldAt = new Date().toISOString();
+      // The teacher's share was already sent: nothing is held or reversed here,
+      // the admin decides (Refund reverses the transfer through the webhook).
+      const payoutAlreadySent = ["transferred", "partially_reversed"].includes(payment.transfer_status);
+      // A transfer being sent right now is left alone too.
+      const { error: holdError } = await adminClient
+        .from("payments")
+        .update({ transfer_status: "held", last_transfer_error: "no_show_disputed", updated_at: heldAt })
+        .eq("id", payment.id)
+        .in("transfer_status", ["none", "scheduled", "held", "failed"]);
+      if (holdError) console.error("report-no-show: payment hold failed for session", sessionId, holdError.message);
+      const { data: movedSession, error: sessionUpdateError } = await adminClient
+        .from("lesson_sessions")
+        .update({ status: "no_show", updated_at: heldAt })
+        .eq("id", sessionId)
+        .eq("status", "confirmed")
+        .select("id");
+      if (sessionUpdateError || !movedSession || movedSession.length === 0) {
+        console.error("report-no-show: session not moved to no_show", sessionId, sessionUpdateError?.message ?? "no row");
+      }
+      await adminClient.from("direct_messages").insert({
+        sender_id: user.id,
+        recipient_id: lessonSession.teacher_id,
+        body: `The learner reported that the ${lessonSession.session_date} session didn't take place, but you said the learner didn't come. The payment is on hold while the Artium team reviews it; you don't need to do anything.`,
+      });
+      return json({ status: "under_review", payout_already_sent: payoutAlreadySent });
+    }
 
     // Always a full refund — no tier math, unlike a learner-initiated
     // cancellation. The teacher didn't show, so there is no fee to keep.

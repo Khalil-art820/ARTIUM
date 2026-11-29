@@ -23,10 +23,23 @@
 //   close_no_payout  held -> not_applicable: the admin decides to neither pay
 //                    nor refund (rare, e.g. a fraud review). Needs note (1..200
 //                    characters), stored in the audit entry.
+//   resolve_review   POST { action: 'resolve_review', review_id, note, outcome? } (no payment_id).
+//                    note 1..500 characters. outcome 'teacher_right' | 'learner_right'
+//                    is REQUIRED for kinds no_show_contest and no_show_disputed
+//                    (else outcome_required, 400); optional for learner_absent.
+//                    Audit 'session_review.resolve' (entity 'session_reviews') is
+//                    written first, then the SQL function resolve_session_review does
+//                    everything in one transaction: claim and resolve the review and,
+//                    on teacher_right, add the learner's strike ('contest_upheld' for
+//                    a contest, 'no_show_report' for a disputed no-show). No money
+//                    moves: use Refund / Release. Releasing a disputed no-show
+//                    needs outcome teacher_right. Errors: review_not_found (404),
+//                    already_resolved (409), note_required, outcome_required (400).
 //
 // Response: 200 { ok: true, action, payment_id } (refund adds amount_cents).
 // Errors: { error: <code> } with codes forbidden (403), not_found (404),
 // invalid_action, not_releasable, not_refundable, not_closable, note_required (400 / 409),
+// review_not_found (404), already_resolved (409) for resolve_review,
 // server_error (500). Never Stripe's own text.
 //
 // Audit (entity 'payments', entity id = payment id, changes.by = the admin's
@@ -55,7 +68,7 @@ function json(body: unknown, status = 200) {
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const ACTIONS = ["release", "refund", "close_no_payout"];
+const ACTIONS = ["release", "refund", "close_no_payout", "resolve_review"];
 const SETTLED = ["paid", "partially_refunded"];
 
 Deno.serve(async (req) => {
@@ -93,6 +106,48 @@ Deno.serve(async (req) => {
     const action = body?.action;
     const paymentId = body?.payment_id;
     if (typeof action !== "string" || !ACTIONS.includes(action)) return json({ error: "invalid_action" }, 400);
+
+    if (action === "resolve_review") {
+      const reviewId = body?.review_id;
+      if (typeof reviewId !== "string" || !UUID_RE.test(reviewId)) return json({ error: "review_not_found" }, 404);
+      const reviewNote = typeof body.note === "string" ? body.note.trim() : "";
+      if (reviewNote.length < 1 || reviewNote.length > 500) return json({ error: "note_required" }, 400);
+      const outcome = body.outcome === "teacher_right" || body.outcome === "learner_right" ? body.outcome : null;
+      const { data: review, error: reviewReadError } = await adminClient
+        .from("session_reviews").select("id, kind, status, lesson_session_id").eq("id", reviewId).maybeSingle();
+      if (reviewReadError) throw new Error("review read failed");
+      if (!review) return json({ error: "review_not_found" }, 404);
+      if (review.status !== "open") return json({ error: "already_resolved" }, 409);
+      // A contest or a disputed no-show is decided one way or the other.
+      if ((review.kind === "no_show_contest" || review.kind === "no_show_disputed") && !outcome) {
+        return json({ error: "outcome_required" }, 400);
+      }
+      const { error: reviewAuditError } = await adminClient.rpc("write_audit_log", {
+        p_action: "session_review.resolve",
+        p_entity: "session_reviews",
+        p_entity_id: review.id,
+        p_changes: { by: user.id, kind: review.kind, lesson_session_id: review.lesson_session_id, outcome, note: reviewNote },
+      });
+      if (reviewAuditError) {
+        console.error("admin-payment-action audit failed", "session_review.resolve");
+        throw new Error("audit write failed");
+      }
+      // One transaction in SQL: claim the review, resolve it and, if the teacher
+      // was right, add the learner's strike / warning (see resolve_session_review).
+      const { error: resolveError } = await adminClient.rpc("resolve_session_review", {
+        p_review: review.id, p_outcome: outcome, p_note: reviewNote, p_admin: user.id,
+      });
+      if (resolveError) {
+        const msg = resolveError.message ?? "";
+        if (msg.includes("already_resolved")) return json({ error: "already_resolved" }, 409);
+        if (msg.includes("review_not_found")) return json({ error: "review_not_found" }, 404);
+        if (msg.includes("outcome_required")) return json({ error: "outcome_required" }, 400);
+        if (msg.includes("note_required")) return json({ error: "note_required" }, 400);
+        throw new Error("review resolve failed");
+      }
+      return json({ ok: true, action, review_id: review.id, outcome });
+    }
+
     if (typeof paymentId !== "string" || !UUID_RE.test(paymentId)) return json({ error: "not_found" }, 404);
 
     const { data: p, error: readError } = await adminClient

@@ -364,7 +364,18 @@ async function processOne(p: Payment): Promise<Outcome> {
     if (lessonError) return await release(p, new Date(Date.now() + 5 * 60 * 1000));
     if (!lesson) return await hold(p, "no_session");
 
-    if (lesson.status === "no_show") return await hold(p, "session_no_show");
+    // A no-show the teacher disputed, which an admin resolved in the teacher's
+    // favour (then pressed Release), is paid like a confirmed lesson; any other
+    // no_show stays held.
+    let disputeWon = false;
+    if (lesson.status === "no_show") {
+      const { data: won, error: wonError } = await adminClient.from("session_reviews")
+        .select("id").eq("lesson_session_id", p.lesson_session_id)
+        .eq("kind", "no_show_disputed").eq("status", "resolved").eq("outcome", "teacher_right").maybeSingle();
+      if (wonError) return await release(p, new Date(Date.now() + 5 * 60 * 1000));
+      if (!won) return await hold(p, "session_no_show");
+      disputeWon = true;
+    }
     if (lesson.status === "cancelled") {
       // Only a learner's late cancellation leaves money that is the teacher's.
       const { count, error: eventError } = await adminClient
@@ -374,7 +385,7 @@ async function processOne(p: Payment): Promise<Outcome> {
         .eq("kind", "late_cancel");
       if (eventError) return await release(p, new Date(Date.now() + 5 * 60 * 1000));
       if (!count) return await hold(p, "session_cancelled");
-    } else if (lesson.status !== "confirmed") {
+    } else if (lesson.status !== "confirmed" && !disputeWon) {
       // A paid session being rescheduled (proposal pending): wait an hour, but
       // not forever. More than 7 days past the ORIGINAL start (frozen at
       // payment) it needs an admin; it is never paid automatically.

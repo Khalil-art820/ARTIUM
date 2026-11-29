@@ -75,6 +75,35 @@ function parisWallClockToUtc(dateStr: string, timeStr: string): Date {
 // A lesson can only be bought while it is still at least this far away.
 const MIN_LEAD_MS = 15 * 60 * 1000;
 
+// Learner-protection limits: platform_settings row 'learner_limits', editable by
+// admins. Each value falls back to its default when missing or invalid
+// (whole number, events/reports 1..50, days 1..365). Keep identical in
+// stripe-checkout and report-no-show.
+const LEARNER_LIMIT_DEFAULTS = {
+  no_show_reports_max: 3,
+  no_show_reports_days: 90,
+  booking_block_events: 5,
+  booking_block_days: 30,
+};
+async function learnerLimits(adminClient: ReturnType<typeof createClient>) {
+  const { data } = await adminClient
+    .from("platform_settings")
+    .select("value")
+    .eq("key", "learner_limits")
+    .maybeSingle();
+  const v = (data?.value ?? {}) as Record<string, unknown>;
+  const pick = (k: keyof typeof LEARNER_LIMIT_DEFAULTS, max: number) => {
+    const n = v[k];
+    return Number.isInteger(n) && (n as number) >= 1 && (n as number) <= max ? (n as number) : LEARNER_LIMIT_DEFAULTS[k];
+  };
+  return {
+    no_show_reports_max: pick("no_show_reports_max", 50),
+    no_show_reports_days: pick("no_show_reports_days", 365),
+    booking_block_events: pick("booking_block_events", 50),
+    booking_block_days: pick("booking_block_days", 365),
+  };
+}
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 async function commissionRateFor(adminClient: ReturnType<typeof createClient>, teacherId: string | null, category: string) {
@@ -162,6 +191,8 @@ Deno.serve(async (req) => {
     let teacherProfileId: string | null = null;
     let teacherAccountId: string | null = null;
     let sessionStartMs: number | null = null;
+    // Late-cancellation fee fixed at booking (lesson payments only).
+    let lateFeePct: number | null = null;
     let productName: string;
 
     if (kind === "lesson") {
@@ -171,18 +202,22 @@ Deno.serve(async (req) => {
 
       // Abuse guard: repeated late cancellations (12–24h or <12h before a
       // paid session — see cancel-session) log a 'late_cancel' row in
-      // cancellation_events. Five or more in the trailing 30 days
-      // temporarily restricts this account from booking a new paid lesson.
-      // cancel-session's response separately surfaces a heads-up warning to
-      // the learner once their count reaches 3, well before this refusal.
-      const thirtyDaysAgoIso = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+      // cancellation_events, no-show reports log 'no_show_report', and an upheld
+      // teacher contest logs 'contest_upheld' (a warning). At
+      // learner_limits.booking_block_events or more in the trailing
+      // booking_block_days (default 5 in 30) this account is temporarily
+      // restricted from booking a new paid lesson. cancel-session's response
+      // separately surfaces a heads-up warning to the learner once their count
+      // reaches 3, well before this refusal.
+      const limits = await learnerLimits(adminClient);
+      const windowStartIso = new Date(Date.now() - limits.booking_block_days * 24 * 60 * 60 * 1000).toISOString();
       const { count: lateCancelCount } = await adminClient
         .from("cancellation_events")
         .select("id", { count: "exact", head: true })
         .eq("learner_id", user.id)
-        .in("kind", ["late_cancel", "no_show_report"])
-        .gte("created_at", thirtyDaysAgoIso);
-      if ((lateCancelCount ?? 0) >= 5) {
+        .in("kind", ["late_cancel", "no_show_report", "contest_upheld"])
+        .gte("created_at", windowStartIso);
+      if ((lateCancelCount ?? 0) >= limits.booking_block_events) {
         return new Response(JSON.stringify({ error: "booking_restricted" }), { status: 403, headers: { ...CORS, "Content-Type": "application/json" } });
       }
 
@@ -348,6 +383,20 @@ Deno.serve(async (req) => {
           .in("status", ["pending", "failed"]);
       }
 
+      // The fee the learner agrees to is the teacher's rule AT BOOKING; it is
+      // stored on the payment row and cancel-session uses that, not the rule
+      // as it stands at cancellation time. No rules row = the default, 50.
+      const { data: feeRule, error: feeRuleError } = await adminClient
+        .from("teacher_rules")
+        .select("late_fee_pct")
+        .eq("profile_id", teacherId)
+        .maybeSingle();
+      if (feeRuleError) {
+        console.error("stripe-checkout late fee lookup failed");
+        return new Response(JSON.stringify({ error: "server_error" }), { status: 500, headers: { ...CORS, "Content-Type": "application/json" } });
+      }
+      lateFeePct = feeRule?.late_fee_pct ?? 50;
+
       grossCents = Math.round(price * 100);
       const rate = await commissionRateFor(adminClient, teacherId, "lesson");
       commissionCents = Math.round(grossCents * rate);
@@ -410,6 +459,7 @@ Deno.serve(async (req) => {
         commission_cents: commissionCents,
         teacher_amount_cents: teacherAmountCents,
         lesson_session_id: kind === "lesson" ? sessionId : null,
+        late_fee_pct: kind === "lesson" ? lateFeePct : null,
         status: "pending",
       })
       .select()

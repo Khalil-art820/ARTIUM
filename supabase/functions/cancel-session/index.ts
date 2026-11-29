@@ -12,6 +12,35 @@ const CORS = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
+// Learner-protection limits: platform_settings row 'learner_limits', editable by
+// admins. Each value falls back to its default when missing or invalid
+// (whole number, events/reports 1..50, days 1..365). Keep identical in
+// stripe-checkout and report-no-show.
+const LEARNER_LIMIT_DEFAULTS = {
+  no_show_reports_max: 3,
+  no_show_reports_days: 90,
+  booking_block_events: 5,
+  booking_block_days: 30,
+};
+async function learnerLimits(adminClient: ReturnType<typeof createClient>) {
+  const { data } = await adminClient
+    .from("platform_settings")
+    .select("value")
+    .eq("key", "learner_limits")
+    .maybeSingle();
+  const v = (data?.value ?? {}) as Record<string, unknown>;
+  const pick = (k: keyof typeof LEARNER_LIMIT_DEFAULTS, max: number) => {
+    const n = v[k];
+    return Number.isInteger(n) && (n as number) >= 1 && (n as number) <= max ? (n as number) : LEARNER_LIMIT_DEFAULTS[k];
+  };
+  return {
+    no_show_reports_max: pick("no_show_reports_max", 50),
+    no_show_reports_days: pick("no_show_reports_days", 365),
+    booking_block_events: pick("booking_block_events", 50),
+    booking_block_days: pick("booking_block_days", 365),
+  };
+}
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function json(body: unknown, status = 200) {
@@ -199,7 +228,7 @@ Deno.serve(async (req) => {
 
     const { data: payment, error: paymentError } = await adminClient
       .from("payments")
-      .select("id, status, payment_intent_id, gross_amount_cents, commission_cents, teacher_amount_cents, refunded_cents, teacher_account_id")
+      .select("id, status, payment_intent_id, gross_amount_cents, commission_cents, teacher_amount_cents, refunded_cents, teacher_account_id, late_fee_pct")
       .eq("lesson_session_id", sessionId)
       .eq("kind", "lesson")
       // Only the live charge: a stale pending/expired/failed checkout row
@@ -216,16 +245,23 @@ Deno.serve(async (req) => {
       return json({ error: "No payment intent on record for this session." }, 400);
     }
 
-    // late_fee_pct is the only teacher-editable knob left in this table —
+    // The fee was fixed on the payment when the learner booked
+    // (payments.late_fee_pct). Payments made before that column existed have
+    // NULL and fall back to the teacher's current rule, as before.
     // cancel_lock_hours and modify_lock_hours still exist as columns but are
     // no longer read here; the ladder's boundaries are platform-fixed (see
     // CANCEL_FULL_H / CANCEL_ZERO_H just below).
-    const { data: rules } = await adminClient
-      .from("teacher_rules")
-      .select("late_fee_pct")
-      .eq("profile_id", lessonSession.teacher_id)
-      .maybeSingle();
-    const lateFeePct = rules?.late_fee_pct ?? 50;
+    let lateFeePct: number;
+    if (payment.late_fee_pct !== null && payment.late_fee_pct !== undefined) {
+      lateFeePct = payment.late_fee_pct;
+    } else {
+      const { data: rules } = await adminClient
+        .from("teacher_rules")
+        .select("late_fee_pct")
+        .eq("profile_id", lessonSession.teacher_id)
+        .maybeSingle();
+      lateFeePct = rules?.late_fee_pct ?? 50;
+    }
 
     // Platform-fixed three-tier cancellation ladder (mirrors CANCEL_FULL_H /
     // CANCEL_ZERO_H in src/App.jsx — keep the two in sync by hand, there's
@@ -340,13 +376,21 @@ Deno.serve(async (req) => {
     // frontend can show a heads-up warning before the count reaches the
     // threshold stripe-checkout actually enforces (see there).
     let lateCancelCount: number | undefined;
+    let bookingBlockEvents: number | undefined;
+    let bookingBlockDays: number | undefined;
     if (isLearner) {
-      const thirtyDaysAgoIso = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+      // Window and block threshold come from learner_limits (defaults 30 days /
+      // 5 events), the same values stripe-checkout enforces.
+      const limits = await learnerLimits(adminClient);
+      bookingBlockEvents = limits.booking_block_events;
+      bookingBlockDays = limits.booking_block_days;
+      const thirtyDaysAgoIso = new Date(Date.now() - limits.booking_block_days * 24 * 60 * 60 * 1000).toISOString();
       const { count } = await adminClient
         .from("cancellation_events")
         .select("id", { count: "exact", head: true })
         .eq("learner_id", user.id)
-        .eq("kind", "late_cancel")
+        // Same kinds as stripe-checkout's booking block.
+        .in("kind", ["late_cancel", "no_show_report", "contest_upheld"])
         .gte("created_at", thirtyDaysAgoIso);
       lateCancelCount = count ?? 0;
     }
@@ -374,6 +418,8 @@ Deno.serve(async (req) => {
       refundedCents: refundCents,
       status: refundCents === 0 ? "paid" : fullyRefunded ? "refunded" : "partially_refunded",
       lateCancelCount,
+      bookingBlockEvents,
+      bookingBlockDays,
     });
   } catch (err) {
     // Never hand Stripe / Postgres text to the client.
