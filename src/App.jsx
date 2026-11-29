@@ -18097,6 +18097,14 @@ function AdminCountries({ card }) {
   );
 }
 
+// The 33 countries Stripe documents for payouts from a French platform (EU27,
+// Liechtenstein, Norway, UK, Switzerland, Canada, US). Reference only, for
+// the admin warning: the admin's "Payouts allowed" switch is what counts.
+const STRIPE_PAYOUT_COUNTRIES = new Set([
+  "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "HU", "IE",
+  "IT", "LV", "LT", "LU", "MT", "NL", "PL", "PT", "RO", "SK", "SI", "ES", "SE",
+  "LI", "NO", "GB", "CH", "CA", "US",
+]);
 function CountryEditor({ row, chip, onClose, onSaved }) {
   const [d, setD] = useState({});           // changed fields only
   const [busy, setBusy] = useState(false);
@@ -18111,7 +18119,11 @@ function CountryEditor({ row, chip, onClose, onSaved }) {
   const ls = v("learner_status"), ts = v("teacher_status");
   // Mirrors the trigger, for display only.
   const learnerReg = ls !== "DISABLED", learnerPay = ls === "ENABLED";
-  const paid = ts === "ENABLED";
+  // Paid lessons need the country enabled for teachers AND payouts allowed
+  // (the trigger derives it the same way, 20261201000000).
+  const payoutsAllowed = !!v("stripe_connect_supported");
+  const paid = ts === "ENABLED" && payoutsAllowed;
+  const outsideStripe = payoutsAllowed && !STRIPE_PAYOUT_COUNTRIES.has(row.iso2);
   // The trigger turns registration on when a DISABLED country is re-opened
   // (unless the admin sets it in the same save).
   const reopening = row.teacher_status === "DISABLED" && ts !== "DISABLED" && !("teacher_registration_enabled" in d);
@@ -18133,7 +18145,11 @@ function CountryEditor({ row, chip, onClose, onSaved }) {
     if (curBad) return;
     const stripeSt = v("stripe_approval_status");
     if ("teacher_status" in d && d.teacher_status === "ENABLED" &&
-      !window.confirm(`Teachers in ${row.name} will be able to take paid lessons once Stripe confirms. Did you verify this country in the Stripe Dashboard?` + (stripeSt !== "confirmed" ? `\n\nStripe approval is still marked '${stripeSt}'.` : ""))) return;
+      !window.confirm(`Teachers in ${row.name} will be able to take paid lessons once Stripe confirms. Did you verify this country in the Stripe Dashboard?` +
+        (stripeSt !== "confirmed" ? `\n\nStripe approval is still marked '${stripeSt}'.` : "") +
+        (!payoutsAllowed ? `\n\n"Payouts allowed" is off, so paid lessons stay off until you tick it.` : ""))) return;
+    if (d.stripe_connect_supported === true && !STRIPE_PAYOUT_COUNTRIES.has(row.iso2) &&
+      !window.confirm(`Stripe doesn't list ${row.name} among the countries a French platform can pay out to. Teacher payout accounts there will probably be refused by Stripe. Allow payouts anyway?`)) return;
     setBusy(true); setMsg(null);
     const { error } = await supabase.from("countries").update(d).eq("iso2", row.iso2);
     if (error) { setBusy(false); setMsg({ bad: true, text: error.message }); return; }
@@ -18162,10 +18178,15 @@ function CountryEditor({ row, chip, onClose, onSaved }) {
         {TEACHER_STATUSES.map((s) => <option key={s} value={s}>{statusLabel(s)}</option>)}
       </select>
       {toggle("teacher_registration_enabled", "Teacher registration open", ts === "DISABLED")}
-      <div style={{ marginTop: 8, fontSize: 12.5, color: C.ivoryDim }}>Paid lessons {ro(paid)} <span style={{ fontStyle: "italic" }}>derived from status</span></div>
+      <div style={{ marginTop: 8, fontSize: 12.5, color: C.ivoryDim }}>Paid lessons {ro(paid)} <span style={{ fontStyle: "italic" }}>on when teachers are Enabled and payouts are allowed</span></div>
 
       <span style={lab}>Stripe</span>
-      {toggle("stripe_connect_supported", "Stripe Connect supported")}
+      {toggle("stripe_connect_supported", "Payouts allowed: teachers here can get a Stripe payout account")}
+      {outsideStripe && (
+        <p style={{ margin: "6px 0 0", fontSize: 12, lineHeight: 1.5, color: C.burgundy }}>
+          Stripe doesn't list this country among those a French platform can pay out to (EU, Liechtenstein, Norway, UK, Switzerland, Canada, US). Payout accounts here will probably be refused.
+        </p>
+      )}
       <span style={lab}>Approval status</span>
       <select style={inp} value={v("stripe_approval_status") || ""} onChange={(e) => set("stripe_approval_status", e.target.value)}>
         {STRIPE_APPROVALS.map((s) => <option key={s} value={s}>{statusLabel(s)}</option>)}

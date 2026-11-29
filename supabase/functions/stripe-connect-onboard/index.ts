@@ -33,15 +33,11 @@ function isAllowedUrl(url: string) {
   }
 }
 
-// Establishment countries where Stripe supports cross-border payouts for this
-// flow: EU27 plus LI, NO, GB, CH, CA, US (the EEA, UK, US, Canada and
-// Switzerland). Iceland is in the EEA but Stripe isn't available there, so it
-// is left out (owner decision 2026-11-29).
-const PAYOUT_COUNTRIES = new Set([
-  "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "HU", "IE",
-  "IT", "LV", "LT", "LU", "MT", "NL", "PL", "PT", "RO", "SK", "SI", "ES", "SE",
-  "LI", "NO", "GB", "CH", "CA", "US",
-]);
+// Which establishment countries can get a payout account is the admin's call
+// (Admin -> Countries: teachers ENABLED + "Payouts allowed"), read below as
+// countries.teacher_paid_lessons_enabled. Stripe documents payouts from a
+// French platform for 33 countries (EU27, LI, NO, GB, CH, CA, US); the admin
+// page warns before allowing any other, and Stripe refuses what it can't do.
 
 // individual and sole_trader are both a natural person to Stripe.
 function businessTypeFor(legalStatus: string): "individual" | "company" | "non_profit" {
@@ -181,14 +177,16 @@ Deno.serve(async (req) => {
     // still get a link so French accounts keep working (M2 below still holds).
     if (embedded || !existing?.stripe_account_id) {
       if (!establishment) return fail("where_you_work_missing", 409);
-      // The allowlist is the server's own: even if the countries table says
-      // ENABLED, a country Stripe can't pay out to cross-border is refused.
-      const { data: country } = await adminClient
+      // The admin decides (Admin -> Countries): teachers ENABLED and
+      // "Payouts allowed" both on, derived into teacher_paid_lessons_enabled
+      // (20261201000000). A read error fails closed.
+      const { data: country, error: countryError } = await adminClient
         .from("countries")
-        .select("teacher_status")
+        .select("teacher_paid_lessons_enabled")
         .eq("iso2", establishment)
         .maybeSingle();
-      if (country?.teacher_status !== "ENABLED" || !PAYOUT_COUNTRIES.has(establishment)) {
+      if (countryError) return fail("server_error", 500);
+      if (country?.teacher_paid_lessons_enabled !== true) {
         return fail("country_not_enabled", 409);
       }
     }
