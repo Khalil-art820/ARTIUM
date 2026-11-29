@@ -18026,12 +18026,43 @@ function AdminCountries({ card }) {
   const [filter, setFilter] = useState("all");
   const [openIso, setOpenIso] = useState(null);
 
+  // Which countries Stripe lets a French platform pay out to comes from
+  // Stripe's API (sync-stripe-countries: nightly, or on demand below).
+  const [sync, setSync] = useState(null);
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [syncMsg, setSyncMsg] = useState(null);
+
   async function load() {
     const { data, error } = await supabase.from("countries").select("*").order("name");
     if (error) { setErr(error.message); setRows([]); return; }
     setErr(""); setRows(data || []);
+    const { data: s } = await supabase.from("platform_settings").select("value").eq("key", "stripe_countries_sync").maybeSingle();
+    setSync(s?.value || null);
   }
   React.useEffect(() => { load(); }, []);
+
+  async function syncNow() {
+    setSyncBusy(true); setSyncMsg(null);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) throw new Error("Please sign in again.");
+      const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/sync-stripe-countries`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${session.access_token}` },
+        body: "{}",
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error("The sync couldn't run. Please try again.");
+      const changes = [...(j.added || []).map((c) => `+${c}`), ...(j.removed || []).map((c) => `−${c}`)];
+      setSyncMsg(j.status === "ok"
+        ? { bad: false, text: `Synced with Stripe: ${j.count} countries${changes.length ? ` (${changes.join(", ")})` : ", no change"}.` }
+        : { bad: true, text: "Stripe's answer looked wrong, so nothing was changed. See the Audit log." });
+      await load();
+    } catch (e) {
+      setSyncMsg({ bad: true, text: e.message });
+    }
+    setSyncBusy(false);
+  }
 
   const chipC = (v) => v === "ENABLED" ? OK_C : v === "DISABLED" ? C.burgundy : (MODERN ? AMBER_D : C.brassLabel);
   const chip = (label, v) => (
@@ -18057,6 +18088,19 @@ function AdminCountries({ card }) {
       <p className="text-sm" style={{ margin: "0 0 14px", color: C.ivoryDim, lineHeight: 1.5 }}>
         Where learners can register and pay, and where teachers can take paid lessons.
       </p>
+      <div style={{ margin: "0 0 14px", padding: "10px 12px", borderRadius: 10, border: `1px solid ${C.inkLine}`, background: warm("0.04"), display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
+        <p style={{ margin: 0, flex: "1 1 220px", fontSize: 12.5, lineHeight: 1.5, color: C.ivoryDim }}>
+          Countries where teachers can be paid come from Stripe's list for French platforms, checked every night.{" "}
+          {sync?.synced_at
+            ? <>Last check: <b style={{ color: C.ivory }}>{new Date(sync.synced_at).toLocaleString()}</b>, {sync.count} countries{sync.status !== "ok" ? " (last answer looked wrong; nothing was changed)" : ""}.</>
+            : <>Not checked yet.</>}
+        </p>
+        <button type="button" onClick={syncNow} disabled={syncBusy}
+          style={{ fontSize: 12.5, fontWeight: 700, padding: "7px 13px", borderRadius: 999, border: `1px solid ${C.inkLine}`, background: "transparent", color: C.ivory, cursor: syncBusy ? "wait" : "pointer" }}>
+          {syncBusy ? "Checking…" : "Sync with Stripe now"}
+        </button>
+        {syncMsg && <p style={{ margin: 0, flexBasis: "100%", fontSize: 12, color: syncMsg.bad ? C.burgundy : OK_C }}>{syncMsg.text}</p>}
+      </div>
       {open ? (
         <CountryEditor key={open.iso2} row={open} chip={chip} onClose={() => setOpenIso(null)} onSaved={(r) => setRows((all) => all.map((x) => (x.iso2 === r.iso2 ? r : x)))} />
       ) : (
@@ -18097,14 +18141,6 @@ function AdminCountries({ card }) {
   );
 }
 
-// The 33 countries Stripe documents for payouts from a French platform (EU27,
-// Liechtenstein, Norway, UK, Switzerland, Canada, US). Reference only, for
-// the admin warning: the admin's "Payouts allowed" switch is what counts.
-const STRIPE_PAYOUT_COUNTRIES = new Set([
-  "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "HU", "IE",
-  "IT", "LV", "LT", "LU", "MT", "NL", "PL", "PT", "RO", "SK", "SI", "ES", "SE",
-  "LI", "NO", "GB", "CH", "CA", "US",
-]);
 function CountryEditor({ row, chip, onClose, onSaved }) {
   const [d, setD] = useState({});           // changed fields only
   const [busy, setBusy] = useState(false);
@@ -18119,11 +18155,11 @@ function CountryEditor({ row, chip, onClose, onSaved }) {
   const ls = v("learner_status"), ts = v("teacher_status");
   // Mirrors the trigger, for display only.
   const learnerReg = ls !== "DISABLED", learnerPay = ls === "ENABLED";
-  // Paid lessons need the country enabled for teachers AND payouts allowed
-  // (the trigger derives it the same way, 20261201000000).
-  const payoutsAllowed = !!v("stripe_connect_supported");
+  // Paid lessons need the country enabled for teachers AND Stripe listing it
+  // for payouts from a French platform (synced from Stripe's API; the
+  // trigger derives it the same way, 20261201000000).
+  const payoutsAllowed = !!row.stripe_connect_supported;
   const paid = ts === "ENABLED" && payoutsAllowed;
-  const outsideStripe = payoutsAllowed && !STRIPE_PAYOUT_COUNTRIES.has(row.iso2);
   // The trigger turns registration on when a DISABLED country is re-opened
   // (unless the admin sets it in the same save).
   const reopening = row.teacher_status === "DISABLED" && ts !== "DISABLED" && !("teacher_registration_enabled" in d);
@@ -18147,9 +18183,7 @@ function CountryEditor({ row, chip, onClose, onSaved }) {
     if ("teacher_status" in d && d.teacher_status === "ENABLED" &&
       !window.confirm(`Teachers in ${row.name} will be able to take paid lessons once Stripe confirms. Did you verify this country in the Stripe Dashboard?` +
         (stripeSt !== "confirmed" ? `\n\nStripe approval is still marked '${stripeSt}'.` : "") +
-        (!payoutsAllowed ? `\n\n"Payouts allowed" is off, so paid lessons stay off until you tick it.` : ""))) return;
-    if (d.stripe_connect_supported === true && !STRIPE_PAYOUT_COUNTRIES.has(row.iso2) &&
-      !window.confirm(`Stripe doesn't list ${row.name} among the countries a French platform can pay out to. Teacher payout accounts there will probably be refused by Stripe. Allow payouts anyway?`)) return;
+        (!payoutsAllowed ? `\n\nStripe doesn't currently let a French platform pay teachers in ${row.name}, so paid lessons stay off until Stripe adds it.` : ""))) return;
     setBusy(true); setMsg(null);
     const { error } = await supabase.from("countries").update(d).eq("iso2", row.iso2);
     if (error) { setBusy(false); setMsg({ bad: true, text: error.message }); return; }
@@ -18178,15 +18212,11 @@ function CountryEditor({ row, chip, onClose, onSaved }) {
         {TEACHER_STATUSES.map((s) => <option key={s} value={s}>{statusLabel(s)}</option>)}
       </select>
       {toggle("teacher_registration_enabled", "Teacher registration open", ts === "DISABLED")}
-      <div style={{ marginTop: 8, fontSize: 12.5, color: C.ivoryDim }}>Paid lessons {ro(paid)} <span style={{ fontStyle: "italic" }}>on when teachers are Enabled and payouts are allowed</span></div>
+      <div style={{ marginTop: 8, fontSize: 12.5, color: C.ivoryDim }}>Paid lessons {ro(paid)} <span style={{ fontStyle: "italic" }}>on when teachers are Enabled and Stripe allows payouts</span></div>
 
       <span style={lab}>Stripe</span>
-      {toggle("stripe_connect_supported", "Payouts allowed: teachers here can get a Stripe payout account")}
-      {outsideStripe && (
-        <p style={{ margin: "6px 0 0", fontSize: 12, lineHeight: 1.5, color: C.burgundy }}>
-          Stripe doesn't list this country among those a French platform can pay out to (EU, Liechtenstein, Norway, UK, Switzerland, Canada, US). Payout accounts here will probably be refused.
-        </p>
-      )}
+      <div style={{ fontSize: 13, color: C.ivory }}>Payouts possible from a French platform {ro(payoutsAllowed)}</div>
+      <p style={{ margin: "4px 0 0", fontSize: 12, lineHeight: 1.5, color: C.ivoryDim, fontStyle: "italic" }}>From Stripe's own list, checked every night. Not editable here.</p>
       <span style={lab}>Approval status</span>
       <select style={inp} value={v("stripe_approval_status") || ""} onChange={(e) => set("stripe_approval_status", e.target.value)}>
         {STRIPE_APPROVALS.map((s) => <option key={s} value={s}>{statusLabel(s)}</option>)}
