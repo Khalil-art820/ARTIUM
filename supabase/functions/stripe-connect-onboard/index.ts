@@ -34,11 +34,13 @@ function isAllowedUrl(url: string) {
 }
 
 // Establishment countries where Stripe supports cross-border payouts for this
-// flow: EU27 plus IS, LI, NO, GB, CH, CA, US.
+// flow: EU27 plus LI, NO, GB, CH, CA, US (the EEA, UK, US, Canada and
+// Switzerland). Iceland is in the EEA but Stripe isn't available there, so it
+// is left out (owner decision 2026-11-29).
 const PAYOUT_COUNTRIES = new Set([
   "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "HU", "IE",
   "IT", "LV", "LT", "LU", "MT", "NL", "PL", "PT", "RO", "SK", "SI", "ES", "SE",
-  "IS", "LI", "NO", "GB", "CH", "CA", "US",
+  "LI", "NO", "GB", "CH", "CA", "US",
 ]);
 
 // individual and sole_trader are both a natural person to Stripe.
