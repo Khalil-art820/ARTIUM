@@ -152,7 +152,7 @@ function StatusView({ profile: p, account, compliance, countries, deps, onContin
               : "Your payment account isn't connected to a bank yet."}
           </p>
           {ready && <p style={{ margin: "6px 0 0", fontSize: 14, lineHeight: 1.45, color: PO.textSecondary }}>You can now receive paid bookings. No further action is needed.</p>}
-          {ready && <p style={{ margin: "6px 0 0", fontSize: 14, lineHeight: 1.45, color: PO.textSecondary }}>You're paid automatically 3 hours after each lesson starts. Money then reaches your bank on Stripe's payout schedule.</p>}
+          {ready && <p style={{ margin: "6px 0 0", fontSize: 14, lineHeight: 1.45, color: PO.textSecondary }}>You're paid automatically 48 hours after each lesson starts. Money then reaches your bank on Stripe's payout schedule.</p>}
           {!ready && !restricted && (
             <div style={{ marginTop: 12 }}>
               <Button onClick={onContinue}>{action ? "Resume Stripe setup" : "Continue setup"}</Button>

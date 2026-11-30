@@ -419,7 +419,7 @@ Deno.serve(async (req) => {
       // Separate charges and transfers (Stage 5): a plain charge on Artium's
       // own account, no transfer_data and no application fee. The teacher's
       // share (teacher_amount_cents, stored below) is transferred by
-      // release-transfers 3 hours after the lesson starts; the transfer_group
+      // release-transfers 48 hours + 10 minutes after the lesson starts; the transfer_group
       // ties the later transfer to this charge.
       sessionParams.payment_intent_data = {
         transfer_group: `lesson_${sessionId}`,

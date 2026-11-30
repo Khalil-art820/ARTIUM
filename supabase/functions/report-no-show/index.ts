@@ -2,7 +2,7 @@
 // (owner decision 2026-11-30: no-show claims are investigated first).
 //
 // POST { sessionId } with the learner's JWT. Same window as before (the session's
-// start to 7 days after), same eligibility, same abuse cap
+// start to 48 hours after), same eligibility, same abuse cap
 // (learner_limits: 3 reports in 90 days by default).
 //
 // What it does, in ONE database transaction (SQL function open_no_show_claim,
@@ -115,10 +115,10 @@ async function learnerLimits(adminClient: ReturnType<typeof createClient>) {
   };
 }
 
-// A learner can report a no-show only in a 7-day window that opens the
+// A learner can report a no-show only in a 48-hour window that opens the
 // instant the session was due to start — before that, the lesson simply
 // hasn't happened yet; indefinitely after, the report stops being credible.
-const NO_SHOW_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const NO_SHOW_WINDOW_MS = 48 * 60 * 60 * 1000;
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
@@ -188,7 +188,7 @@ Deno.serve(async (req) => {
       return json({ error: "This session hasn't started yet." }, 400);
     }
     if (msSinceStart > NO_SHOW_WINDOW_MS) {
-      return json({ error: "This session is too old to report — no-shows must be reported within 7 days." }, 400);
+      return json({ error: "This session is too old to report — no-shows must be reported within 48 hours of the lesson start." }, 400);
     }
 
     // Abuse cap: learner_limits.no_show_reports_max reports in

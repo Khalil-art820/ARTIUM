@@ -100,7 +100,7 @@ function parisWallClockToUtc(dateStr: string, timeStr: string): Date {
 // set is "new flow": the refund comes out of Artium's own balance, so there
 // is no destination transfer to reverse on it (no reverse_transfer, no
 // refund_application_fee). If the teacher's share was ALREADY transferred
-// (release-transfers, 3 hours after the lesson's start), take back the
+// (release-transfers, 48 hours + 10 minutes after the lesson's start), take back the
 // proportional share with a transfer reversal. If it was not, nothing is
 // clawed back: a full refund marks the payment 'not_applicable' (no transfer
 // will ever happen; 'reversed' is kept for transfers that were taken back),

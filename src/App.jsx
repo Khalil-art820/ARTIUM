@@ -10838,11 +10838,14 @@ function parisWallToMs(date, time) {
   return t;
 }
 const DAY_MS = 24 * 60 * 60 * 1000;
-// Teacher buttons: "didn't show up" from start + 15 min to start + 7 days;
+// The complaint period: 48 h after the lesson starts (Paris wall time). The
+// teacher is paid only after it.
+const COMPLAINT_MS = 48 * 60 * 60 * 1000;
+// Teacher buttons: "didn't show up" from start + 15 min to start + 48 h;
 // "contest" within 14 days of the start.
 function absentWindowOpen(sess) {
   const since = Date.now() - parisWallToMs(sess.date, sess.time);
-  return since >= 15 * 60000 && since < 7 * DAY_MS;
+  return since >= 15 * 60000 && since < COMPLAINT_MS;
 }
 function contestWindowOpen(sess) {
   const since = Date.now() - parisWallToMs(sess.date, sess.time);
@@ -10913,7 +10916,7 @@ function SellerTypeLine({ id, style }) {
 }
 
 // Teacher side of a missed lesson: "Learner didn't show up" (paid, confirmed,
-// started less than 7 days ago) or "Contest this report" (the learner
+// started less than 48 hours ago) or "Contest this report" (the learner
 // reported the teacher absent, status no_show). Both go to Artium for review.
 const sentSessionReports = new Set();
 function TeacherReportAction({ session, mode, style }) {
@@ -11353,12 +11356,12 @@ function useNoShowBellRows(role, userId, enabled) {
 
 // ---- "The session took place" ----
 // Either side of a paid, confirmed lesson can confirm it happened, from its
-// start until 7 days later (Paris wall time). Confirming closes that party's
+// start until 48 hours later (Paris wall time). Confirming closes that party's
 // own no-show claim for the lesson; the payout timing doesn't change.
 function confirmWindowOpen(sess) {
   if (!sess || sess.status !== "confirmed" || !sess.paid) return false;
   const since = Date.now() - parisWallToMs(sess.date, sess.time);
-  return since >= 0 && since < 7 * DAY_MS;
+  return since >= 0 && since < COMPLAINT_MS;
 }
 const sessionDayLabel = (date) => new Date(date + "T00:00").toLocaleDateString(dateLocale(), { weekday: "long", day: "numeric", month: "long" });
 function confirmErrMsg(m) {
@@ -11400,7 +11403,7 @@ function useSessionConfirmations(sessions) {
   const put = (sessionId, row) => setMap((p) => ({ ...p, [sessionId]: { ...(p[sessionId] || {}), ...row, session_id: sessionId } }));
   return [map, put];
 }
-// Confirmations the OTHER side has made and I haven't, still inside the 7-day
+// Confirmations the OTHER side has made and I haven't, still inside the 48-hour
 // window, for the bells. role is mine: "teacher" or "learner".
 // [{sessionId, otherId, date, time, theirAt}]
 function useIncomingConfirmations(role, userId, enabled) {
@@ -17633,10 +17636,10 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                   )}
                   {/* Report a no-show: only once the session's own start
                       time has passed (report-no-show enforces the same
-                      window server-side, plus a 7-day outer bound) — quiet
+                      window server-side, plus a 48-hour outer bound) — quiet
                       by design, a plain teacher no-show is rare and this
                       isn't a button to draw the eye. */}
-                  {isConfirmed && sel.paid && timeUntil(sel) < 0 && timeUntil(sel) > -7 * 24 * 60 * 60 * 1000 && !confBySession[sel.id]?.learner_confirmed_at && (
+                  {isConfirmed && sel.paid && parisWallToMs(sel.date, sel.time) <= Date.now() && Date.now() - parisWallToMs(sel.date, sel.time) < COMPLAINT_MS && !confBySession[sel.id]?.learner_confirmed_at && (
                     <div style={{ marginTop: 10 }}>
                       <button onClick={() => setConfirmNoShowId(sel.id)} disabled={noShowBusy}
                         style={{ fontSize: 11.5, color: C.ivoryDim, background: "none", border: "none", textDecoration: "underline", cursor: noShowBusy ? "not-allowed" : "pointer", padding: 0 }}>
@@ -22330,7 +22333,7 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                   {showingCounter && (
                     <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 10 }}>
                       <p style={{ fontSize: 12, color: C.ivoryDim, margin: 0 }}>Suggest a new time:</p>
-                      {sel.paid && <p style={{ fontSize: 12, color: C.brassLabel, margin: 0 }}>The learner will need to confirm the new time. You'll be paid 3 hours after the confirmed start.</p>}
+                      {sel.paid && <p style={{ fontSize: 12, color: C.brassLabel, margin: 0 }}>The learner will need to confirm the new time. You'll be paid 48 hours after the confirmed start.</p>}
                       <div style={{ display: "flex", gap: 8 }}>
                         <input type="date" min={localTodayStr()} value={counterDate[sel.id] || ""} onChange={(e) => setCounterDate((p) => ({ ...p, [sel.id]: e.target.value }))}
                           style={{ flex: 1, background: C.inkSoft, border: `1px solid ${C.inkLine}`, borderRadius: 9, padding: "8px 10px", fontSize: 13, color: C.inkText, outline: "none" }} />

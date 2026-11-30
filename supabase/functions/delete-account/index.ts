@@ -48,14 +48,14 @@ Deno.serve(async (req) => {
   // and no transfer the other party would still be out of pocket, so the person
   // must cancel (running the refund policy) or wait. Runs before anything is deleted so a refusal changes
   // nothing. Two checks:
-  //  1. a paid session that is still live, or whose 7-day no-show window
-  //     (report-no-show) could still open: session_date from 8 days ago on,
+  //  1. a paid session that is still live, or whose 48-hour no-show window
+  //     (report-no-show) could still open: session_date from 3 days ago on,
   //     counted in Europe/Paris like the rest of the session maths;
   //  2. any payment tied to one of their sessions that still holds or may
   //     yet hold money (pending checkout, paid, partially refunded,
   //     disputed) while that session isn't cancelled / no_show.
   const parisToday = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(new Date());
-  const windowStart = new Date(new Date(parisToday + "T00:00:00Z").getTime() - 8 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const windowStart = new Date(new Date(parisToday + "T00:00:00Z").getTime() - 3 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
   const mine = `teacher_id.eq.${user.id},learner_id.eq.${user.id}`;
 
   // Lesson evidence survives a deletion: lesson_sessions.teacher_id / learner_id are

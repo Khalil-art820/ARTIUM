@@ -1,7 +1,7 @@
 // Pays teachers: every minute pg_cron (via pg_net) calls this function, which
 // transfers the teacher's share of each due lesson payment from Artium's
 // balance to the teacher's connected account (Stage 5, separate charges and
-// transfers). A payment is due 3 hours after the lesson's START time
+// transfers). A payment is due 48 hours + 10 minutes after the lesson's START time
 // (payments.release_at; lessons have no length).
 //
 // Called by the database, never by the app, so there is no user JWT: deploy with
@@ -75,7 +75,8 @@ const REVERSAL_MAX_ATTEMPTS = 8;
 const REVERSAL_BACKOFF_MIN = [5, 30, 120, 360, 720, 720, 720, 720];
 const OPEN_DISPUTE = ["needs_response", "under_review", "warning_needs_response", "warning_under_review"];
 const MAX_ATTEMPTS = 5;
-const RELEASE_DELAY_MS = 3 * 60 * 60 * 1000;
+// 48 h complaint window + 10 min so a report filed in its last seconds opens its claim (and holds the payment) first.
+const RELEASE_DELAY_MS = (48 * 60 + 10) * 60 * 1000;
 const STUCK_AFTER_MS = 10 * 60 * 1000;
 const RUN_BUDGET_MS = 100 * 1000;
 // Wait before attempt n+1 (minutes), so a teacher whose Stripe account needs
@@ -439,8 +440,8 @@ async function processOne(p: Payment): Promise<Outcome> {
       return await release(p, new Date(Date.now() + 60 * 60 * 1000));
     }
 
-    // Due = the latest of: release_at, the start frozen at payment + 3 h, the
-    // live start + 3 h. A reschedule can only delay a payout. Anything that
+    // Due = the latest of: release_at, the start frozen at payment + 48 h 10 min, the
+    // live start + 48 h 10 min. A reschedule can only delay a payout. Anything that
     // isn't a finite number fails closed.
     const liveDueMs = parisWallClockToUtc(lesson.session_date, lesson.session_time).getTime() + RELEASE_DELAY_MS;
     const frozenDueMs = p.lesson_start_at ? new Date(p.lesson_start_at).getTime() + RELEASE_DELAY_MS : 0;

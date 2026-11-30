@@ -57,7 +57,7 @@ async function cancelSessionIfUnfunded(lessonSessionId: string | null | undefine
 //
 // A payment is "new flow" when teacher_account_id is set (stripe-checkout sets
 // it; destination charges never had it). The platform charge holds the money;
-// release-transfers sends the teacher's share 3 hours after the lesson starts.
+// release-transfers sends the teacher's share 48 hours + 10 minutes after the lesson starts.
 // transfer_status: scheduled -> processing -> transferred -> (partially_)reversed.
 // Old-flow payments ('not_applicable') keep Stripe's reverse_transfer behaviour.
 
@@ -90,7 +90,8 @@ function parisWallClockToUtc(dateStr: string, timeStr: string): Date {
   guess = wallMs - parisOffsetMinutesAt(guess) * 60 * 1000;
   return new Date(guess);
 }
-const RELEASE_DELAY_MS = 3 * 60 * 60 * 1000;
+// 48 h complaint window + 10 min so a report filed in its last seconds opens its claim (and holds the payment) first.
+const RELEASE_DELAY_MS = (48 * 60 + 10) * 60 * 1000;
 
 async function audit(action: string, entityId: string, changes: Record<string, unknown>) {
   const { error } = await adminClient.rpc("write_audit_log", { p_action: action, p_entity: "payments", p_entity_id: entityId, p_changes: changes });
@@ -142,7 +143,7 @@ async function scheduleTransfer(match: { paymentId?: string; sessionId?: string 
   const releaseAt = new Date(startMs + RELEASE_DELAY_MS);
   // A release time already in the past is fine: the next cron run pays it.
   // lesson_start_at is the start as it was when paid: a reschedule can only
-  // delay the payout, never bring it before this + 3 hours.
+  // delay the payout, never bring it before this + 48 h 10 min.
   await adminClient.from("payments")
     .update({ charge_id: chargeId, transfer_status: "scheduled", release_at: releaseAt.toISOString(), lesson_start_at: new Date(startMs).toISOString(), updated_at: new Date().toISOString() })
     .eq("id", p.id).eq("transfer_status", "none");
