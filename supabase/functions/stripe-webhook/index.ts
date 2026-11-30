@@ -302,7 +302,7 @@ Deno.serve(async (req) => {
         const { data: updatedRows, error: paidError } = await (paymentId
           ? paidQuery.eq("id", paymentId)
           : paidQuery.eq("checkout_session_id", session.id)
-        ).select("id, lesson_session_id");
+        ).select("id, lesson_session_id, teacher_account_id");
 
         if (paidError) {
           if (paidError.code === "23505") {
@@ -340,14 +340,56 @@ Deno.serve(async (req) => {
         // payment's own, still-'paid' row.
         {
           let lessonSessionId: string | null | undefined = updatedRows?.[0]?.lesson_session_id;
+          let paidRowId: string | undefined = updatedRows?.[0]?.id;
+          let paidRowAccount: string | null | undefined = updatedRows?.[0]?.teacher_account_id;
           if (!updatedRows || updatedRows.length === 0) {
             const { data: existingRow } = await adminClient
               .from("payments")
-              .select("lesson_session_id, status, payment_intent_id")
+              .select("id, lesson_session_id, teacher_account_id, status, payment_intent_id")
               .match(paymentId ? { id: paymentId } : { checkout_session_id: session.id })
               .maybeSingle();
             lessonSessionId = existingRow && existingRow.status === "paid" && existingRow.payment_intent_id === (paymentIntentId || null)
               ? existingRow.lesson_session_id : null;
+            paidRowId = existingRow?.id;
+            paidRowAccount = existingRow?.teacher_account_id;
+          }
+          // The money arrived on a session that is already cancelled (the
+          // unpaid-lesson job got there first: an async payment, or a Checkout
+          // completed right at the deadline). Refund it in full and never pay
+          // the teacher; the session stays cancelled. Idempotent: a replay
+          // finds the row 'refunded' and skips this. If the refund fails the
+          // error propagates, Stripe retries, and the row (still 'paid') comes
+          // back through here with the same idempotency key.
+          if (lessonSessionId && paidRowId) {
+            const { data: cancelledSession } = await adminClient
+              .from("lesson_sessions")
+              .select("status, cancel_reason")
+              .eq("id", lessonSessionId)
+              .maybeSingle();
+            if (cancelledSession?.status === "cancelled") {
+              console.error("PAYMENT ON A CANCELLED SESSION — refunding", { paymentId: paidRowId, lessonSessionId, reason: cancelledSession.cancel_reason });
+              if (!paymentIntentId) {
+                // Nothing to refund against: never mark it refunded without a
+                // real refund. Leave the row 'paid' (session stays cancelled, no
+                // transfer is scheduled) for an admin to refund by hand.
+                await audit("payment.paid_on_cancelled_needs_admin", paidRowId, { lesson_session_id: lessonSessionId });
+                break;
+              }
+              {
+                await stripe.refunds.create(
+                  paidRowAccount
+                    ? { payment_intent: paymentIntentId, metadata: { reason: "session_cancelled_unpaid" } }
+                    : { payment_intent: paymentIntentId, reverse_transfer: true, refund_application_fee: true, metadata: { reason: "session_cancelled_unpaid" } },
+                  { idempotencyKey: `unpaid-cancel-refund-${paidRowId}` },
+                );
+              }
+              await adminClient
+                .from("payments")
+                .update({ status: "refunded", refunded_cents: session.amount_total ?? 0, transfer_status: "not_applicable", updated_at: new Date().toISOString() })
+                .eq("id", paidRowId);
+              await audit("payment.refunded_session_cancelled", paidRowId, { lesson_session_id: lessonSessionId, cancel_reason: cancelledSession.cancel_reason ?? null, amount_cents: session.amount_total ?? 0 });
+              break;
+            }
           }
           if (lessonSessionId) {
             await adminClient

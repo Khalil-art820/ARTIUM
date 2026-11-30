@@ -102,6 +102,7 @@ const SERVER_ERR_MSG = {
   invalid_session_time: "Choose a valid time.",
   session_already_started: "This lesson has already started. If your teacher didn't come, report a no-show instead.",
   session_too_soon: "This lesson starts too soon to be paid online. Please agree a new time with your teacher.",
+  payment_deadline_passed: "The time to pay for this lesson has passed, so it was cancelled. Ask your teacher for a new time.",
   teacher_cannot_confirm: "Only the learner can confirm this time. They'll see your proposal.",
   reschedule_too_close: "A paid lesson can't be moved to less than 24 hours away. Please choose a later time.",
   session_confirmed: "You confirmed that this session took place, so it can't be reported as a no-show.",
@@ -6067,7 +6068,7 @@ export default function App() {
             <>
               {/* No top bar in the lessons room, as in Messages. */}
               <TeacherLessonRoom teacherId={myProfile.id} roomView={teacherRoomView} setRoomView={setTeacherRoomView} focus={teacherFocus}
-                conversations={conversations} dmActions={dmActions} />
+                conversations={conversations} dmActions={dmActions} priced={!!(myProfile.teaching?.open && myProfile.teaching?.price)} />
             </>
           )}
           {appTab === "concerts" && !selectedStudentId && myProfile && isPianistUser && (
@@ -10624,6 +10625,25 @@ function sessionTimePassed(date, time) {
   const t = new Date(`${date}T${time || "00:00"}`).getTime();
   return Number.isFinite(t) && t < Date.now();
 }
+// A lesson is booked only once it is paid. Confirmed + unpaid (with a price)
+// is "waiting for payment" until the server's payment_due_at, then the server
+// cancels it (status cancelled, cancel_reason unpaid).
+const whenText = (d) => (d instanceof Date && !isNaN(d))
+  ? d.toLocaleString(dateLocale(), { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
+  : "";
+const sessionWhen = (s) => whenText(new Date(`${s.date}T${s.time || "00:00"}`));
+const dueWhen = (s) => (s.paymentDueAt ? whenText(new Date(s.paymentDueAt)) : "");
+const awaitingPayment = (s, priced) => !!priced && s.status === "confirmed" && !s.paid;
+// An auto-cancelled unpaid lesson stays visible for 7 days after its start.
+const unpaidCancelShown = (s) => s.status === "cancelled" && s.cancelReason === "unpaid"
+  && Date.now() < new Date(`${s.date}T${s.time || "00:00"}`).getTime() + 7 * 24 * 3600 * 1000;
+// Short status for cards, chips and My Planning tables (null: use the caller's own).
+function payStatusLabel(s, priced, role) {
+  if (s.status === "cancelled" && s.cancelReason === "unpaid") return role === "teacher" ? "Cancelled — not paid" : "Cancelled — not paid in time";
+  if (awaitingPayment(s, priced)) return "Waiting for payment";
+  if (s.status === "confirmed" && s.paid) return "Booked";
+  return null;
+}
 function localTodayStr() {
   const d = new Date();
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
@@ -10636,6 +10656,9 @@ function dbRowToSession(row) {
     status: row.status,
     proposedBy: row.proposed_by === "learner" ? "student" : "teacher",
     paid: row.paid,
+    // Server-set: when an unpaid confirmed lesson auto-cancels, and why one was cancelled.
+    paymentDueAt: row.payment_due_at || null,
+    cancelReason: row.cancel_reason || null,
     // Set when the learner counter-proposes: the time it replaced, so the
     // teacher sees what changed rather than a silently different card.
     changedFrom: row.details?.changed_from || null,
@@ -10644,7 +10667,7 @@ function dbRowToSession(row) {
 async function fetchLessonSessions(teacherId, learnerId) {
   if (!teacherId || !learnerId) return [];
   const { data, error } = await supabase.from("lesson_sessions")
-    .select("id, session_date, session_time, status, proposed_by, paid, details")
+    .select("id, session_date, session_time, status, proposed_by, paid, payment_due_at, cancel_reason, details")
     .eq("teacher_id", teacherId).eq("learner_id", learnerId)
     .order("session_date", { ascending: true });
   if (error || !data) return [];
@@ -10655,7 +10678,7 @@ async function fetchLessonSessions(teacherId, learnerId) {
 async function fetchLessonSessionsForTeacher(teacherId) {
   if (!teacherId) return {};
   const { data, error } = await supabase.from("lesson_sessions")
-    .select("id, learner_id, session_date, session_time, status, proposed_by, paid, details")
+    .select("id, learner_id, session_date, session_time, status, proposed_by, paid, payment_due_at, cancel_reason, details")
     .eq("teacher_id", teacherId)
     .order("session_date", { ascending: true });
   if (error || !data) return {};
@@ -10668,7 +10691,7 @@ async function fetchLessonSessionsForTeacher(teacherId) {
 async function fetchLessonSessionsForLearner(learnerId) {
   if (!learnerId) return {};
   const { data, error } = await supabase.from("lesson_sessions")
-    .select("id, teacher_id, session_date, session_time, status, proposed_by, paid, details")
+    .select("id, teacher_id, session_date, session_time, status, proposed_by, paid, payment_due_at, cancel_reason, details")
     .eq("learner_id", learnerId)
     .order("session_date", { ascending: true });
   if (error || !data) return {};
@@ -11404,6 +11427,38 @@ function useIncomingConfirmations(role, userId, enabled) {
   }, [role, userId, enabled]);
   return rows;
 }
+// Teacher bell: a learner paid (the lesson is booked), or an unpaid lesson was
+// auto-cancelled by the server (cancel_reason "unpaid"). Rows last 7 days after
+// the lesson's start; null until the first read. Keyed by kind + session id.
+function useTeacherPayNotes(userId, enabled) {
+  const [rows, setRows] = React.useState(null);
+  React.useEffect(() => {
+    if (!enabled || !userId) { setRows(null); return; }
+    let live = true;
+    async function load() {
+      try {
+        const { data, error } = await supabase.from("lesson_sessions")
+          .select("id, learner_id, session_date, session_time, status, paid, cancel_reason")
+          .eq("teacher_id", userId).or("paid.eq.true,cancel_reason.eq.unpaid").limit(300);
+        if (error || !Array.isArray(data)) return;
+        const out = [];
+        data.forEach((r) => {
+          const s = { date: r.session_date, time: r.session_time };
+          const recent = Date.now() < new Date(`${s.date}T${s.time || "00:00"}`).getTime() + 7 * 24 * 3600 * 1000;
+          if (!recent) return;
+          const base = { sessionId: r.id, learnerId: r.learner_id, date: s.date, time: s.time };
+          if (r.status === "cancelled" && r.cancel_reason === "unpaid") out.push({ ...base, kind: "unpaid", key: `unpaid:${r.id}` });
+          else if (r.status === "confirmed" && r.paid) out.push({ ...base, kind: "paid", key: `paid:${r.id}` });
+        });
+        if (live) setRows(out);
+      } catch { /* defensive: columns not there yet */ }
+    }
+    load();
+    const t = setInterval(() => { if (!document.hidden) load(); }, 15000);
+    return () => { live = false; clearInterval(t); };
+  }, [userId, enabled]);
+  return rows;
+}
 // The button, its confirm dialog and the three states. me: "teacher" | "learner".
 function SessionTookPlace({ session, me, otherName, conf, onDone, style }) {
   const [asking, setAsking] = React.useState(false);
@@ -11619,9 +11674,24 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
   const [ackTeachOff, setAckTeachOff] = React.useState(() => readAckIds("artium_ack_teachoff_v1"));
   const [ackConfirmKeys, setAckConfirmKeys] = React.useState(() => readAckIds("artium_ack_confirm_v1"));
   const confirmKeyOf = (r) => `${r.sessionId}:${r.theirAt}`;
+  // Learner paid / didn't pay in time. Lessons already paid when this first
+  // loads are marked read quietly, so only payments that arrive later notify.
+  const payRows = useTeacherPayNotes(myProfile?.id, !!(networkFeeds && myProfile?.id));
+  const [ackPayKeys, setAckPayKeys] = React.useState(() => readAckIds("artium_ack_paynote_v1"));
+  React.useEffect(() => {
+    if (!payRows) return;
+    let first = false;
+    try { first = localStorage.getItem("artium_ack_paynote_v1") === null; } catch { /* private mode */ }
+    if (first) {
+      const keys = payRows.filter((r) => r.kind === "paid").map((r) => r.key);
+      try { localStorage.setItem("artium_ack_paynote_v1", JSON.stringify(keys)); } catch { /* private mode */ }
+      setAckPayKeys(keys);
+    }
+  }, [payRows]);
+  const unreadPay = (payRows || []).filter((r) => !ackPayKeys.includes(r.key));
   const [confirmNames, setConfirmNames] = React.useState({});
   React.useEffect(() => {
-    if ((!confirmRows.length && !noShowRows.length) || !myProfile?.id) return;
+    if ((!confirmRows.length && !noShowRows.length && !unreadPay.length) || !myProfile?.id) return;
     let live = true;
     fetchIncomingTeachRequests(myProfile.id).then((rs) => {
       if (!live) return;
@@ -11629,7 +11699,7 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
       setConfirmNames(m);
     });
     return () => { live = false; };
-  }, [confirmRows.length, noShowRows.length, myProfile?.id]);
+  }, [confirmRows.length, noShowRows.length, unreadPay.length, myProfile?.id]);
   // Connection requests to me, and my requests that were accepted.
   const conn = useConnections(networkFeeds ? myProfile?.id : null);
   const connIn = conn.rows.filter((r) => r.status === "pending" && r.addressee_id === myProfile?.id);
@@ -11748,6 +11818,7 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
     if (showTeachLift) saveIds("artium_ack_teachlift_v1", [...ackTeachLift, teachLift.at], setAckTeachLift);
     if (showTeachOff) saveIds("artium_ack_teachoff_v1", [...ackTeachOff, teachOff.at], setAckTeachOff);
     saveIds("artium_ack_noshow_v1", Array.from(new Set([...ackNoShowKeys, ...noShowRows.map((r) => r.key)])), setAckNoShowKeys);
+    saveIds("artium_ack_paynote_v1", Array.from(new Set([...ackPayKeys, ...(payRows || []).map((r) => r.key)])), setAckPayKeys);
     if (includePromos) {
       saveIds("artium_seen_connacc_v1", Array.from(new Set([...seenConnAcc, ...connAccepted.map((r) => r.id)])), setSeenConnAcc);
       const promoKeys = myPromoDecisions.map((p) => promoKeyOf(p));
@@ -11895,7 +11966,7 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
   const newTeachLift = showTeachLift ? 1 : 0;
   const newTeachOff = showTeachOff ? 1 : 0;
   const newNoShowCount = noShowRows.filter((r) => !ackNoShowKeys.includes(r.key)).length;
-  const feedTotal = newNoShowCount + newTeachOff + newConfirmCount + newTeachLift + newPayoutNote + newConnReq + newConnAcc.length + newCounterCount + newTeachCount + newHireCount + composerBadgeCount + newsBadgeCount + newPromoDecisions.length + newTrackDecisions.length;
+  const feedTotal = unreadPay.length + newNoShowCount + newTeachOff + newConfirmCount + newTeachLift + newPayoutNote + newConnReq + newConnAcc.length + newCounterCount + newTeachCount + newHireCount + composerBadgeCount + newsBadgeCount + newPromoDecisions.length + newTrackDecisions.length;
   const totalCount = (networkFeeds ? feedTotal : pending.length + promoPending.length) + partnerNew.length;
 
   // A ~40px tinted tile, its icon, a title over a status line, and a
@@ -12245,6 +12316,32 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
                     style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, textAlign: "left", padding: "13px 16px", border: "none", borderBottom: `1px solid ${C.inkLine}`, background: "transparent", cursor: "pointer", fontFamily: FONT_BODY }}>
                     <span className="tm-ntile" style={{ width: 40, height: 40, borderRadius: 12, flexShrink: 0, background: "rgba(232,134,46,0.14)", color: AMBER_C, display: "flex", alignItems: "center", justifyContent: "center" }}>
                       <ShieldCheck size={18} strokeWidth={2} />
+                    </span>
+                    <span style={{ flex: 1, minWidth: 0 }}>
+                      <p className="tm-ntitle" style={{ margin: 0, fontSize: 15, fontWeight: 600, color: C.ivory, lineHeight: 1.3 }}>{text}</p>
+                    </span>
+                  </button>
+                );
+              })}
+              {/* A learner paid (booked) or didn't pay in time (cancelled, slot free);
+                  drops off once read. Opens that session. */}
+              {unreadPay.map((r) => {
+                const first = confirmNames[r.learnerId] ? String(confirmNames[r.learnerId]).split(" ")[0] : "";
+                const when = whenText(new Date(`${r.date}T${r.time || "00:00"}`));
+                const text = r.kind === "paid"
+                  ? (first ? `${first} paid — ${when} is booked.` : `Your learner paid — ${when} is booked.`)
+                  : (first ? `${first} didn't pay, so ${when} was cancelled. Your slot is free.` : `Your learner didn't pay, so ${when} was cancelled. Your slot is free.`);
+                return (
+                  <button key={`pay-${r.key}`}
+                    className="tm-nrow is-unread"
+                    onClick={() => {
+                      saveIds("artium_ack_paynote_v1", Array.from(new Set([...ackPayKeys, r.key])), setAckPayKeys);
+                      setOpen(false);
+                      if (onGoToSession) onGoToSession(r.learnerId, r.sessionId); else if (onGoToLessonRoom) onGoToLessonRoom();
+                    }}
+                    style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, textAlign: "left", padding: "13px 16px", border: "none", borderBottom: `1px solid ${C.inkLine}`, background: "transparent", cursor: "pointer", fontFamily: FONT_BODY }}>
+                    <span className="tm-ntile" style={{ width: 40, height: 40, borderRadius: 12, flexShrink: 0, background: r.kind === "paid" ? "rgba(63,139,92,0.14)" : "rgba(232,134,46,0.14)", color: r.kind === "paid" ? C.forest : AMBER_C, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                      {r.kind === "paid" ? <CheckCircle2 size={18} strokeWidth={2} /> : <Calendar size={18} strokeWidth={2} />}
                     </span>
                     <span style={{ flex: 1, minWidth: 0 }}>
                       <p className="tm-ntitle" style={{ margin: 0, fontSize: 15, fontWeight: 600, color: C.ivory, lineHeight: 1.3 }}>{text}</p>
@@ -15714,18 +15811,14 @@ function LearnerNotificationBell({ authUser, teachers, learnerSessionsByTeacher,
   // On screens that already poll sessions (the learner app), the map comes
   // in as a prop. On the entry gate nothing polls, so the bell fetches its
   // own pending proposals — same rows, same cadence.
-  const [selfProposals, setSelfProposals] = React.useState(null);
+  const [selfSessions, setSelfSessions] = React.useState(null);
   React.useEffect(() => {
     if (learnerSessionsByTeacher || !authUser?.id) return;
     let live = true;
     async function load() {
       try {
-        const { data, error } = await supabase.from("lesson_sessions")
-          .select("id, teacher_id, session_date, session_time, status")
-          .eq("learner_id", authUser.id).eq("status", "teacher_proposed");
-        if (live && !error && data) {
-          setSelfProposals(data.map((r) => ({ id: r.id, teacherId: r.teacher_id, date: r.session_date, time: r.session_time })));
-        }
+        const grouped = await fetchLessonSessionsForLearner(authUser.id);
+        if (live) setSelfSessions(grouped);
       } catch { /* defensive */ }
     }
     load();
@@ -15739,6 +15832,9 @@ function LearnerNotificationBell({ authUser, teachers, learnerSessionsByTeacher,
   const [ackConfirmKeys, setAckConfirmKeys] = React.useState(() => readAckIds("artium_ack_confirm_v1"));
   const confirmKeyOf = (r) => `${r.sessionId}:${r.theirAt}`;
   const [ackPropIds, setAckPropIds] = React.useState(() => readAckIds("artium_ack_learner_props_v1"));
+  // "Accepted your time — pay by …" (pending until paid) and "cancelled, not paid".
+  const [ackPayKeys, setAckPayKeys] = React.useState(() => readAckIds("artium_ack_learner_pay_v1"));
+  const [ackUnpaidIds, setAckUnpaidIds] = React.useState(() => readAckIds("artium_ack_learner_unpaid_v1"));
   const [ackAgendaTs, setAckAgendaTs] = React.useState(() => readTs("artium_ackts_agenda_v1"));
   const ref = React.useRef(null);
 
@@ -15775,21 +15871,34 @@ function LearnerNotificationBell({ authUser, teachers, learnerSessionsByTeacher,
   // has — drawn straight from learnerSessionsByTeacher, already polled by
   // LearnerScreen for My Planning, so the bell adds no session query of its
   // own.
-  const proposals = learnerSessionsByTeacher
-    ? Object.entries(learnerSessionsByTeacher).flatMap(([teacherId, sessions]) =>
-        (sessions || [])
-          .filter((s) => s.status === "teacher_proposed" && !sessionTimePassed(s.date, s.time))
-          .map((s) => ({ id: s.id, teacherId, date: s.date, time: s.time }))
-      )
-    : (selfProposals || []).filter((p) => !sessionTimePassed(p.date, p.time));
+  const sessionsByTeacher = learnerSessionsByTeacher || selfSessions || {};
+  const allSess = Object.entries(sessionsByTeacher).flatMap(([teacherId, sessions]) => (sessions || []).map((s) => ({ ...s, teacherId })));
+  const proposals = allSess
+    .filter((s) => s.status === "teacher_proposed" && !sessionTimePassed(s.date, s.time))
+    .map((s) => ({ id: s.id, teacherId: s.teacherId, date: s.date, time: s.time }));
+  // The teacher approved this learner's own counter-proposal: confirmed, unpaid, with a deadline.
+  const payDue = allSess
+    .filter((s) => s.status === "confirmed" && !s.paid && s.proposedBy === "student" && s.paymentDueAt
+      && !sessionTimePassed(s.date, s.time) && new Date(s.paymentDueAt).getTime() > Date.now())
+    .map((s) => ({ id: s.id, teacherId: s.teacherId, key: `${s.id}:${s.paymentDueAt}`, due: whenText(new Date(s.paymentDueAt)) }));
+  const unpaidGone = allSess
+    .filter((s) => unpaidCancelShown(s) && !ackUnpaidIds.includes(s.id))
+    .map((s) => ({ id: s.id, teacherId: s.teacherId, when: sessionWhen(s) }));
   const newAgendaRows = agendaRows.filter((r) => new Date(r.updated_at).getTime() > ackAgendaTs);
 
   const newPropCount = proposals.filter((p) => !ackPropIds.includes(p.id)).length;
   const newConfirmCount = confirmRows.filter((r) => !ackConfirmKeys.includes(confirmKeyOf(r))).length;
   const newNoShowCount = noShowRows.filter((r) => !ackNoShowKeys.includes(r.key)).length;
-  const totalCount = newPropCount + newAgendaRows.length + newConfirmCount + newNoShowCount;
+  const newPayCount = payDue.filter((p) => !ackPayKeys.includes(p.key)).length;
+  const totalCount = newPropCount + newAgendaRows.length + newConfirmCount + newNoShowCount + newPayCount + unpaidGone.length;
 
   function acknowledgeAll() {
+    const pk = payDue.map((p) => p.key);
+    try { localStorage.setItem("artium_ack_learner_pay_v1", JSON.stringify(pk)); } catch { /* private mode */ }
+    setAckPayKeys(pk);
+    const uk = Array.from(new Set([...ackUnpaidIds, ...unpaidGone.map((p) => p.id)]));
+    try { localStorage.setItem("artium_ack_learner_unpaid_v1", JSON.stringify(uk)); } catch { /* private mode */ }
+    setAckUnpaidIds(uk);
     const ck = confirmRows.map(confirmKeyOf);
     try { localStorage.setItem("artium_ack_confirm_v1", JSON.stringify(ck)); } catch { /* private mode */ }
     setAckConfirmKeys(ck);
@@ -15877,7 +15986,7 @@ function LearnerNotificationBell({ authUser, teachers, learnerSessionsByTeacher,
           </div>
           )}
         >
-          {proposals.length === 0 && newAgendaRows.length === 0 && confirmRows.length === 0 && noShowRows.length === 0 ? (
+          {proposals.length === 0 && newAgendaRows.length === 0 && confirmRows.length === 0 && noShowRows.length === 0 && payDue.length === 0 && unpaidGone.length === 0 ? (
             <p className="tm-nempty" style={{ fontSize: 13, color: C.ivoryDim, padding: "16px", margin: 0 }}>Nothing new.</p>
           ) : (
             <>
@@ -15890,6 +15999,42 @@ function LearnerNotificationBell({ authUser, teachers, learnerSessionsByTeacher,
                   subtitle="Awaiting your reply"
                   unread={!ackPropIds.includes(p.id)}
                   onClick={() => { ackProposal(p.id); goTo(p.teacherId, p.id); }}
+                />
+              ))}
+              {payDue.map((p) => {
+                const named = teachers.some((t) => t.id === p.teacherId && t.name);
+                const first = named ? String(teacherName(p.teacherId)).split(" ")[0] : "";
+                return (
+                  <Row
+                    key={`pay-${p.key}`}
+                    icon={<CreditCard size={18} strokeWidth={2} />}
+                    tileBg="rgba(232,134,46,0.14)" tileColor={AMBER_C}
+                    title={first ? `${first} accepted your time — pay by ${p.due} to book it.` : `Your teacher accepted your time — pay by ${p.due} to book it.`}
+                    subtitle="Open your lesson room"
+                    unread={!ackPayKeys.includes(p.key)}
+                    onClick={() => {
+                      const next = Array.from(new Set([...ackPayKeys, p.key]));
+                      try { localStorage.setItem("artium_ack_learner_pay_v1", JSON.stringify(next)); } catch { /* private mode */ }
+                      setAckPayKeys(next);
+                      goTo(p.teacherId, p.id);
+                    }}
+                  />
+                );
+              })}
+              {unpaidGone.map((p) => (
+                <Row
+                  key={`unpaid-${p.id}`}
+                  icon={<Calendar size={18} strokeWidth={2} />}
+                  tileBg="rgba(232,134,46,0.14)" tileColor={AMBER_C}
+                  title={`Your lesson on ${p.when} was cancelled because it wasn't paid in time.`}
+                  subtitle="Open your lesson room"
+                  unread
+                  onClick={() => {
+                    const next = Array.from(new Set([...ackUnpaidIds, p.id]));
+                    try { localStorage.setItem("artium_ack_learner_unpaid_v1", JSON.stringify(next)); } catch { /* private mode */ }
+                    setAckUnpaidIds(next);
+                    goTo(p.teacherId, p.id);
+                  }}
                 />
               ))}
               {confirmRows.map((r) => {
@@ -16512,7 +16657,7 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
           // Accepted teachers: sessions come from learnerSessionsByTeacher,
           // loaded from lesson_sessions above.
           const LEARNER_PLANNING = acceptedTeachers.map((t) => {
-            const teacher = { id: t.id, name: t.name, instrument: instrumentLabel(t), price: parseFloat(String(t.teaching?.price).replace(/[^0-9.]/g, "")) || 60 };
+            const teacher = { id: t.id, name: t.name, instrument: instrumentLabel(t), priced: !!(t.teaching?.open && t.teaching?.price), price: parseFloat(String(t.teaching?.price).replace(/[^0-9.]/g, "")) || 60 };
             const sessions = learnerSessionsByTeacher[t.id] || [];
             return { teacher, sessions };
           });
@@ -16595,7 +16740,7 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
                                 </td>
                                 <td style={{ padding: "9px 12px", color: C.ivory }}>{dt.toLocaleDateString(dateLocale(), { day: "numeric", month: "short" })} · {s.time}</td>
                                 <td style={{ padding: "9px 12px" }}>
-                                  <span style={{ fontSize: 11, fontWeight: 600, color: STATUS_COLOR[s.status] || C.ivoryDim }}>{noShowLabel(s, sessionReviews[s.id], "learner", s.teacher.name) || STATUS_LABEL[s.status] || s.status}</span>
+                                  <span style={{ fontSize: 11, fontWeight: 600, color: awaitingPayment(s, s.teacher.priced) ? AMBER_D : STATUS_COLOR[s.status] || C.ivoryDim }}>{noShowLabel(s, sessionReviews[s.id], "learner", s.teacher.name) || payStatusLabel(s, s.teacher.priced, "learner") || STATUS_LABEL[s.status] || s.status}</span>
                                 </td>
                                 <td style={{ padding: "9px 12px", fontWeight: 700, color: amount === "—" ? C.ivoryDim : isRefund ? RED_C : OK_C }}>{amount}</td>
                               </tr>
@@ -17050,11 +17195,37 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
     { id: "video", label: "Video Session", Icon: Video },
   ];
 
+  // Start checkout for one session. No optimistic write: lesson_sessions.paid
+  // is set only by stripe-webhook once Stripe confirms the charge. Remember
+  // which session we're paying for so the "processing" hint survives the round
+  // trip to Stripe and back. On failure the session stays confirmed + unpaid
+  // ("Waiting for payment") with the error and the Pay button in its panel.
+  function startPay(sessionId) {
+    try { sessionStorage.setItem(`artium_pending_pay_${teacher.id}`, `${sessionId}|${Date.now()}`); } catch {}
+    setPendingPayId(sessionId);
+    return Promise.resolve(onPayLesson(teacher, sessionId)).then((ok) => {
+      if (ok === false) {
+        try { sessionStorage.removeItem(`artium_pending_pay_${teacher.id}`); } catch {}
+        setPendingPayId(null);
+      }
+    });
+  }
+  // "Accept & pay": confirm the time (the existing update), then open the
+  // checkout for that same session straight away. A teacher with no lesson
+  // price (free lessons) just gets a plain accept.
+  const teacherPriced = !!(teacher.teaching?.open && teacher.teaching?.price);
   function approveSession(id) {
     const next = sessions.map((s) => s.id === id ? { ...s, status: "confirmed" } : s);
     persistSessions(next);
+    setSelectedSessionId(id);
     supabase.from("lesson_sessions").update({ status: "confirmed" }).eq("id", id).then(({ error }) => {
-      if (error) { console.error("approveSession", error.message); window.alert(sessionErrMsg(error.message, "Something went wrong. Please try again.")); }
+      if (error) {
+        console.error("approveSession", error.message);
+        window.alert(sessionErrMsg(error.message, "Something went wrong. Please try again."));
+        fetchLessonSessions(teacher.id, authUser.id).then(setSessions);
+        return;
+      }
+      if (teacherPriced) startPay(id);
     });
   }
 
@@ -17236,7 +17407,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
         // Only then does it retire to My Planning, the archive with amounts.
         const openClaim = (s) => { const r = claimReviewOf(sessionReviews[s.id]); return s.status === "no_show" && !!r && !!r.stage && r.stage !== "closed"; };
         const stripSessions = sessions
-          .filter((s) => s.status !== "cancelled" && (s.status !== "no_show" || openClaim(s)) && (new Date(s.date + "T" + (s.time || "00:00")) >= new Date(Date.now() - 24 * 3600 * 1000) || confirmWindowOpen(s) || openClaim(s)))
+          .filter((s) => (s.status !== "cancelled" || unpaidCancelShown(s)) && (s.status !== "no_show" || openClaim(s)) && (new Date(s.date + "T" + (s.time || "00:00")) >= new Date(Date.now() - 24 * 3600 * 1000) || confirmWindowOpen(s) || openClaim(s)))
           .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
         return (
           <div>
@@ -17255,6 +17426,8 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
               {stripSessions.map((s) => {
                 const dt = new Date(s.date + "T" + s.time);
                 const isConfirmed = s.status === "confirmed";
+                const waitPay = awaitingPayment(s, teacherPriced);
+                const unpaidGone = s.status === "cancelled";
                 const isSelected = s.id === selectedSessionId;
                 const ownCounter = s.status === "student_proposed" && !s.paid;
                 const cardIcon = (label, Icon, act) => (
@@ -17268,7 +17441,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                 return (
                   <button key={s.id} onClick={() => setSelectedSessionId(isSelected ? null : s.id)}
                     ref={isSelected ? (el) => { if (el) try { el.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" }); } catch { /* older Safari */ } } : undefined}
-                    style={{ flexShrink: 0, width: 110, height: 110, borderRadius: MODERN ? 12 : 14, border: isSelected ? `2px solid ${C.brass}` : `1px solid ${isConfirmed ? OK_LINE : C.inkLine}`, background: MODERN ? "#FFFFFF" : (isConfirmed ? okA("0.10") : warm("0.06")), display: "flex", flexDirection: "column", alignItems: "flex-start", justifyContent: "space-between", padding: 12, cursor: "pointer", boxShadow: isSelected ? `0 0 0 3px ${C.brassDim}` : "none", transition: "box-shadow 0.15s", position: "relative" }}>
+                    style={{ flexShrink: 0, width: 110, height: 110, borderRadius: MODERN ? 12 : 14, border: isSelected ? `2px solid ${C.brass}` : `1px solid ${isConfirmed && !waitPay ? OK_LINE : C.inkLine}`, background: MODERN ? "#FFFFFF" : (isConfirmed && !waitPay ? okA("0.10") : warm("0.06")), display: "flex", flexDirection: "column", alignItems: "flex-start", justifyContent: "space-between", padding: 12, cursor: "pointer", boxShadow: isSelected ? `0 0 0 3px ${C.brassDim}` : "none", transition: "box-shadow 0.15s", position: "relative", opacity: unpaidGone ? 0.75 : 1 }}>
                     {ownCounter && (
                       <span style={{ position: "absolute", top: 7, right: 4, display: "flex", gap: 0 }}>
                         {cardIcon("Edit your suggested time", Pencil, () => startEditCounter(s))}
@@ -17276,8 +17449,8 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                       </span>
                     )}
                     <div style={{ display: "flex", justifyContent: "space-between", width: "100%", alignItems: "center" }}>
-                      <span style={{ fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: isConfirmed ? OK_C : AMBER_D }}>
-                        {isConfirmed ? "Confirmed" : s.status === "no_show" ? "No-show" : "Awaiting"}
+                      <span style={{ fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", lineHeight: 1.15, color: unpaidGone ? RED_C : isConfirmed && !waitPay ? OK_C : AMBER_D }}>
+                        {unpaidGone ? "Cancelled" : waitPay ? "Waiting for payment" : isConfirmed ? (s.paid ? "Booked" : "Confirmed") : s.status === "no_show" ? "No-show" : "Awaiting"}
                       </span>
                       {s.paid && <span style={{ fontSize: 9, fontWeight: 700, color: "#fff", background: OK_C, borderRadius: 20, padding: "2px 6px" }}>Paid</span>}
                     </div>
@@ -17303,16 +17476,24 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                   <p style={{ fontSize: 13, fontWeight: 700, color: C.inkText, margin: "0 0 2px" }}>
                     {dt.toLocaleDateString(dateLocale(), { weekday: "long", day: "numeric", month: "long" })} at {sel.time}
                   </p>
-                  {sel.proposedBy === "student" && <p style={{ fontSize: 11, color: C.brassLabel, margin: "0 0 10px" }}>Your counter-proposal — awaiting teacher</p>}
+                  {sel.proposedBy === "student" && !isConfirmed && sel.status !== "cancelled" && <p style={{ fontSize: 11, color: C.brassLabel, margin: "0 0 10px" }}>Your counter-proposal — awaiting teacher</p>}
+                  {awaitingPayment(sel, teacherPriced) && (
+                    <p style={{ fontSize: 12, fontWeight: 600, color: AMBER_D, margin: "0 0 10px" }}>
+                      {sel.paymentDueAt ? `Waiting for your payment — pay by ${dueWhen(sel)}` : "Waiting for your payment"}
+                    </p>
+                  )}
+                  {sel.status === "cancelled" && sel.cancelReason === "unpaid" && (
+                    <p style={{ fontSize: 12, fontWeight: 600, color: RED_C, margin: "0 0 10px" }}>Cancelled — not paid in time</p>
+                  )}
 
                   {isPending && !isCounter && sessionTimePassed(sel.date, sel.time) && (
                     <p style={{ fontSize: 12, color: AMBER_D, margin: "0 0 8px" }}>This proposed time has already passed — suggest a new one or ask {teacher.name.split(" ")[0]} in Chat.</p>
                   )}
                   {isPending && !isCounter && (
                     <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
-                      {!sessionTimePassed(sel.date, sel.time) && <button onClick={() => approveSession(sel.id)}
-                        style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 13px", borderRadius: 8, background: OK_C, color: "#fff", fontSize: 12, fontWeight: 600, border: "none", cursor: "pointer" }}>
-                        <Check size={12} /> Approve
+                      {!sessionTimePassed(sel.date, sel.time) && <button onClick={() => approveSession(sel.id)} disabled={teacherPriced && (teacherPayReady !== true || payLoading)}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 13px", borderRadius: 8, background: OK_C, color: "#fff", fontSize: 12, fontWeight: 600, border: "none", cursor: teacherPriced && teacherPayReady !== true ? "not-allowed" : "pointer", opacity: teacherPriced && teacherPayReady !== true ? 0.5 : 1 }}>
+                        <Check size={12} /> {teacherPriced ? `Accept & pay €${teacher.teaching.price}` : "Accept"}
                       </button>}
                       <button onClick={() => setShowCounter((prev) => ({ ...prev, [sel.id]: true }))}
                         style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 13px", borderRadius: 8, background: "none", border: `1px solid ${C.inkLine}`, color: C.ivoryDim, fontSize: 12, cursor: "pointer" }}>
@@ -17321,6 +17502,11 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                     </div>
                   )}
 
+                  {isPending && !isCounter && teacherPriced && teacherPayReady === false && !sessionTimePassed(sel.date, sel.time) && (
+                    <p style={{ fontSize: 12, color: "#717171", lineHeight: 1.5, margin: "0 0 10px" }}>
+                      This teacher isn't taking paid bookings yet — you'll be able to pay once their payouts are verified.
+                    </p>
+                  )}
                   {((isPending || isOwnCounter) && isCounter) || (isConfirmed && showCounter[sel.id]) ? (
                     <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 10 }}>
                       <p style={{ fontSize: 12, color: C.ivoryDim, margin: 0 }}>
@@ -17399,22 +17585,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                         This teacher isn't taking paid bookings yet — you'll be able to pay once their payouts are verified.
                       </p>
                     ) : (
-                      <button onClick={() => {
-                        // No optimistic write: lesson_sessions.paid is set
-                        // only by stripe-webhook once Stripe confirms the
-                        // charge (the client's UPDATE grant on that column
-                        // was revoked). Remember which session we're paying
-                        // for so the "processing" hint survives the round
-                        // trip to Stripe and back.
-                        try { sessionStorage.setItem(`artium_pending_pay_${teacher.id}`, `${sel.id}|${Date.now()}`); } catch {}
-                        setPendingPayId(sel.id);
-                        Promise.resolve(onPayLesson(teacher, sel.id)).then((ok) => {
-                          if (ok === false) {
-                            try { sessionStorage.removeItem(`artium_pending_pay_${teacher.id}`); } catch {}
-                            setPendingPayId(null);
-                          }
-                        });
-                      }} disabled={payLoading}
+                      <button onClick={() => startPay(sel.id)} disabled={payLoading}
                         style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 14px", borderRadius: 8, background: "none", border: `1px solid ${C.brass}`, color: C.brassLabel, fontSize: 12, fontWeight: 600, cursor: payLoading ? "not-allowed" : "pointer", opacity: payLoading ? 0.6 : 1, marginBottom: 8 }}>
                         <CreditCard size={13} />
                         {payLoading ? "Redirecting…" : `Pay €${teacher.teaching.price}`}
@@ -21275,7 +21446,7 @@ function LessonPayoutLine({ row, style }) {
   );
 }
 
-function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversations, dmActions }) {
+function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversations, dmActions, priced = false }) {
   // teacherId is only ever passed as myProfile.id (see the one call site),
   // which only exists for a real signed-in profile — always a real uuid here.
   const tid = teacherId;
@@ -21575,7 +21746,7 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
     // id wouldn't match anything a later approve/counter/cancel tried to
     // update or delete by id.
     const rows = dates.map((dateStr) => ({ teacher_id: tid, learner_id: activeLearner.id, session_date: dateStr, session_time: newTime, status: "teacher_proposed", proposed_by: "teacher", paid: false }));
-    supabase.from("lesson_sessions").insert(rows).select("id, session_date, session_time, status, proposed_by, paid, details").then(({ data, error }) => {
+    supabase.from("lesson_sessions").insert(rows).select("id, session_date, session_time, status, proposed_by, paid, payment_due_at, cancel_reason, details").then(({ data, error }) => {
       if (error) { console.error("proposeSession", error.message); setProposeErr(sessionErrMsg(error.message, error.message)); return; }
       setProposeErr("");
       const inserted = (data || []).map(dbRowToSession);
@@ -21954,8 +22125,8 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                                 {dt.toLocaleDateString(dateLocale(), { day: "numeric", month: "short" })} · {sess.time}
                               </td>
                               <td style={{ padding: "9px 12px" }}>
-                                <span style={{ fontSize: 11, fontWeight: 600, color: STATUS_COLOR[sess.status] || C.ivoryDim }}>
-                                  {noShowLabel(sess, sessionReviews[sess.id], "teacher", sess.student.name) || STATUS_LABEL[sess.status] || sess.status}
+                                <span style={{ fontSize: 11, fontWeight: 600, color: awaitingPayment(sess, priced) ? AMBER_D : STATUS_COLOR[sess.status] || C.ivoryDim }}>
+                                  {noShowLabel(sess, sessionReviews[sess.id], "teacher", sess.student.name) || payStatusLabel(sess, priced, "teacher") || STATUS_LABEL[sess.status] || sess.status}
                                 </span>
                                 {sess.status === "no_show" && <TeacherNoShowPanel compact session={sess} review={claimReviewOf(sessionReviews[sess.id])} learnerName={sess.student.name} uid={tid} />}
                                 {sess.status === "no_show" && contestWindowOpen(sess) && !(sessionReviews[sess.id] || []).length && <TeacherReportAction session={sess} mode="contest" />}
@@ -22000,7 +22171,7 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
         // Only then does it retire to My Planning, the archive with amounts.
         const openClaim = (s) => { const r = claimReviewOf(sessionReviews[s.id]); return s.status === "no_show" && !!r && !!r.stage && r.stage !== "closed"; };
         const stripSessions = sessions
-          .filter((s) => s.status !== "cancelled" && (s.status !== "no_show" || openClaim(s)) && (new Date(s.date + "T" + (s.time || "00:00")) >= new Date(Date.now() - 24 * 3600 * 1000) || confirmWindowOpen(s) || openClaim(s)))
+          .filter((s) => (s.status !== "cancelled" || unpaidCancelShown(s)) && (s.status !== "no_show" || openClaim(s)) && (new Date(s.date + "T" + (s.time || "00:00")) >= new Date(Date.now() - 24 * 3600 * 1000) || confirmWindowOpen(s) || openClaim(s)))
           .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
         return (
           <div style={{ padding: "0 0 8px" }}>
@@ -22066,14 +22237,16 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
               {stripSessions.map((s) => {
                 const dt = new Date(s.date + "T" + s.time);
                 const isConfirmed = s.status === "confirmed";
+                const waitPay = awaitingPayment(s, priced);
+                const unpaidGone = s.status === "cancelled";
                 const isSelected = s.id === selectedSessionId;
                 return (
                   <button key={s.id} onClick={() => setSelectedSessionId(isSelected ? null : s.id)}
                     ref={isSelected ? (el) => { if (el) try { el.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" }); } catch { /* older Safari */ } } : undefined}
-                    style={{ flexShrink: 0, width: 110, height: 110, borderRadius: MODERN ? 12 : 14, border: isSelected ? `2px solid ${C.brass}` : `1px solid ${isConfirmed ? OK_LINE : C.inkLine}`, background: MODERN ? "#FFFFFF" : (isConfirmed ? okA("0.10") : warm("0.06")), display: "flex", flexDirection: "column", alignItems: "flex-start", justifyContent: "space-between", padding: 12, cursor: "pointer", boxShadow: isSelected ? `0 0 0 3px ${C.brassDim}` : "none", transition: "box-shadow 0.15s" }}>
+                    style={{ flexShrink: 0, width: 110, height: 110, borderRadius: MODERN ? 12 : 14, border: isSelected ? `2px solid ${C.brass}` : `1px solid ${isConfirmed && !waitPay ? OK_LINE : C.inkLine}`, background: MODERN ? "#FFFFFF" : (isConfirmed && !waitPay ? okA("0.10") : warm("0.06")), display: "flex", flexDirection: "column", alignItems: "flex-start", justifyContent: "space-between", padding: 12, cursor: "pointer", boxShadow: isSelected ? `0 0 0 3px ${C.brassDim}` : "none", transition: "box-shadow 0.15s", opacity: unpaidGone ? 0.75 : 1 }}>
                     <div style={{ display: "flex", justifyContent: "space-between", width: "100%", alignItems: "center" }}>
-                      <span style={{ fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: isConfirmed ? OK_C : AMBER_D }}>
-                        {isConfirmed ? "Confirmed" : s.status === "student_counter" ? "Counter" : s.status === "no_show" ? "No-show" : "Pending"}
+                      <span style={{ fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", lineHeight: 1.15, color: unpaidGone ? RED_C : isConfirmed && !waitPay ? OK_C : AMBER_D }}>
+                        {unpaidGone ? "Cancelled" : waitPay ? "Waiting for payment" : isConfirmed ? (s.paid ? "Booked" : "Confirmed") : s.status === "student_counter" ? "Counter" : s.status === "no_show" ? "No-show" : "Pending"}
                       </span>
                       {s.paid && <span style={{ fontSize: 9, fontWeight: 700, color: "#fff", background: OK_C, borderRadius: 20, padding: "2px 6px" }}>Paid</span>}
                     </div>
@@ -22098,6 +22271,10 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                   <p style={{ fontSize: 13, fontWeight: 700, color: C.inkText, margin: "0 0 2px" }}>
                     {dt.toLocaleDateString(dateLocale(), { weekday: "long", day: "numeric", month: "long" })} at {sel.time}
                   </p>
+
+                  {sel.status === "cancelled" && sel.cancelReason === "unpaid" && (
+                    <p style={{ fontSize: 12, fontWeight: 600, color: RED_C, margin: "0 0 10px" }}>{`Cancelled — ${activeLearner.name.split(" ")[0]} didn't pay`}</p>
+                  )}
 
                   {/* Student counter-proposal: teacher can approve or re-propose */}
                   {isCounter && !showingCounter && (
@@ -22168,11 +22345,11 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                         <span style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 14px", borderRadius: 8, background: OK_BG, color: OK_C, fontSize: 12, fontWeight: 700 }}>
                           <Check size={13} /> Payment received
                         </span>
-                      ) : (
+                      ) : priced ? (
                         <span style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 14px", borderRadius: 8, background: AMBER_BG, color: AMBER_D, fontSize: 12, fontWeight: 600 }}>
-                          ⏳ Awaiting payment from {activeLearner.name.split(" ")[0]}
+                          {sel.paymentDueAt ? `⏳ Waiting for ${activeLearner.name.split(" ")[0]}'s payment (until ${dueWhen(sel)})` : `⏳ Waiting for ${activeLearner.name.split(" ")[0]}'s payment`}
                         </span>
-                      )}
+                      ) : null}
                       {sel.paid && <LessonPayoutLine row={payoutsBySession[sel.id]} style={{ fontSize: 12, margin: "6px 0 0" }} />}
                     </div>
                   )}

@@ -190,6 +190,7 @@ Deno.serve(async (req) => {
     let commissionCents: number;
     let teacherProfileId: string | null = null;
     let teacherAccountId: string | null = null;
+    let sessionDueMs: number | null = null;
     let sessionStartMs: number | null = null;
     // Late-cancellation fee fixed at booking (lesson payments only).
     let lateFeePct: number | null = null;
@@ -282,7 +283,7 @@ Deno.serve(async (req) => {
       }
       const { data: lessonSession, error: lessonSessionError } = await adminClient
         .from("lesson_sessions")
-        .select("id, paid, status, session_date, session_time")
+        .select("id, paid, status, session_date, session_time, payment_due_at")
         .eq("id", sessionId)
         .eq("teacher_id", teacherId)
         .eq("learner_id", user.id)
@@ -293,6 +294,12 @@ Deno.serve(async (req) => {
       if (lessonSession.paid) {
         return new Response(JSON.stringify({ error: "already_paid" }), { status: 400, headers: { ...CORS, "Content-Type": "application/json" } });
       }
+      // A session the unpaid-lesson job cancelled (or any cancelled one), or
+      // one past its payment deadline, can't be paid anymore.
+      if (lessonSession.status === "cancelled"
+          || (lessonSession.payment_due_at && Date.now() > Date.parse(lessonSession.payment_due_at))) {
+        return new Response(JSON.stringify({ error: "payment_deadline_passed", code: "payment_deadline_passed" }), { status: 409, headers: { ...CORS, "Content-Type": "application/json" } });
+      }
       if (lessonSession.status !== "confirmed") {
         return new Response(JSON.stringify({ error: "invalid_session" }), { status: 400, headers: { ...CORS, "Content-Type": "application/json" } });
       }
@@ -302,6 +309,7 @@ Deno.serve(async (req) => {
       // time fails closed as well (!(x >= y) is true for NaN).
       const startMs = parisWallClockToUtc(lessonSession.session_date, lessonSession.session_time).getTime();
       sessionStartMs = startMs;
+      sessionDueMs = lessonSession.payment_due_at ? Date.parse(lessonSession.payment_due_at) : null;
       if (!(startMs - Date.now() >= MIN_LEAD_MS)) {
         return new Response(JSON.stringify({ error: "session_too_soon", code: "session_too_soon" }), { status: 400, headers: { ...CORS, "Content-Type": "application/json" } });
       }
@@ -486,9 +494,16 @@ Deno.serve(async (req) => {
     // lesson starts: max(now + 30 min 20 s, min(now + 31 min, start - 1 min)); the 20 s keeps it
     // above Stripe's minimum whatever the request latency.
     const nowMs = Date.now();
-    const expiresMs = sessionStartMs === null
+    let expiresMs = sessionStartMs === null
       ? nowMs + 31 * 60 * 1000
       : Math.max(nowMs + 30 * 60 * 1000 + 20 * 1000, Math.min(nowMs + 31 * 60 * 1000, sessionStartMs - 60 * 1000));
+    // The page also shouldn't outlive the payment deadline, but Stripe's
+    // minimum wins: with the deadline closer than 30 min the page lives its
+    // minimum, and cancel_unpaid_sessions skips the session while this
+    // payment is pending, so the learner can finish.
+    if (sessionDueMs !== null && Number.isFinite(sessionDueMs)) {
+      expiresMs = Math.max(nowMs + 30 * 60 * 1000 + 20 * 1000, Math.min(expiresMs, sessionDueMs));
+    }
     sessionParams.expires_at = Math.floor(expiresMs / 1000);
 
     let session: Stripe.Checkout.Session;
