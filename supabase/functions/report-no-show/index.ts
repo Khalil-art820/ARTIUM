@@ -1,3 +1,37 @@
+// A learner reports that the teacher didn't show up. NOTHING IS REFUNDED HERE
+// (owner decision 2026-11-30: no-show claims are investigated first).
+//
+// POST { sessionId } with the learner's JWT. Same window as before (the session's
+// start to 7 days after), same eligibility, same abuse cap
+// (learner_limits: 3 reports in 90 days by default).
+//
+// What it does, in ONE database transaction (SQL function open_no_show_claim,
+// service role only):
+//   * a session_reviews row: kind 'no_show_claim' (stage awaiting_teacher,
+//     respond_by = now + 48 h), or, if the teacher had ALREADY marked the learner
+//     absent (a learner_absent review exists), kind 'no_show_disputed' (stage
+//     awaiting_admin: straight to Artium, no 48 h window);
+//   * the session goes to status 'no_show';
+//   * a payment whose transfer is not sent yet is held
+//     (transfer_status 'held', last_transfer_error 'no_show_claim' /
+//     'no_show_disputed'); a transfer already sent is left alone and reversed
+//     only if the learner wins;
+//   * for a claim, the cancellation_events 'no_show_report' row (the abuse cap
+//     counts it). For a disputed one it is added only if an admin says the teacher
+//     was right (resolve_session_review), as before.
+// The money moves later, in respond-no-show (teacher admits), settle-no-show-claims
+// (no reply in 48 h) or admin-payment-action resolve_review, all through
+// _shared/noShowSettlement.ts.
+//
+// Response 200: { status: 'under_review', kind, review_id, respond_by, payout_already_sent }
+//   respond_by is an ISO time for a claim and null for a disputed one.
+// Errors (JSON { error }): Unauthorized (401), Invalid sessionId (400), Forbidden (403),
+// Session not found (404), 'Only a confirmed, paid session can be reported this way.' (400),
+// session_confirmed (409), 'This session hasn't started yet.' (400),
+// 'This session is too old to report ...' (400), booking_restricted (403),
+// 'Payment record not found for this session.' (404), 'This session's payment has already
+// been refunded.' (409), 'No payment intent on record for this session.' (400),
+// not_eligible_no_show (409), already_reported (409), server_error (500).
 import Stripe from "https://esm.sh/stripe@14?target=deno";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
@@ -85,93 +119,6 @@ async function learnerLimits(adminClient: ReturnType<typeof createClient>) {
 // instant the session was due to start — before that, the lesson simply
 // hasn't happened yet; indefinitely after, the report stops being credible.
 const NO_SHOW_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
-
-
-// ---------------------------------------------------------------------
-// Stage 5 (separate charges and transfers). A payment with teacher_account_id
-// set is "new flow": the refund comes out of Artium's own balance, so there
-// is no destination transfer to reverse on it (no reverse_transfer, no
-// refund_application_fee). If the teacher's share was ALREADY transferred
-// (release-transfers, 3 hours after the lesson's start), take back the
-// proportional share with a transfer reversal. If it was not, nothing is
-// clawed back: a full refund marks the payment 'not_applicable' (no transfer
-// will ever happen; 'reversed' is kept for transfers that were taken back),
-// and a partial refund just lowers what release-transfers will pay. A transfer
-// being sent at this very moment ('processing') re-checks Stripe's refund
-// total itself once it lands, and the charge.refunded webhook backs this up.
-// Old-flow payments (no teacher_account_id) keep today's Stripe parameters.
-// Keep syncTransferReversal identical to the copy in stripe-webhook.
-async function audit(adminClient: ReturnType<typeof createClient>, action: string, entityId: string, changes: Record<string, unknown>) {
-  const { error } = await adminClient.rpc("write_audit_log", { p_action: action, p_entity: "payments", p_entity_id: entityId, p_changes: changes });
-  if (error) console.error("audit write failed", action, error.message);
-}
-
-type TransferRow = { id: string; transfer_id: string | null; teacher_amount_cents: number; gross_amount_cents: number };
-
-async function syncTransferReversal(adminClient: ReturnType<typeof createClient>, p: TransferRow, opts: { refundedCents?: number; full?: boolean }) {
-  if (!p.transfer_id) return;
-  let target = -1;
-  const record = async (paid: number, reversed: number) => {
-    const status = reversed >= paid ? "reversed" : reversed > 0 ? "partially_reversed" : "transferred";
-    await adminClient.from("payments")
-      .update({ transfer_status: status, transfer_reversed_cents: reversed, last_transfer_error: null, reversal_attempts: 0, updated_at: new Date().toISOString() })
-      .eq("id", p.id)
-      .in("transfer_status", ["transferred", "partially_reversed", "reversed"]);
-  };
-  try {
-    const transfer = await stripe.transfers.retrieve(p.transfer_id);
-    const paid = transfer.amount;
-    const entitled = opts.full
-      ? 0
-      : Math.max(0, p.teacher_amount_cents - Math.round(p.teacher_amount_cents * (opts.refundedCents ?? 0) / p.gross_amount_cents));
-    target = Math.min(paid, Math.max(0, paid - entitled));
-    let reversed = transfer.amount_reversed;
-    if (target > reversed) {
-      await stripe.transfers.createReversal(
-        transfer.id,
-        { amount: target - reversed, metadata: { payment_id: p.id } },
-        { idempotencyKey: `reversal-${p.id}-${target}` },
-      );
-      reversed = target;
-    }
-    await record(paid, reversed);
-  } catch (err) {
-    // An idempotency / in-progress error can mean the reversal actually
-    // happened (a parallel call): only flag a failure if Stripe still shows
-    // less reversed than the target.
-    try {
-      const again = await stripe.transfers.retrieve(p.transfer_id);
-      if (target >= 0 && again.amount_reversed >= target) {
-        await record(again.amount, again.amount_reversed);
-        return;
-      }
-    } catch { /* fall through to the failure path */ }
-    // The refund / dispute already happened: don't fail the request over this.
-    // release-transfers retries rows flagged 'reversal_failed'.
-    console.error("transfer reversal failed for payment", p.id, (err as Error)?.message);
-    await adminClient.from("payments").update({ last_transfer_error: "reversal_failed", updated_at: new Date().toISOString() }).eq("id", p.id);
-    await audit.bind(null, adminClient)("payment.reversal_failed", p.id, { code: "reversal_failed" });
-  }
-}
-
-// After a refund of `refundedTotalCents` (cumulative) on a new-flow payment.
-async function settleTransferAfterRefund(adminClient: ReturnType<typeof createClient>, paymentId: string, grossCents: number, refundedTotalCents: number) {
-  const { data: fresh } = await adminClient
-    .from("payments")
-    .select("id, transfer_status, transfer_id, teacher_amount_cents, gross_amount_cents")
-    .eq("id", paymentId)
-    .maybeSingle();
-  if (!fresh) return;
-  if (["none", "scheduled", "held", "failed"].includes(fresh.transfer_status)) {
-    if (refundedTotalCents >= grossCents) {
-      await adminClient.from("payments")
-        .update({ transfer_status: "not_applicable", updated_at: new Date().toISOString() })
-        .eq("id", paymentId).in("transfer_status", ["none", "scheduled", "held", "failed"]);
-    }
-  } else if (["transferred", "partially_reversed"].includes(fresh.transfer_status)) {
-    await syncTransferReversal(adminClient, fresh, { refundedCents: refundedTotalCents });
-  }
-}
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
@@ -286,111 +233,44 @@ Deno.serve(async (req) => {
     const paidAtMs = (charge?.created ?? intent.created) * 1000;
     if (paidAtMs >= sessionInstantUtc.getTime()) return json({ error: "not_eligible_no_show" }, 409);
 
-    // The teacher already said the learner didn't come (teacher_mark_learner_absent):
-    // two opposite accounts, so no automatic refund. The report is recorded as
-    // usual, the payment is held and Artium decides (Admin > session reviews,
-    // then the usual Refund / Release actions). If the teacher was already paid,
-    // nothing is reversed here.
-    const { data: absentReview, error: absentError } = await adminClient
-      .from("session_reviews")
-      .select("id")
-      .eq("lesson_session_id", sessionId)
-      .eq("kind", "learner_absent")
-      .maybeSingle();
-    if (absentError) throw new Error("review lookup failed");
-    if (absentReview) {
-      // Review first: if it can't be saved nothing else changes. The learner's
-      // 'no_show_report' strike is NOT recorded here; resolve_session_review adds
-      // it only if an admin decides the teacher was right.
-      const { error: disputeInsertError } = await adminClient.from("session_reviews").insert({
-        lesson_session_id: sessionId,
-        kind: "no_show_disputed",
-        opened_by: user.id,
-      });
-      if (disputeInsertError) {
-        console.error("report-no-show: dispute review not saved for session", sessionId, disputeInsertError.message);
-        return json({ error: "server_error", message: "Something went wrong. Please try again." }, 500);
-      }
-      const heldAt = new Date().toISOString();
-      // The teacher's share was already sent: nothing is held or reversed here,
-      // the admin decides (Refund reverses the transfer through the webhook).
-      const payoutAlreadySent = ["transferred", "partially_reversed"].includes(payment.transfer_status);
-      // A transfer being sent right now is left alone too.
-      const { error: holdError } = await adminClient
-        .from("payments")
-        .update({ transfer_status: "held", last_transfer_error: "no_show_disputed", updated_at: heldAt })
-        .eq("id", payment.id)
-        .in("transfer_status", ["none", "scheduled", "held", "failed"]);
-      if (holdError) console.error("report-no-show: payment hold failed for session", sessionId, holdError.message);
-      const { data: movedSession, error: sessionUpdateError } = await adminClient
-        .from("lesson_sessions")
-        .update({ status: "no_show", updated_at: heldAt })
-        .eq("id", sessionId)
-        .eq("status", "confirmed")
-        .select("id");
-      if (sessionUpdateError || !movedSession || movedSession.length === 0) {
-        console.error("report-no-show: session not moved to no_show", sessionId, sessionUpdateError?.message ?? "no row");
-      }
-      await adminClient.from("direct_messages").insert({
+    // One transaction: lock the session, create the review, hold the payment,
+    // move the session to no_show, record the abuse-cap event.
+    const { data: opened, error: openError } = await adminClient.rpc("open_no_show_claim", {
+      p_session: sessionId,
+      p_learner: user.id,
+    });
+    if (openError) {
+      const msg = openError.message ?? "";
+      if (msg.includes("already_reported")) return json({ error: "already_reported" }, 409);
+      if (msg.includes("session_confirmed")) return json({ error: "session_confirmed" }, 409);
+      if (msg.includes("wrong_state")) return json({ error: "Only a confirmed, paid session can be reported this way." }, 400);
+      if (msg.includes("payment_not_found")) return json({ error: "Payment record not found for this session." }, 404);
+      if (msg.includes("not_allowed")) return json({ error: "Forbidden" }, 403);
+      throw new Error("claim open failed");
+    }
+    const claim = opened as { review_id: string; kind: string; respond_by: string | null; payout_already_sent: boolean };
+
+    // Tell the teacher (best effort: the claim is already saved). The teacher may
+    // have deleted their account since (lesson_sessions.teacher_id is then null).
+    if (lessonSession.teacher_id) {
+      const body = claim.kind === "no_show_claim"
+        ? `The learner reported that the ${lessonSession.session_date} session didn't take place. The payment is on hold. You have 48 hours to reply in your Sessions: either say you didn't make it (the learner is refunded in full) or say you were there and add your side; the Artium team then decides. If you don't reply, the learner is refunded automatically.`
+        : `The learner reported that the ${lessonSession.session_date} session didn't take place, but you said the learner didn't come. The payment is on hold while the Artium team reviews it; you don't need to do anything.`;
+      const { error: dmError } = await adminClient.from("direct_messages").insert({
         sender_id: user.id,
         recipient_id: lessonSession.teacher_id,
-        body: `The learner reported that the ${lessonSession.session_date} session didn't take place, but you said the learner didn't come. The payment is on hold while the Artium team reviews it; you don't need to do anything.`,
+        body,
       });
-      return json({ status: "under_review", payout_already_sent: payoutAlreadySent });
+      if (dmError) console.error("report-no-show: teacher notice not sent for session", sessionId, dmError.message);
     }
 
-    // Always a full refund — no tier math, unlike a learner-initiated
-    // cancellation. The teacher didn't show, so there is no fee to keep.
-    // New flow: a plain refund from Artium's balance (see the Stage 5 note
-    // above); a transfer already sent is reversed right after. Old flow keeps
-    // reverse_transfer + refund_application_fee.
-    await stripe.refunds.create(payment.teacher_account_id
-      ? { payment_intent: payment.payment_intent_id }
-      : { payment_intent: payment.payment_intent_id, reverse_transfer: true, refund_application_fee: true });
-
-    const nowIso = new Date().toISOString();
-    const grossCents = payment.gross_amount_cents;
-
-    await adminClient
-      .from("payments")
-      .update({
-        refunded_cents: payment.refunded_cents + grossCents,
-        status: "refunded",
-        updated_at: nowIso,
-      })
-      .eq("id", payment.id).eq("status", "paid");
-
-    if (payment.teacher_account_id) {
-      await settleTransferAfterRefund(adminClient, payment.id, grossCents, payment.refunded_cents + grossCents);
-    }
-
-    await adminClient
-      .from("lesson_sessions")
-      .update({ status: "no_show", updated_at: nowIso })
-      .eq("id", sessionId)
-      // Only a live confirmed row: never overwrite another outcome.
-      .eq("status", "confirmed");
-
-    await adminClient.from("cancellation_events").insert({
-      learner_id: user.id,
-      session_id: sessionId,
-      kind: "no_show_report",
+    return json({
+      status: "under_review",
+      kind: claim.kind,
+      review_id: claim.review_id,
+      respond_by: claim.respond_by,
+      payout_already_sent: claim.payout_already_sent,
     });
-
-    const { data: learnerProfile } = await adminClient
-      .from("profiles")
-      .select("name")
-      .eq("id", user.id)
-      .maybeSingle();
-    const learnerName = learnerProfile?.name || "Your student";
-
-    await adminClient.from("direct_messages").insert({
-      sender_id: user.id,
-      recipient_id: lessonSession.teacher_id,
-      body: `${learnerName} reported that the ${lessonSession.session_date} session didn't take place; the payment was refunded in full. If this is wrong, contact the Artium team.`,
-    });
-
-    return json({ refundedCents: grossCents, status: "refunded" });
   } catch (err) {
     // Never hand Stripe / Postgres text to the client.
     console.error("report-no-show failed", err?.message);

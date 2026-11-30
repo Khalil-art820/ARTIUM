@@ -105,6 +105,7 @@ const SERVER_ERR_MSG = {
   teacher_cannot_confirm: "Only the learner can confirm this time. They'll see your proposal.",
   reschedule_too_close: "A paid lesson can't be moved to less than 24 hours away. Please choose a later time.",
   session_confirmed: "You confirmed that this session took place, so it can't be reported as a no-show.",
+  already_reported: "You've already reported this lesson.",
 };
 // A profile write the database refused for the country rule raises a message
 // containing the code; turn it into the plain sentence.
@@ -121,6 +122,19 @@ const sessionErrMsg = (m, fallback) => {
 const isCountryErr = (m) => /country_not_available|country_required|teaching_country_not_eligible/.test(String(m || ""));
 const serverErrMsg = (code, fallback) => SERVER_ERR_MSG[String(code || "")] || fallback;
 const isKnownErrMsg = (m) => Object.values(SERVER_ERR_MSG).includes(m);
+// Deleting an account is refused while a lesson dispute is still open (409 open_dispute).
+const OPEN_DISPUTE_MSG = "You can't delete your account while a lesson dispute is open. Once Artium has settled it, you can delete your account.";
+// Account deletion goes through the delete-account function: it refuses while a
+// dispute, an owed refund or a paid lesson / payout is still open, closes the
+// teacher's Stripe account, then deletes the user. Returns "" when deleted.
+const UPCOMING_PAID_MSG = "You can't delete your account yet: you have paid lessons coming up or payments still being processed. Once they're settled, you can delete your account.";
+async function deleteOwnAccount() {
+  const r = await callEdge("delete-account", {});
+  if (r.ok) return "";
+  if (r.code === "open_dispute") return OPEN_DISPUTE_MSG;
+  if (r.code === "upcoming_paid_sessions") return UPCOMING_PAID_MSG;
+  return "Your account couldn't be deleted. Please try again.";
+}
 // Returning from a cancelled Stripe checkout: drop every pending-pay flag
 // (once, at load) and clean the param out of the URL.
 try {
@@ -5644,7 +5658,8 @@ export default function App() {
           }}
           onLogout={learnerLogout}
           onDeleteAccount={async () => {
-            await supabase.rpc("delete_own_account");
+            const delErr = await deleteOwnAccount();
+            if (delErr) { window.alert(delErr); return; }
             await supabase.auth.signOut();
             setLearnerProfile(null);
             setLearnerLoggedOut(false);
@@ -6011,7 +6026,8 @@ export default function App() {
                   setStudents((arr) => arr.map((s) => (s.id === myProfile.id ? updated : s)));
                 }}
                 onDeleteAccount={async () => {
-                await supabase.rpc("delete_own_account");
+                const delErr = await deleteOwnAccount();
+                if (delErr) { window.alert(delErr); return; }
                 await supabase.auth.signOut();
                 clearTabState();
                 navUserRef.current = null;   // as handleLogout: the next sign-in is a sign-in
@@ -10748,6 +10764,8 @@ function useLockedFee(session) {
 
 // Session reviews visible to this account (RLS: the session's teacher and
 // learner), only the columns they may read: {lesson_session_id: [rows]}.
+// Reloads on its 20 s poll and whenever something here changes a review
+// ("artium-reviews-refresh": a report, a reply, a statement).
 function useSessionReviews() {
   const [map, setMap] = React.useState({});
   React.useEffect(() => {
@@ -10755,8 +10773,8 @@ function useSessionReviews() {
     async function load() {
       try {
         const { data, error } = await supabase.from("session_reviews")
-          .select("id, lesson_session_id, kind, status, outcome, created_at, resolved_at")
-          .in("kind", ["learner_absent", "no_show_disputed"]).limit(500);
+          .select("id, lesson_session_id, kind, status, stage, outcome, created_at, resolved_at, respond_by, teacher_reply, teacher_replied_at, learner_statement_at")
+          .in("kind", ["learner_absent", "no_show_disputed", "no_show_claim"]).limit(500);
         if (!live || error || !Array.isArray(data)) return;
         const m = {};
         data.forEach((r) => { (m[r.lesson_session_id] = m[r.lesson_session_id] || []).push(r); });
@@ -10765,10 +10783,12 @@ function useSessionReviews() {
     }
     load();
     const id = setInterval(load, 20000);
-    return () => { live = false; clearInterval(id); };
+    window.addEventListener("artium-reviews-refresh", load);
+    return () => { live = false; clearInterval(id); window.removeEventListener("artium-reviews-refresh", load); };
   }, []);
   return map;
 }
+const reloadSessionReviews = () => { try { window.dispatchEvent(new Event("artium-reviews-refresh")); } catch { /* old browser */ } };
 
 // session_date + session_time are Paris wall-clock; this gives the real
 // instant (ms), whatever the browser's own time zone is.
@@ -10862,13 +10882,6 @@ function SellerTypeLine({ id, style }) {
   );
 }
 
-// A no-show row reads "under review" while an open no_show_disputed review
-// exists for the session; otherwise the normal label stays.
-function noShowLabel(sess, reviews) {
-  if (sess.status !== "no_show") return null;
-  return (reviews || []).some((r) => r.kind === "no_show_disputed" && r.status === "open") ? "No-show — under review" : null;
-}
-
 // Teacher side of a missed lesson: "Learner didn't show up" (paid, confirmed,
 // started less than 7 days ago) or "Contest this report" (the learner
 // reported the teacher absent, status no_show). Both go to Artium for review.
@@ -10932,6 +10945,380 @@ function TeacherReportAction({ session, mode, style }) {
       )}
     </div>
   );
+}
+
+// The investigation of a "the teacher didn't show" report. The learner's
+// report opens a no_show_claim review (stage awaiting_teacher for 48 h, then
+// awaiting_admin if the teacher says they were there, closed when settled).
+const CLAIM_KINDS = ["no_show_claim", "no_show_disputed"];
+function claimReviewOf(reviews) {
+  const list = (reviews || []).filter((r) => CLAIM_KINDS.includes(r.kind));
+  if (!list.length) return null;
+  return [...list].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
+}
+const reviewWhen = (iso) => new Date(iso).toLocaleString(dateLocale(), { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+// The teacher can still answer: claim waiting for them, window open, no reply yet.
+const canReplyNoShow = (r) => !!r && r.kind === "no_show_claim" && r.stage === "awaiting_teacher" && !r.teacher_reply && !!r.respond_by && new Date(r.respond_by).getTime() > Date.now();
+// The session list label for a no_show session, from the review (not "refunded").
+// role: "teacher" | "learner" (whose screen); otherName: the other person's name.
+function noShowLabel(sess, reviews, role, otherName) {
+  if (sess.status !== "no_show") return null;
+  const r = claimReviewOf(reviews);
+  const asTeacher = role === "teacher";
+  const nm = otherName ? String(otherName).split(" ")[0] : "";
+  if (r && r.stage) {
+    if (r.stage === "closed") {
+      if (r.outcome === "teacher_right") return asTeacher ? "Artium decided in your favour — you'll be paid" : "Artium decided the lesson took place";
+      return "No-show — refunded";
+    }
+    if (r.teacher_reply === "admitted") return "Refund in progress";
+    if (r.stage === "awaiting_teacher") {
+      if (!r.respond_by) return "Under review by Artium";
+      if (new Date(r.respond_by).getTime() <= Date.now()) return "Refund in progress";
+      const until = reviewWhen(r.respond_by);
+      if (asTeacher) return nm ? `${nm} reported you didn't show up — reply by ${until}` : `Your learner reported you didn't show up — reply by ${until}`;
+      return nm ? `Reported — waiting for ${nm}'s reply (until ${until})` : `Reported — waiting for your teacher's reply (until ${until})`;
+    }
+    return "Under review by Artium";
+  }
+  // Legacy rows: a disputed report read "under review" while open.
+  return (reviews || []).some((x) => x.kind === "no_show_disputed" && x.status === "open") ? "No-show — under review" : null;
+}
+
+// ---- Evidence files (screenshots, PDFs) for a no-show investigation ----
+const EVIDENCE_MAX_FILES = 5;
+const EVIDENCE_MAX_BYTES = 10 * 1024 * 1024;
+const EVIDENCE_CT = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", pdf: "application/pdf" };
+function evidenceExtOf(file) {
+  const e = (String(file?.name || "").split(".").pop() || "").toLowerCase();
+  if (EVIDENCE_CT[e]) return e;
+  const t = String(file?.type || "").toLowerCase();
+  return Object.keys(EVIDENCE_CT).find((k) => EVIDENCE_CT[k] === t && k !== "jpeg") || null;
+}
+// Uploads to dispute-evidence/{review}/{me}/{uuid}.{ext}; returns how many failed.
+async function uploadEvidence(reviewId, uid, files) {
+  let failed = 0;
+  for (const f of files) {
+    const ext = evidenceExtOf(f);
+    if (!ext || f.size > EVIDENCE_MAX_BYTES) { failed++; continue; }
+    const path = `${reviewId}/${uid}/${crypto.randomUUID().toLowerCase()}.${ext}`;
+    try {
+      const { error } = await supabase.storage.from("dispute-evidence").upload(path, f, { upsert: false, contentType: EVIDENCE_CT[ext] });
+      if (error) failed++;
+    } catch { failed++; }
+  }
+  return failed;
+}
+function EvidenceFilesField({ files, setFiles, disabled }) {
+  const [err, setErr] = useState("");
+  const inputRef = useRef(null);
+  function pick(e) {
+    const picked = Array.from(e.target.files || []);
+    e.target.value = "";
+    const next = [...files];
+    let problem = "";
+    for (const f of picked) {
+      if (!evidenceExtOf(f)) { problem = "Only images (PNG, JPG, WebP) and PDF files can be attached."; continue; }
+      if (f.size > EVIDENCE_MAX_BYTES) { problem = "A file is over 10 MB."; continue; }
+      if (next.length >= EVIDENCE_MAX_FILES) { problem = "You can attach up to 5 files."; break; }
+      next.push(f);
+    }
+    setFiles(next); setErr(problem);
+  }
+  return (
+    <div>
+      <input ref={inputRef} type="file" multiple accept="image/png,image/jpeg,image/webp,application/pdf,.png,.jpg,.jpeg,.webp,.pdf" onChange={pick} style={{ display: "none" }} />
+      <button type="button" disabled={disabled || files.length >= EVIDENCE_MAX_FILES} onClick={() => inputRef.current && inputRef.current.click()}
+        style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: C.brassLabel, background: "none", border: `1px solid ${C.brass}`, borderRadius: 8, padding: "6px 12px", cursor: disabled ? "not-allowed" : "pointer", fontWeight: 600, opacity: disabled ? 0.6 : 1 }}>
+        <Upload size={13} /> Add screenshots or files (optional)
+      </button>
+      <p style={{ fontSize: 11, color: C.ivoryDim, margin: "4px 0 0" }}>Images or PDF, up to 5 files, 10 MB each.</p>
+      {files.map((f, i) => (
+        <div key={`${f.name}-${i}`} style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 5, fontSize: 12, color: C.inkText }}>
+          <span data-no-translate="" style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.name}</span>
+          <button type="button" disabled={disabled} onClick={() => setFiles(files.filter((_, j) => j !== i))} aria-label="Remove file"
+            style={{ background: "none", border: "none", cursor: "pointer", color: C.ivoryDim, padding: 0, display: "flex" }}><X size={13} /></button>
+        </div>
+      ))}
+      {err && <p style={{ fontSize: 12, color: RED_C, margin: "5px 0 0" }}>{err}</p>}
+    </div>
+  );
+}
+const FILES_FAILED_MSG = "Some files couldn't be uploaded. Please try again.";
+
+// Calls an edge function with the signed-in session; never throws.
+async function callEdge(fn, body) {
+  try {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) return { ok: false, status: 401, code: "unauthorized", data: {} };
+    const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/${fn}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": `Bearer ${session.access_token}` },
+      body: JSON.stringify(body),
+    });
+    const text = await res.text();
+    let data = {};
+    try { data = JSON.parse(text); } catch { data = { error: text }; }
+    return { ok: res.ok, status: res.status, code: typeof data?.error === "string" ? data.error : "", data: data || {} };
+  } catch { return { ok: false, status: 0, code: "network", data: {} }; }
+}
+const GENERIC_ERR = "Something went wrong. Please try again.";
+// Every error report-no-show can return, as a plain sentence.
+function reportNoShowErrMsg(status, code) {
+  const c = String(code || "");
+  if (SERVER_ERR_MSG[c]) return SERVER_ERR_MSG[c];
+  if (status === 401 || /^Unauthorized/i.test(c)) return "Please sign in again to report this.";
+  if (/hasn't started/i.test(c)) return "This lesson hasn't started yet.";
+  if (/too old/i.test(c)) return "It's too late to report this lesson.";
+  if (/Only a confirmed, paid/i.test(c)) return "Only a confirmed, paid lesson can be reported as a no-show.";
+  if (/already been refunded/i.test(c)) return "This lesson's payment has already been refunded.";
+  if (/Payment record not found|No payment intent/i.test(c)) return "We couldn't find the payment for this lesson. Please contact the Artium team.";
+  if (status === 403 || status === 404 || status === 400) return "This lesson can't be reported.";
+  return GENERIC_ERR;
+}
+function respondNoShowErrMsg(code) {
+  switch (String(code || "")) {
+    case "already_replied": return "You've already replied to this report.";
+    case "window_closed": return "The time to reply has passed.";
+    case "invalid_input": return "Please write a short message (up to 1000 characters).";
+    case "forbidden": case "review_not_found": return "This report can't be answered.";
+    case "unauthorized": return "Please sign in again to reply.";
+    default: return GENERIC_ERR;
+  }
+}
+function statementErrMsg(m) {
+  const t = String(m || "");
+  return /not_allowed/.test(t) ? "You can't add to this report."
+    : /wrong_state/.test(t) ? "This report can't take your side any more."
+    : /already_added/.test(t) ? "You've already added your side."
+    : /invalid_message/.test(t) ? "Please write a short message (up to 1000 characters)."
+    : GENERIC_ERR;
+}
+
+function NoShowDialog({ onClose, busy, children }) {
+  return (
+    <div style={{ position: "fixed", inset: 0, background: "rgba(10,20,40,0.45)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 999 }}
+      onClick={() => { if (!busy) onClose(); }}>
+      <div style={{ background: SURF, borderRadius: 16, padding: "28px 28px 24px", maxWidth: 360, width: "90%", maxHeight: "90vh", overflowY: "auto", boxShadow: "0 8px 32px rgba(0,0,0,0.18)" }}
+        onClick={(e) => e.stopPropagation()}>
+        {children}
+      </div>
+    </div>
+  );
+}
+const noShowTextarea = { width: "100%", background: C.inkSoft, border: `1px solid ${C.inkLine}`, borderRadius: 9, padding: "8px 10px", fontSize: 13, color: C.inkText, outline: "none", resize: "vertical", boxSizing: "border-box", fontFamily: FONT_BODY };
+
+// Learner side, in the lesson room: where the report stands, files, and "add your side".
+function LearnerNoShowPanel({ session, review, teacherName, uid, style }) {
+  const [adding, setAdding] = useState(false);
+  const [files, setFiles] = useState([]);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [note, setNote] = useState("");
+  if (!review || !CLAIM_KINDS.includes(review.kind)) return null;
+  const nm = teacherName ? String(teacherName).split(" ")[0] : "";
+  const label = noShowLabel(session, [review], "learner", teacherName);
+  const open = review.stage && review.stage !== "closed";
+  const needsSide = review.stage === "awaiting_admin" && review.teacher_reply === "contested" && !review.learner_statement_at;
+  async function sendFiles() {
+    if (!files.length) return;
+    setBusy(true); setErr(""); setNote("");
+    const failed = await uploadEvidence(review.id, uid, files);
+    if (failed) setErr(FILES_FAILED_MSG); else { setNote("Files sent to Artium."); setAdding(false); }
+    setFiles(failed ? files : []);
+    setBusy(false);
+  }
+  async function sendSide() {
+    if (!text.trim()) return;
+    setBusy(true); setErr(""); setNote("");
+    try {
+      const { error } = await supabase.rpc("learner_add_statement", { p_review: review.id, p_message: text.trim() });
+      if (error) { setErr(statementErrMsg(error.message)); if (/already_added|wrong_state/.test(String(error.message))) reloadSessionReviews(); setBusy(false); return; }
+      const failed = files.length ? await uploadEvidence(review.id, uid, files) : 0;
+      if (failed) setNote("Your side was sent, but some files couldn't be uploaded.");
+      setText(""); setFiles([]);
+      reloadSessionReviews();
+    } catch { setErr(GENERIC_ERR); }
+    setBusy(false);
+  }
+  return (
+    <div style={{ marginTop: 10, ...style }}>
+      {label && <p style={{ fontSize: 12.5, fontWeight: 600, color: C.burgundy, margin: 0 }}>{label}</p>}
+      {needsSide && (
+        <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+          <p style={{ fontSize: 12.5, color: C.inkText, margin: 0, lineHeight: 1.5 }}>
+            {nm ? `${nm} says they were there. Add your side for Artium` : "Your teacher says they were there. Add your side for Artium"}
+          </p>
+          <textarea value={text} onChange={(e) => setText(e.target.value.slice(0, 1000))} rows={4} disabled={busy}
+            placeholder="Explain what happened (required)" style={noShowTextarea} />
+          <EvidenceFilesField files={files} setFiles={setFiles} disabled={busy} />
+          <div>
+            <button onClick={sendSide} disabled={busy || !text.trim()}
+              style={{ padding: "7px 14px", borderRadius: 9, background: C.brass, color: C.brassText, fontSize: 12, fontWeight: 600, border: "none", cursor: busy || !text.trim() ? "not-allowed" : "pointer", opacity: busy || !text.trim() ? 0.6 : 1 }}>
+              {busy ? "Sending…" : "Send to Artium"}
+            </button>
+          </div>
+        </div>
+      )}
+      {review.learner_statement_at && <p style={{ fontSize: 12.5, color: OK_C, margin: "6px 0 0" }}>Your side was sent to Artium.</p>}
+      {open && !needsSide && (
+        <div style={{ marginTop: 8 }}>
+          {!adding ? (
+            <button onClick={() => { setAdding(true); setNote(""); setErr(""); }}
+              style={{ fontSize: 11.5, color: C.ivoryDim, background: "none", border: "none", textDecoration: "underline", cursor: "pointer", padding: 0 }}>
+              Add screenshots or files
+            </button>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <EvidenceFilesField files={files} setFiles={setFiles} disabled={busy} />
+              <div style={{ display: "flex", gap: 8 }}>
+                <button onClick={sendFiles} disabled={busy || !files.length}
+                  style={{ padding: "7px 14px", borderRadius: 9, background: C.brass, color: C.brassText, fontSize: 12, fontWeight: 600, border: "none", cursor: busy || !files.length ? "not-allowed" : "pointer", opacity: busy || !files.length ? 0.6 : 1 }}>
+                  {busy ? "Sending…" : "Send to Artium"}
+                </button>
+                <button onClick={() => { setAdding(false); setFiles([]); setErr(""); }} disabled={busy}
+                  style={{ padding: "7px 12px", borderRadius: 9, background: "none", border: `1px solid ${C.inkLine}`, color: C.ivoryDim, fontSize: 12, cursor: "pointer" }}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+      {note && <p style={{ fontSize: 12, color: OK_C, margin: "6px 0 0" }}>{note}</p>}
+      {err && <p style={{ fontSize: 12, color: RED_C, margin: "6px 0 0" }}>{err}</p>}
+    </div>
+  );
+}
+
+// Teacher side: the 48 h reply ("I didn't make it" / "I was there"). compact =
+// only the buttons (the My Planning row already prints the label).
+function TeacherNoShowPanel({ session, review, learnerName, uid, compact, style }) {
+  const [dlg, setDlg] = useState(null); // "admit" | "contest"
+  const [msg, setMsg] = useState("");
+  const [files, setFiles] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [note, setNote] = useState("");
+  if (!review || !CLAIM_KINDS.includes(review.kind)) return null;
+  const nm = learnerName ? String(learnerName).split(" ")[0] : "";
+  const label = compact ? null : noShowLabel(session, [review], "teacher", learnerName);
+  const canReply = canReplyNoShow(review);
+  async function send(reply) {
+    if (reply === "contested" && !msg.trim()) return;
+    setBusy(true); setErr(""); setNote("");
+    const r = await callEdge("respond-no-show", { reviewId: review.id, reply, ...(reply === "contested" ? { message: msg.trim() } : {}) });
+    if (!r.ok) {
+      setErr(respondNoShowErrMsg(r.code));
+      if (r.code === "already_replied" || r.code === "window_closed") { setDlg(null); reloadSessionReviews(); }
+      setBusy(false);
+      return;
+    }
+    let failed = 0;
+    if (reply === "contested" && files.length) failed = await uploadEvidence(r.data?.review_id || review.id, uid, files);
+    setDlg(null); setMsg(""); setFiles([]);
+    if (failed) setNote("Your reply was sent, but some files couldn't be uploaded.");
+    reloadSessionReviews();
+    setBusy(false);
+  }
+  const btn = (primary) => ({ padding: "7px 14px", borderRadius: 9, fontSize: 12, fontWeight: 600, cursor: busy ? "not-allowed" : "pointer", border: primary ? "none" : `1px solid ${C.inkLine}`, background: primary ? C.brass : "none", color: primary ? C.brassText : C.ivoryDim, opacity: busy ? 0.6 : 1 });
+  return (
+    <div style={{ marginTop: compact ? 8 : 10, ...style }}>
+      {label && <p style={{ fontSize: 12.5, fontWeight: 600, color: C.burgundy, margin: 0 }}>{label}</p>}
+      {canReply && (
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: label ? 8 : 0 }}>
+          <button onClick={() => { setErr(""); setDlg("admit"); }} disabled={busy} style={btn(false)}>I didn't make it</button>
+          <button onClick={() => { setErr(""); setDlg("contest"); }} disabled={busy} style={btn(true)}>I was there</button>
+        </div>
+      )}
+      {note && <p style={{ fontSize: 12, color: OK_C, margin: "6px 0 0" }}>{note}</p>}
+      {err && !dlg && <p style={{ fontSize: 12, color: RED_C, margin: "6px 0 0" }}>{err}</p>}
+      {dlg === "admit" && (
+        <NoShowDialog onClose={() => setDlg(null)} busy={busy}>
+          <p style={{ fontSize: 14, color: C.inkText, margin: "0 0 20px", lineHeight: 1.55, textAlign: "center" }}>
+            {nm ? `${nm} will be refunded in full and you won't be paid for this lesson.` : "Your learner will be refunded in full and you won't be paid for this lesson."}
+          </p>
+          {err && <p style={{ fontSize: 12.5, color: RED_C, margin: "0 0 14px", lineHeight: 1.5 }}>{err}</p>}
+          <div style={{ display: "flex", gap: 10 }}>
+            <button onClick={() => setDlg(null)} disabled={busy}
+              style={{ flex: 1, padding: "10px 0", borderRadius: 10, border: `1px solid ${C.inkLine}`, background: "none", color: C.inkText, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>Cancel</button>
+            <button onClick={() => send("admitted")} disabled={busy}
+              style={{ flex: 1, padding: "10px 0", borderRadius: 10, border: "none", background: RED_C, color: "#fff", fontSize: 13, fontWeight: 600, cursor: busy ? "not-allowed" : "pointer", opacity: busy ? 0.6 : 1 }}>
+              {busy ? "Sending…" : "Confirm"}
+            </button>
+          </div>
+        </NoShowDialog>
+      )}
+      {dlg === "contest" && (
+        <NoShowDialog onClose={() => setDlg(null)} busy={busy}>
+          <p style={{ fontSize: 16, fontWeight: 700, color: C.inkText, margin: "0 0 10px" }}>I was there</p>
+          <textarea value={msg} onChange={(e) => setMsg(e.target.value.slice(0, 1000))} rows={5} disabled={busy}
+            placeholder="Explain what happened — Artium will review both sides" style={noShowTextarea} />
+          <div style={{ marginTop: 10 }}><EvidenceFilesField files={files} setFiles={setFiles} disabled={busy} /></div>
+          {err && <p style={{ fontSize: 12.5, color: RED_C, margin: "10px 0 0", lineHeight: 1.5 }}>{err}</p>}
+          <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
+            <button onClick={() => setDlg(null)} disabled={busy}
+              style={{ flex: 1, padding: "10px 0", borderRadius: 10, border: `1px solid ${C.inkLine}`, background: "none", color: C.inkText, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>Cancel</button>
+            <button onClick={() => send("contested")} disabled={busy || !msg.trim()}
+              style={{ flex: 1, padding: "10px 0", borderRadius: 10, border: "none", background: C.brass, color: C.brassText, fontSize: 13, fontWeight: 600, cursor: busy || !msg.trim() ? "not-allowed" : "pointer", opacity: busy || !msg.trim() ? 0.6 : 1 }}>
+              {busy ? "Sending…" : "Send to Artium"}
+            </button>
+          </div>
+        </NoShowDialog>
+      )}
+    </div>
+  );
+}
+
+// The bell rows for a no-show investigation, polled:
+// [{ type: "reply"|"contested"|"admitted"|"decided", key, reviewId, sessionId, otherId, date, time, respondBy, outcome }].
+function noShowBellType(role, r) {
+  const recent = (iso) => !!iso && Date.now() - new Date(iso).getTime() < 14 * DAY_MS;
+  if (r.stage === "awaiting_teacher") return role === "teacher" && canReplyNoShow(r) ? "reply" : null;
+  if (r.stage === "awaiting_admin") return role === "learner" && r.kind === "no_show_claim" && r.teacher_reply === "contested" && !r.learner_statement_at ? "contested" : null;
+  if (r.stage === "closed") {
+    if (r.teacher_reply === "admitted") return role === "learner" && recent(r.teacher_replied_at) ? "admitted" : null;
+    // Closed by an admin: the teacher contested (or it was a disputed no-show) and an outcome was set.
+    const byAdmin = !!r.outcome && (r.teacher_reply === "contested" || r.kind === "no_show_disputed");
+    return byAdmin && recent(r.resolved_at) ? "decided" : null;
+  }
+  return null;
+}
+function useNoShowBellRows(role, userId, enabled) {
+  const [rows, setRows] = React.useState([]);
+  React.useEffect(() => {
+    if (!enabled || !userId) { setRows([]); return; }
+    let live = true;
+    async function load() {
+      try {
+        const rv = await supabase.from("session_reviews")
+          .select("id, lesson_session_id, kind, status, stage, outcome, resolved_at, respond_by, teacher_reply, teacher_replied_at, learner_statement_at")
+          .in("kind", ["no_show_claim", "no_show_disputed"]).limit(200);
+        if (rv.error || !Array.isArray(rv.data)) return;
+        const typed = rv.data.map((r) => ({ r, type: noShowBellType(role, r) })).filter((x) => x.type);
+        if (!typed.length) { if (live) setRows([]); return; }
+        const ls = await supabase.from("lesson_sessions").select("id, teacher_id, learner_id, session_date, session_time")
+          .in("id", typed.map((x) => x.r.lesson_session_id)).eq(role === "teacher" ? "teacher_id" : "learner_id", userId);
+        if (ls.error || !Array.isArray(ls.data)) return;
+        const byId = {}; ls.data.forEach((s) => { byId[s.id] = s; });
+        const out = typed.filter((x) => byId[x.r.lesson_session_id]).map(({ r, type }) => {
+          const s = byId[r.lesson_session_id];
+          return {
+            type, key: `${type}:${r.id}`, reviewId: r.id, sessionId: s.id,
+            otherId: role === "teacher" ? s.learner_id : s.teacher_id, date: s.session_date, time: s.session_time,
+            respondBy: r.respond_by, outcome: r.outcome,
+          };
+        });
+        if (live) setRows(out);
+      } catch { /* defensive: columns not there yet */ }
+    }
+    load();
+    const t = setInterval(() => { if (!document.hidden) load(); }, 15000);
+    window.addEventListener("artium-reviews-refresh", load);
+    return () => { live = false; clearInterval(t); window.removeEventListener("artium-reviews-refresh", load); };
+  }, [role, userId, enabled]);
+  return rows;
 }
 
 // ---- "The session took place" ----
@@ -11063,7 +11450,7 @@ function SessionTookPlace({ session, me, otherName, conf, onDone, style }) {
             <p style={{ fontSize: 14, color: C.inkText, margin: "0 0 20px", lineHeight: 1.55 }}>
               {me === "learner"
                 ? `Confirm your session on ${date} took place? By confirming, you agree this lesson took place and you won't be able to report a no-show for it.`
-                : `Confirm your session on ${date} with ${otherName} took place? ${otherName} will be asked to confirm too.`}
+                : `Confirm your session on ${date} with ${otherName} took place? ${otherName} will be asked to confirm too. You won't be able to report that ${otherName} didn't show up.`}
             </p>
             {err && <p style={{ fontSize: 12.5, color: RED_C, margin: "0 0 14px", lineHeight: 1.5 }}>{err}</p>}
             <div style={{ display: "flex", gap: 10 }}>
@@ -11226,11 +11613,15 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
   // A learner confirmed a session took place and I haven't yet. Keyed by
   // session id + their timestamp.
   const confirmRows = useIncomingConfirmations("teacher", myProfile?.id, !!(networkFeeds && myProfile?.id));
+  // No-show investigation: a claim waiting for my reply, and Artium's decisions.
+  const noShowRows = useNoShowBellRows("teacher", myProfile?.id, !!(networkFeeds && myProfile?.id));
+  const [ackNoShowKeys, setAckNoShowKeys] = React.useState(() => readAckIds("artium_ack_noshow_v1"));
+  const [ackTeachOff, setAckTeachOff] = React.useState(() => readAckIds("artium_ack_teachoff_v1"));
   const [ackConfirmKeys, setAckConfirmKeys] = React.useState(() => readAckIds("artium_ack_confirm_v1"));
   const confirmKeyOf = (r) => `${r.sessionId}:${r.theirAt}`;
   const [confirmNames, setConfirmNames] = React.useState({});
   React.useEffect(() => {
-    if (!confirmRows.length || !myProfile?.id) return;
+    if ((!confirmRows.length && !noShowRows.length) || !myProfile?.id) return;
     let live = true;
     fetchIncomingTeachRequests(myProfile.id).then((rs) => {
       if (!live) return;
@@ -11238,7 +11629,7 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
       setConfirmNames(m);
     });
     return () => { live = false; };
-  }, [confirmRows.length, myProfile?.id]);
+  }, [confirmRows.length, noShowRows.length, myProfile?.id]);
   // Connection requests to me, and my requests that were accepted.
   const conn = useConnections(networkFeeds ? myProfile?.id : null);
   const connIn = conn.rows.filter((r) => r.status === "pending" && r.addressee_id === myProfile?.id);
@@ -11296,21 +11687,30 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
   // Watched for any signed-in musician (blocked people have teaching off). The
   // server clears the block (lifted_at) and never switches teaching back on.
   const [teachLift, setTeachLift] = React.useState(null);   // { at, name } | null
+  // "Teaching was turned off": an open block that really switched teaching off.
+  const [teachOff, setTeachOff] = React.useState(null);   // { at, name } | null
   const [ackTeachLift, setAckTeachLift] = React.useState(() => readAckIds("artium_ack_teachlift_v1"));
   const liftWatch = !!(networkFeeds && myProfile?.id);
   const loadLift = React.useCallback(async () => {
     if (!liftWatch) return;
     try {
-      const r = await supabase.from("teaching_country_blocks").select("country, lifted_at").eq("profile_id", myProfile.id).maybeSingle();
+      const r = await supabase.from("teaching_country_blocks").select("country, blocked_at, lifted_at, teacher_was_on").eq("profile_id", myProfile.id).maybeSingle();
       if (r.error) return;
-      if (!r.data || !r.data.lifted_at) { setTeachLift(null); return; }
+      if (!r.data) { setTeachLift(null); setTeachOff(null); return; }
       const list = await loadCountries().catch(() => []);
       const row = list.find((c) => c.iso2 === r.data.country);
-      setTeachLift({ at: String(r.data.lifted_at), name: row ? countryLabel(row, currentLanguage()) : r.data.country });
+      const name = row ? countryLabel(row, currentLanguage()) : r.data.country;
+      if (!r.data.lifted_at) {
+        setTeachLift(null);
+        setTeachOff(r.data.teacher_was_on === true && r.data.blocked_at ? { at: String(r.data.blocked_at), name } : null);
+        return;
+      }
+      setTeachOff(null);
+      setTeachLift({ at: String(r.data.lifted_at), name });
     } catch { /* defensive: stay quiet */ }
   }, [liftWatch, myProfile?.id]);
   React.useEffect(() => {
-    if (!liftWatch) { setTeachLift(null); return; }
+    if (!liftWatch) { setTeachLift(null); setTeachOff(null); return; }
     loadLift();
     const tick = () => { if (!document.hidden) loadLift(); };
     const t = setInterval(tick, 30000);
@@ -11318,6 +11718,7 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
     return () => { clearInterval(t); document.removeEventListener("visibilitychange", tick); };
   }, [liftWatch, loadLift]);
   const showTeachLift = !!teachLift && !ackTeachLift.includes(teachLift.at);
+  const showTeachOff = !!teachOff && !ackTeachOff.includes(teachOff.at);
   const saveIds = (key, ids, set) => { try { localStorage.setItem(key, JSON.stringify(ids)); } catch { /* private mode */ } set(ids); };
   const ref = React.useRef(null);
 
@@ -11345,6 +11746,8 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
     saveIds("artium_ack_connreq_v1", connIn.map((r) => r.id), setAckConnReq);
     if (showPayoutNote) saveIds("artium_ack_payout_v1", [payoutAckId], setAckPayout);
     if (showTeachLift) saveIds("artium_ack_teachlift_v1", [...ackTeachLift, teachLift.at], setAckTeachLift);
+    if (showTeachOff) saveIds("artium_ack_teachoff_v1", [...ackTeachOff, teachOff.at], setAckTeachOff);
+    saveIds("artium_ack_noshow_v1", Array.from(new Set([...ackNoShowKeys, ...noShowRows.map((r) => r.key)])), setAckNoShowKeys);
     if (includePromos) {
       saveIds("artium_seen_connacc_v1", Array.from(new Set([...seenConnAcc, ...connAccepted.map((r) => r.id)])), setSeenConnAcc);
       const promoKeys = myPromoDecisions.map((p) => promoKeyOf(p));
@@ -11490,7 +11893,9 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
   const newConnAcc = connAccepted.filter((r) => !seenConnAcc.includes(r.id));
   const newPayoutNote = showPayoutNote && !ackPayout.includes(payoutAckId) ? 1 : 0;
   const newTeachLift = showTeachLift ? 1 : 0;
-  const feedTotal = newConfirmCount + newTeachLift + newPayoutNote + newConnReq + newConnAcc.length + newCounterCount + newTeachCount + newHireCount + composerBadgeCount + newsBadgeCount + newPromoDecisions.length + newTrackDecisions.length;
+  const newTeachOff = showTeachOff ? 1 : 0;
+  const newNoShowCount = noShowRows.filter((r) => !ackNoShowKeys.includes(r.key)).length;
+  const feedTotal = newNoShowCount + newTeachOff + newConfirmCount + newTeachLift + newPayoutNote + newConnReq + newConnAcc.length + newCounterCount + newTeachCount + newHireCount + composerBadgeCount + newsBadgeCount + newPromoDecisions.length + newTrackDecisions.length;
   const totalCount = (networkFeeds ? feedTotal : pending.length + promoPending.length) + partnerNew.length;
 
   // A ~40px tinted tile, its icon, a title over a status line, and a
@@ -11632,6 +12037,19 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
                   <span style={{ flex: 1, minWidth: 0 }}>
                     <p className="tm-ntitle" style={{ margin: 0, fontSize: 15, fontWeight: 600, color: C.ivory, lineHeight: 1.3 }}>{payoutKind === "fix" ? "Your payment account needs attention." : "You haven't set up your payment account yet."}</p>
                     <p className="tm-nsub" style={{ margin: "2px 0 0", fontSize: 13, color: C.ivoryDim, lineHeight: 1.3 }}>{payoutKind === "fix" ? "Stripe can't pay you right now. Open Payment account to see what it needs." : "Set it up to receive paid bookings."}</p>
+                  </span>
+                </button>
+              )}
+              {/* Teaching was switched off because Artium can't pay teachers in their country. */}
+              {showTeachOff && (
+                <button key="teach-off-note" className="tm-nrow is-unread"
+                  onClick={() => { saveIds("artium_ack_teachoff_v1", [...ackTeachOff, teachOff.at], setAckTeachOff); setOpen(false); try { window.dispatchEvent(new Event("artium-edit-teaching")); } catch { /* old browser */ } }}
+                  style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, textAlign: "left", padding: "13px 16px", border: "none", borderBottom: `1px solid ${C.inkLine}`, background: "transparent", cursor: "pointer", fontFamily: FONT_BODY }}>
+                  <span className="tm-ntile" style={{ width: 40, height: 40, borderRadius: 12, flexShrink: 0, background: "rgba(232,134,46,0.14)", color: AMBER_C, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                    <GraduationCap size={18} strokeWidth={2} />
+                  </span>
+                  <span style={{ flex: 1, minWidth: 0 }}>
+                    <p className="tm-ntitle" style={{ margin: 0, fontSize: 15, fontWeight: 600, color: C.ivory, lineHeight: 1.3 }}>{`Teaching was turned off: Artium can't pay teachers in ${teachOff.name} yet. We'll let you know when that changes.`}</p>
                   </span>
                 </button>
               )}
@@ -11803,6 +12221,33 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
                           ? `${first} confirmed your session on ${sessionDayLabel(r.date)} took place. Confirm?`
                           : `Your learner confirmed your session on ${sessionDayLabel(r.date)} took place. Confirm?`}
                       </p>
+                    </span>
+                  </button>
+                );
+              })}
+              {/* A learner reported I didn't show up (reply within 48 h), or Artium decided. */}
+              {noShowRows.map((r) => {
+                const first = confirmNames[r.otherId] ? String(confirmNames[r.otherId]).split(" ")[0] : "";
+                const day = sessionDayLabel(r.date);
+                const text = r.type === "reply"
+                  ? (first ? `${first} reported you didn't show up on ${day}. Reply by ${reviewWhen(r.respondBy)}.` : `Your learner reported you didn't show up on ${day}. Reply by ${reviewWhen(r.respondBy)}.`)
+                  : r.outcome === "teacher_right"
+                    ? `Artium decided on the report for ${day} in your favour: you'll be paid.`
+                    : `Artium decided on the report for ${day}: the learner was refunded.`;
+                return (
+                  <button key={`noshow-${r.key}`}
+                    className={`tm-nrow${ackNoShowKeys.includes(r.key) ? "" : " is-unread"}`}
+                    onClick={() => {
+                      saveIds("artium_ack_noshow_v1", Array.from(new Set([...ackNoShowKeys, r.key])), setAckNoShowKeys);
+                      setOpen(false);
+                      if (onGoToSession) onGoToSession(r.otherId, r.sessionId); else if (onGoToLessonRoom) onGoToLessonRoom();
+                    }}
+                    style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, textAlign: "left", padding: "13px 16px", border: "none", borderBottom: `1px solid ${C.inkLine}`, background: "transparent", cursor: "pointer", fontFamily: FONT_BODY }}>
+                    <span className="tm-ntile" style={{ width: 40, height: 40, borderRadius: 12, flexShrink: 0, background: "rgba(232,134,46,0.14)", color: AMBER_C, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                      <ShieldCheck size={18} strokeWidth={2} />
+                    </span>
+                    <span style={{ flex: 1, minWidth: 0 }}>
+                      <p className="tm-ntitle" style={{ margin: 0, fontSize: 15, fontWeight: 600, color: C.ivory, lineHeight: 1.3 }}>{text}</p>
                     </span>
                   </button>
                 );
@@ -15288,6 +15733,9 @@ function LearnerNotificationBell({ authUser, teachers, learnerSessionsByTeacher,
     return () => { live = false; clearInterval(id); };
   }, [authUser?.id, !!learnerSessionsByTeacher]);
   const confirmRows = useIncomingConfirmations("learner", authUser?.id, !!authUser?.id);
+  // No-show investigation: the teacher contested (add my side), admitted, or Artium decided.
+  const noShowRows = useNoShowBellRows("learner", authUser?.id, !!authUser?.id);
+  const [ackNoShowKeys, setAckNoShowKeys] = React.useState(() => readAckIds("artium_ack_noshow_v1"));
   const [ackConfirmKeys, setAckConfirmKeys] = React.useState(() => readAckIds("artium_ack_confirm_v1"));
   const confirmKeyOf = (r) => `${r.sessionId}:${r.theirAt}`;
   const [ackPropIds, setAckPropIds] = React.useState(() => readAckIds("artium_ack_learner_props_v1"));
@@ -15338,12 +15786,16 @@ function LearnerNotificationBell({ authUser, teachers, learnerSessionsByTeacher,
 
   const newPropCount = proposals.filter((p) => !ackPropIds.includes(p.id)).length;
   const newConfirmCount = confirmRows.filter((r) => !ackConfirmKeys.includes(confirmKeyOf(r))).length;
-  const totalCount = newPropCount + newAgendaRows.length + newConfirmCount;
+  const newNoShowCount = noShowRows.filter((r) => !ackNoShowKeys.includes(r.key)).length;
+  const totalCount = newPropCount + newAgendaRows.length + newConfirmCount + newNoShowCount;
 
   function acknowledgeAll() {
     const ck = confirmRows.map(confirmKeyOf);
     try { localStorage.setItem("artium_ack_confirm_v1", JSON.stringify(ck)); } catch { /* private mode */ }
     setAckConfirmKeys(ck);
+    const nk = Array.from(new Set([...ackNoShowKeys, ...noShowRows.map((r) => r.key)]));
+    try { localStorage.setItem("artium_ack_noshow_v1", JSON.stringify(nk)); } catch { /* private mode */ }
+    setAckNoShowKeys(nk);
     const propIds = proposals.map((p) => p.id);
     try { localStorage.setItem("artium_ack_learner_props_v1", JSON.stringify(propIds)); } catch { /* private mode */ }
     setAckPropIds(propIds);
@@ -15425,7 +15877,7 @@ function LearnerNotificationBell({ authUser, teachers, learnerSessionsByTeacher,
           </div>
           )}
         >
-          {proposals.length === 0 && newAgendaRows.length === 0 && confirmRows.length === 0 ? (
+          {proposals.length === 0 && newAgendaRows.length === 0 && confirmRows.length === 0 && noShowRows.length === 0 ? (
             <p className="tm-nempty" style={{ fontSize: 13, color: C.ivoryDim, padding: "16px", margin: 0 }}>Nothing new.</p>
           ) : (
             <>
@@ -15456,6 +15908,34 @@ function LearnerNotificationBell({ authUser, teachers, learnerSessionsByTeacher,
                       const next = Array.from(new Set([...ackConfirmKeys, key]));
                       try { localStorage.setItem("artium_ack_confirm_v1", JSON.stringify(next)); } catch { /* private mode */ }
                       setAckConfirmKeys(next);
+                      goTo(r.otherId, r.sessionId);
+                    }}
+                  />
+                );
+              })}
+              {noShowRows.map((r) => {
+                const named = teachers.some((t) => t.id === r.otherId && t.name);
+                const first = named ? String(teacherName(r.otherId)).split(" ")[0] : "";
+                const day = sessionDayLabel(r.date);
+                const title = r.type === "contested"
+                  ? (first ? `${first} says they were there. Add your side.` : "Your teacher says they were there. Add your side.")
+                  : r.type === "admitted"
+                    ? (first ? `${first} confirmed they missed your lesson on ${day}. You're being refunded in full.` : `Your teacher confirmed they missed your lesson on ${day}. You're being refunded in full.`)
+                    : r.outcome === "teacher_right"
+                      ? `Artium decided on your report for ${day}: the lesson took place`
+                      : `Artium decided on your report for ${day}: refunded`;
+                return (
+                  <Row
+                    key={`noshow-${r.key}`}
+                    icon={<ShieldCheck size={18} strokeWidth={2} />}
+                    tileBg="rgba(232,134,46,0.14)" tileColor={AMBER_C}
+                    title={title}
+                    subtitle="Open your lesson room"
+                    unread={!ackNoShowKeys.includes(r.key)}
+                    onClick={() => {
+                      const next = Array.from(new Set([...ackNoShowKeys, r.key]));
+                      try { localStorage.setItem("artium_ack_noshow_v1", JSON.stringify(next)); } catch { /* private mode */ }
+                      setAckNoShowKeys(next);
                       goTo(r.otherId, r.sessionId);
                     }}
                   />
@@ -16115,7 +16595,7 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
                                 </td>
                                 <td style={{ padding: "9px 12px", color: C.ivory }}>{dt.toLocaleDateString(dateLocale(), { day: "numeric", month: "short" })} · {s.time}</td>
                                 <td style={{ padding: "9px 12px" }}>
-                                  <span style={{ fontSize: 11, fontWeight: 600, color: STATUS_COLOR[s.status] || C.ivoryDim }}>{noShowLabel(s, sessionReviews[s.id]) || STATUS_LABEL[s.status] || s.status}</span>
+                                  <span style={{ fontSize: 11, fontWeight: 600, color: STATUS_COLOR[s.status] || C.ivoryDim }}>{noShowLabel(s, sessionReviews[s.id], "learner", s.teacher.name) || STATUS_LABEL[s.status] || s.status}</span>
                                 </td>
                                 <td style={{ padding: "9px 12px", fontWeight: 700, color: amount === "—" ? C.ivoryDim : isRefund ? RED_C : OK_C }}>{amount}</td>
                               </tr>
@@ -16159,6 +16639,7 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
             <div style={{ margin: "0 20px 20px", background: SURF, borderRadius: MODERN ? 12 : 16, boxShadow: MODERN ? HAIR_RING : "0 2px 12px rgba(0,0,0,0.08), 0 0 0 1px rgba(0,0,0,0.06)", overflow: "hidden", minHeight: 320 }}>
               <LessonRoom
                 teacher={activeLessonTeacher}
+                sessionReviews={sessionReviews}
                 focusSession={focusSessionReq}
                 messages={conversations[activeLessonTeacher.id] || []}
                 onSend={(t) => (onSendTo ? onSendTo(activeLessonTeacher.id, t) : onSend(t))}
@@ -16330,7 +16811,14 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
   );
 }
 
-function VideoSessionTab({ sessions, teacher, zoomLink, meetLink }) {
+// Who opened the Zoom / Meet link, for the no-show investigation. Fire and
+// forget: never blocks or delays the link, errors are ignored.
+function logJoinClick(teacherId, learnerId, provider) {
+  if (!teacherId || !learnerId) return;
+  try { supabase.rpc("log_join_click", { p_teacher: teacherId, p_learner: learnerId, p_provider: provider }).then(() => {}, () => {}); } catch { /* ignore */ }
+}
+
+function VideoSessionTab({ sessions, teacher, zoomLink, meetLink, learnerId }) {
   const now = Date.now();
   const nextSession = sessions
     .filter((s) => s.status === "confirmed" && s.paid && new Date(s.date + "T" + s.time).getTime() > now)
@@ -16372,7 +16860,7 @@ function VideoSessionTab({ sessions, teacher, zoomLink, meetLink }) {
           <p style={{ fontSize: 14, fontWeight: 600, color: C.inkText, margin: 0 }}>Zoom</p>
         </div>
         {zoomLink ? (
-          <a href={zoomLink} target="_blank" rel="noopener noreferrer"
+          <a href={zoomLink} target="_blank" rel="noopener noreferrer" onClick={() => logJoinClick(teacher?.id, learnerId, "zoom")}
             style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 600, color: "#2D8CFF", textDecoration: "none" }}>
             <Link2 size={13} /> Join Zoom meeting
           </a>
@@ -16392,7 +16880,7 @@ function VideoSessionTab({ sessions, teacher, zoomLink, meetLink }) {
           <p style={{ fontSize: 14, fontWeight: 600, color: C.inkText, margin: 0 }}>Google Meet</p>
         </div>
         {meetLink ? (
-          <a href={meetLink} target="_blank" rel="noopener noreferrer"
+          <a href={meetLink} target="_blank" rel="noopener noreferrer" onClick={() => logJoinClick(teacher?.id, learnerId, "meet")}
             style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 600, color: "#34A853", textDecoration: "none" }}>
             <Link2 size={13} /> Join Google Meet
           </a>
@@ -16422,7 +16910,7 @@ function VideoSessionTab({ sessions, teacher, zoomLink, meetLink }) {
   );
 }
 
-function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, payLoading, payError, authUser, focusSession, dmActions }) {
+function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, payLoading, payError, authUser, focusSession, dmActions, sessionReviews = {} }) {
   const [tab, setTab] = useTabState("artium_lesson_tab", "chat");
   // A bell notification can ask this room to open straight onto one session
   // card — Schedule & Payments tab, that session selected. Keyed on `at` so
@@ -16674,30 +17162,26 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
     }
   }
 
-  // Reporting a no-show is its own server call (report-no-show), always a
-  // full refund — no tier math, no fee preview needed.
+  // Reporting a no-show is its own server call (report-no-show). It opens an
+  // investigation: the money is held, the teacher has 48 h to reply, and the
+  // learner is refunded automatically if they admit it or stay silent.
   async function doReportNoShow(id) {
     setNoShowBusy(true);
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) { window.alert("Please sign in again to report this."); setNoShowBusy(false); return; }
-      const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/report-no-show`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${session.access_token}` },
-        body: JSON.stringify({ sessionId: id }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(serverErrMsg(data?.error, "Something went wrong. Please try again."));
+      const r = await callEdge("report-no-show", { sessionId: id });
+      if (!r.ok) { window.alert(reportNoShowErrMsg(r.status, r.code)); return; }
+      const data = r.data;
       persistSessions(sessions.map((x) => x.id === id ? { ...x, status: "no_show" } : x));
-      if (data?.status === "under_review") {
+      reloadSessionReviews();
+      if (data?.kind === "no_show_disputed") {
         window.alert(data.payout_already_sent
           ? "Your teacher reported that you didn't attend this lesson, and had already been paid. Artium will review both reports and refund you if your report is confirmed."
           : "Your teacher reported that you didn't attend this lesson. Artium will review both reports and get back to you. The payment is on hold meanwhile.");
       } else {
-        window.alert(`Reported — €${euroAmount(data.refundedCents)} refunded in full.`);
+        window.alert("Reported. Your teacher has 48 hours to reply, and the payment is on hold meanwhile. You can add screenshots or files on the lesson.");
       }
-    } catch (e) {
-      window.alert(isKnownErrMsg(e?.message) ? e.message : "Something went wrong. Please try again.");
+    } catch {
+      window.alert(GENERIC_ERR);
     } finally {
       setNoShowBusy(false);
     }
@@ -16750,8 +17234,9 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
         // its own date/time: even a settled lesson may still need a time
         // change or a cancellation, and hiding it early loses track of it.
         // Only then does it retire to My Planning, the archive with amounts.
+        const openClaim = (s) => { const r = claimReviewOf(sessionReviews[s.id]); return s.status === "no_show" && !!r && !!r.stage && r.stage !== "closed"; };
         const stripSessions = sessions
-          .filter((s) => s.status !== "cancelled" && s.status !== "no_show" && (new Date(s.date + "T" + (s.time || "00:00")) >= new Date(Date.now() - 24 * 3600 * 1000) || confirmWindowOpen(s)))
+          .filter((s) => s.status !== "cancelled" && (s.status !== "no_show" || openClaim(s)) && (new Date(s.date + "T" + (s.time || "00:00")) >= new Date(Date.now() - 24 * 3600 * 1000) || confirmWindowOpen(s) || openClaim(s)))
           .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
         return (
           <div>
@@ -16792,7 +17277,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                     )}
                     <div style={{ display: "flex", justifyContent: "space-between", width: "100%", alignItems: "center" }}>
                       <span style={{ fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: isConfirmed ? OK_C : AMBER_D }}>
-                        {isConfirmed ? "Confirmed" : "Awaiting"}
+                        {isConfirmed ? "Confirmed" : s.status === "no_show" ? "No-show" : "Awaiting"}
                       </span>
                       {s.paid && <span style={{ fontSize: 9, fontWeight: 700, color: "#fff", background: OK_C, borderRadius: 20, padding: "2px 6px" }}>Paid</span>}
                     </div>
@@ -16979,6 +17464,9 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                   {isConfirmed && sel.paid && (
                     <SessionTookPlace session={sel} me="learner" otherName={teacher.name.split(" ")[0]} conf={confBySession[sel.id]} onDone={putConf} />
                   )}
+                  {sel.status === "no_show" && (
+                    <LearnerNoShowPanel session={sel} review={claimReviewOf(sessionReviews[sel.id])} teacherName={teacher.name} uid={authUser?.id} />
+                  )}
                 </div>
               );
             })()}
@@ -17036,8 +17524,11 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
           <div style={{ background: SURF, borderRadius: 16, padding: "28px 28px 24px", maxWidth: 340, width: "90%", boxShadow: "0 8px 32px rgba(0,0,0,0.18)", textAlign: "center" }}
             onClick={(e) => e.stopPropagation()}>
             <p style={{ fontSize: 16, fontWeight: 700, color: C.inkText, margin: "0 0 8px" }}>Report a no-show?</p>
+            <p style={{ fontSize: 13, color: C.ivoryDim, margin: "0 0 10px", lineHeight: 1.5 }}>
+              Only report this if the lesson genuinely didn't take place.
+            </p>
             <p style={{ fontSize: 13, color: C.ivoryDim, margin: "0 0 20px", lineHeight: 1.5 }}>
-              Only report this if the lesson genuinely didn't take place. We'll refund the full amount and let your teacher know.
+              Your teacher will have 48 hours to reply. If they confirm they missed it, or don't reply, you're refunded in full automatically. If they say they were there, Artium reviews both sides and decides.
             </p>
             <div style={{ display: "flex", gap: 10 }}>
               <button onClick={() => setConfirmNoShowId(null)}
@@ -17076,7 +17567,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
       )}
 
       {/* Video */}
-      {tab === "video" && <VideoSessionTab sessions={sessions} teacher={teacher} zoomLink={zoomLink} meetLink={meetLink} />}
+      {tab === "video" && <VideoSessionTab sessions={sessions} teacher={teacher} zoomLink={zoomLink} meetLink={meetLink} learnerId={authUser?.id} />}
     </div>
   );
 }
@@ -19263,6 +19754,8 @@ const TRANSFER_REASON = {
   dispute_open: "Dispute open",
   bad_session_time: "Lesson time unreadable",
   no_session: "Lesson not found",
+  no_show_claim: "Learner reported a no-show — investigation open",
+  no_show_disputed: "No-show reported after the teacher marked the learner absent — investigation open",
 };
 function paymentChips(r) {
   const { st, ts, promo } = paymentState(r); const out = [];
@@ -19296,18 +19789,28 @@ const PAYMENT_ERRORS = {
   outcome_required: "Choose who was right.",
   review_not_found: "That review couldn't be found.",
   already_resolved: "This review is already resolved.",
+  awaiting_teacher: "The teacher still has time to reply. You can decide after their reply or once their 48 hours are over.",
   not_closable: "This payment can't be closed in its current state.",
   server_error: "Something went wrong on our side. Nothing was changed. Try again in a moment.",
 };
 
-// Lesson reviews: a teacher says the learner didn't come, or contests a
-// no-show report. Artium reads both sides, then marks the review resolved
-// (the money itself is moved with the existing Refund / Release actions on the
-// payment). Hidden entirely if admin_session_reviews isn't there yet.
+// Lesson reviews: a teacher says the learner didn't come, contests a no-show
+// report, or a learner reports a no-show that Artium investigates (the teacher
+// has 48 h to reply, then Artium decides and the decision moves the money).
+// Hidden entirely if admin_session_reviews isn't there yet.
 const REVIEW_KIND = {
   learner_absent: "Teacher says the learner didn't come",
   no_show_contest: "Teacher contests a no-show report",
   no_show_disputed: "No-show reported, but the teacher had said the learner didn't come; payout on hold",
+  no_show_claim: "Learner reports the teacher didn't show up",
+};
+// The notice report-no-show posts to the teacher in the learner's name; not the learner's own words.
+const SYSTEM_NOTICE_RE = /^The learner reported that the \d{4}-\d{2}-\d{2} session didn't take place\./;
+const REVIEW_STAGE = { awaiting_teacher: "waiting for the teacher's reply", awaiting_admin: "waiting for Artium's decision", closed: "closed" };
+const SETTLEMENT_TEXT = {
+  done: ["Done", "ok"],
+  pending: ["Money move retrying automatically", "warn"],
+  needs_admin: ["Finish it by hand in Payments (Refund or Release)", "bad"],
 };
 function AdminSessionReviews({ card, onOpenPayment }) {
   const [rows, setRows] = useState(null);
@@ -19318,6 +19821,11 @@ function AdminSessionReviews({ card, onOpenPayment }) {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
+  const [settle, setSettle] = useState(null);       // [text, tone] after a decision
+  const [thread, setThread] = useState({});         // {reviewId: {state, rows}}
+  const [amounts, setAmounts] = useState({});       // {payment_id: {gross, teacher, refunded}}
+  const [, setTick] = useState(0);
+  React.useEffect(() => { const t = setInterval(() => setTick((n) => n + 1), 30000); return () => clearInterval(t); }, []);
   React.useEffect(() => {
     (async () => {
       try {
@@ -19332,44 +19840,157 @@ function AdminSessionReviews({ card, onOpenPayment }) {
       const { data, error } = await supabase.rpc("admin_session_reviews", { p_status: "open" });
       if (error || !Array.isArray(data)) { setGone(true); return; }
       setGone(false); setRows(data);
+      // Amounts for the decision buttons, if the admin may read them; otherwise the buttons say it in words.
+      const ids = Array.from(new Set(data.filter((x) => x.payment_id && ["no_show_claim", "no_show_disputed"].includes(x.kind)).map((x) => x.payment_id)));
+      if (ids.length) {
+        try {
+          const p = await supabase.from("payments").select("id, gross_amount_cents, teacher_amount_cents, refunded_cents").in("id", ids);
+          if (!p.error && Array.isArray(p.data)) {
+            const m = {};
+            p.data.forEach((x) => { m[x.id] = { gross: Number(x.gross_amount_cents) || 0, teacher: Number(x.teacher_amount_cents) || 0, refunded: Number(x.refunded_cents) || 0 }; });
+            setAmounts(m);
+          }
+        } catch { /* words instead of amounts */ }
+      }
     } catch { setGone(true); }
   }
   React.useEffect(() => { load(); }, []);
+  const isOutcomeKind = (k) => k === "no_show_contest" || k === "no_show_disputed" || k === "no_show_claim";
   async function resolve(id, kind) {
-    if ((kind === "no_show_contest" || kind === "no_show_disputed") && !outcome) { setMsg("Choose who was right."); return; }
+    if (isOutcomeKind(kind) && !outcome) { setMsg("Choose who was right."); return; }
     if (!note.trim()) { setMsg(PAYMENT_ERRORS.note_required); return; }
-    setBusy(true); setMsg("");
+    setBusy(true); setMsg(""); setSettle(null);
     try {
       const { data: { session } } = await supabase.auth.getSession();
       const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/admin-payment-action`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${session?.access_token}` },
-        body: JSON.stringify({ action: "resolve_review", review_id: id, note: note.trim(), ...(kind === "no_show_contest" || kind === "no_show_disputed" ? { outcome } : {}) }),
+        body: JSON.stringify({ action: "resolve_review", review_id: id, note: note.trim(), ...(isOutcomeKind(kind) ? { outcome } : {}) }),
       });
       const j = await res.json().catch(() => ({}));
-      if (!res.ok) setMsg(PAYMENT_ERRORS[j?.error] || PAYMENT_ERRORS.server_error);
-      else { setMsg("Done. The review is marked resolved."); setResolveId(null); setOutcome(null); setNote(""); await load(); }
+      if (!res.ok) { setMsg(PAYMENT_ERRORS[j?.error] || PAYMENT_ERRORS.server_error); if (j?.error === "awaiting_teacher") await load(); }
+      else {
+        setMsg("Done. The review is marked resolved.");
+        setSettle(SETTLEMENT_TEXT[j?.settlement] || null);
+        setResolveId(null); setOutcome(null); setNote(""); await load();
+      }
     } catch { setMsg(PAYMENT_ERRORS.server_error); }
     setBusy(false);
   }
+  async function openEvidence(path) {
+    const w = window.open("about:blank", "_blank");
+    try {
+      const { data, error } = await supabase.storage.from("dispute-evidence").createSignedUrl(path, 300);
+      if (error || !data?.signedUrl) { if (w) w.close(); setMsg("That file couldn't be opened."); return; }
+      if (w) w.location.href = data.signedUrl; else window.location.href = data.signedUrl;
+    } catch { if (w) w.close(); setMsg("That file couldn't be opened."); }
+  }
+  async function showMessages(r) {
+    const id = r.id ?? r.review_id;
+    setThread((p) => ({ ...p, [id]: { state: "loading", rows: [] } }));
+    try {
+      const { data, error } = await supabase.rpc("admin_dispute_messages", { p_review: id });
+      if (error) {
+        const na = /terms_not_accepted/.test(String(error.message));
+        setThread((p) => ({ ...p, [id]: { state: na ? "terms" : "err", rows: [] } }));
+        return;
+      }
+      setThread((p) => ({ ...p, [id]: { state: "ok", rows: Array.isArray(data) ? data : [] } }));
+    } catch { setThread((p) => ({ ...p, [id]: { state: "err", rows: [] } })); }
+  }
   if (gone || rows === null) return null;
   const when = (d) => (d ? new Date(d).toLocaleDateString("en-GB") : "—");
+  const overdue = (r) => r.stage === "awaiting_teacher" && r.respond_by && Date.now() > new Date(r.respond_by).getTime() + 30 * 60000;
+  const needsHand = (r) => r.settlement === "needs_admin";
+  const overdueN = rows.filter(overdue).length;
+  const handN = rows.filter(needsHand).length;
+  const toneColor = (t) => (t === "ok" ? OK_C : t === "warn" ? AMBER_D : C.burgundy);
+  const startOf = (r) => parisWallToMs(r.session_date, r.session_time);
+  const relToStart = (r, iso) => {
+    const st = startOf(r);
+    if (!Number.isFinite(st)) return "";
+    const m = Math.round((new Date(iso).getTime() - st) / 60000);
+    if (m === 0) return "0 min from start";
+    return m < 0 ? `-${-m} min from start` : `+${m} min from start`;
+  };
   return (
     <div style={{ ...card }}>
       <p style={{ margin: "0 0 4px", fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600, color: C.ivory }}>Lesson reviews ({rows.length} open)</p>
-      <p className="text-sm" style={{ margin: "0 0 12px", color: C.ivoryDim }}>Open the payment to Refund or Release, then mark the review resolved.</p>
+      <p className="text-sm" style={{ margin: "0 0 12px", color: C.ivoryDim }}>Open the payment to Refund or Release, then mark the review resolved. Deciding a no-show report moves the money automatically.</p>
+      {(overdueN > 0 || handN > 0) && (
+        <div style={{ margin: "0 0 10px", padding: "8px 12px", borderRadius: 10, border: `1px solid ${C.burgundy}`, background: "rgba(178,59,59,0.07)" }}>
+          {overdueN > 0 && <p className="text-sm" style={{ margin: 0, fontWeight: 700, color: C.burgundy }}>{overdueN} — Automatic refund overdue — check the settle-no-show-claims job</p>}
+          {handN > 0 && <p className="text-sm" style={{ margin: overdueN ? "4px 0 0" : 0, fontWeight: 700, color: C.burgundy }}>{handN} — Needs a manual Refund or Release in Payments</p>}
+        </div>
+      )}
       {msg && <p className="text-sm" style={{ color: /^Done/.test(msg) ? OK_C : C.burgundy }}>{msg}</p>}
+      {settle && <p className="text-sm" style={{ margin: "0 0 8px", fontWeight: 600, color: toneColor(settle[1]) }}>Money: {settle[0]}</p>}
       {rows.length === 0 && <p className="text-sm" style={{ margin: 0, color: C.ivoryDim }}>Nothing to review.</p>}
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {rows.map((r) => {
           const id = r.id ?? r.review_id;
+          const claim = r.kind === "no_show_claim" || r.kind === "no_show_disputed";
+          const waiting = r.stage === "awaiting_teacher";
+          const respondMs = r.respond_by ? new Date(r.respond_by).getTime() : null;
+          const am = r.payment_id ? amounts[r.payment_id] : null;
+          const tName = r.teacher_name || "the teacher";
+          const lName = r.learner_name || "the learner";
+          const teacherBtn = `Teacher was right — pay ${tName}${am ? ` ${adminEur(am.teacher)}` : ""}, warning to ${lName}`;
+          const learnerBtn = `Learner was right — refund ${lName}${am ? ` ${adminEur(Math.max(0, am.gross - am.refunded))}` : ""}`;
+          const th = thread[id];
+          const nameOf = (uid) => (uid && uid === r.teacher_id ? tName : uid && uid === r.learner_id ? lName : "Unknown");
           return (
-            <div key={id} style={{ padding: "10px 12px", border: `1px solid ${C.inkLine}`, borderRadius: 10, background: warm("0.03") }}>
+            <div key={id} style={{ padding: "10px 12px", border: `1px solid ${overdue(r) || needsHand(r) ? C.burgundy : C.inkLine}`, borderRadius: 10, background: overdue(r) || needsHand(r) ? "rgba(178,59,59,0.07)" : warm("0.03") }}>
+              {overdue(r) && <p style={{ margin: "0 0 4px", fontSize: 12.5, fontWeight: 700, color: C.burgundy }}>Automatic refund overdue — check the settle-no-show-claims job</p>}
+              {needsHand(r) && <p style={{ margin: "0 0 4px", fontSize: 12.5, fontWeight: 700, color: C.burgundy }}>Needs a manual Refund or Release in Payments</p>}
               <p style={{ margin: 0, fontSize: 13, fontWeight: 700, color: C.ivory }}>{REVIEW_KIND[r.kind] || r.kind}</p>
+              {r.stage && <p style={{ margin: "3px 0 0", fontSize: 12.5, color: C.ivoryDim }}>Stage: {REVIEW_STAGE[r.stage] || r.stage}</p>}
               <p style={{ margin: "3px 0 0", fontSize: 12.5, color: C.ivoryDim, overflowWrap: "anywhere" }}>
                 {r.teacher_name || "—"} (teacher) · {r.learner_name || "—"} (learner) · Lesson {when(r.session_date)} {r.session_time || ""}
               </p>
+              {waiting && respondMs && (
+                <p style={{ margin: "3px 0 0", fontSize: 12.5, fontWeight: 600, color: AMBER_D }}>
+                  {respondMs > Date.now() ? `Teacher's reply due ${parisStamp(r.respond_by)} (Paris time), ${formatTimeUntilLabel(respondMs - Date.now())} left` : "The teacher's 48 hours are over: the learner is refunded automatically"}
+                </p>
+              )}
               {r.message && <p style={{ margin: "6px 0 0", fontSize: 13, color: C.ivory, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{r.message}</p>}
+              {claim && (
+                <div style={{ margin: "8px 0 0", display: "flex", flexDirection: "column", gap: 6 }}>
+                  <p style={{ margin: 0, fontSize: 12.5, color: C.ivory, overflowWrap: "anywhere" }}>
+                    <b>Teacher's reply:</b>{" "}
+                    {r.teacher_reply === "admitted" ? "Admitted they missed it" : r.teacher_reply === "contested" ? "Says they were there" : "No reply yet"}
+                    {r.teacher_replied_at ? ` (${parisStamp(r.teacher_replied_at)})` : ""}
+                  </p>
+                  {r.teacher_message && <p style={{ margin: 0, fontSize: 13, color: C.ivory, whiteSpace: "pre-wrap", overflowWrap: "anywhere", paddingLeft: 10, borderLeft: `3px solid ${C.inkLine}` }}>{r.teacher_message}</p>}
+                  <p style={{ margin: 0, fontSize: 12.5, color: C.ivory }}>
+                    <b>Learner's statement:</b>{" "}{r.learner_statement ? `(${parisStamp(r.learner_statement_at)})` : "none added"}
+                  </p>
+                  {r.learner_statement && <p style={{ margin: 0, fontSize: 13, color: C.ivory, whiteSpace: "pre-wrap", overflowWrap: "anywhere", paddingLeft: 10, borderLeft: `3px solid ${C.inkLine}` }}>{r.learner_statement}</p>}
+                  <div>
+                    <p style={{ margin: 0, fontSize: 12.5, color: C.ivory }}>
+                      <b>Files:</b> teacher {Number(r.teacher_evidence_count) || 0}, learner {Number(r.learner_evidence_count) || 0}
+                    </p>
+                    {Array.isArray(r.evidence) && r.evidence.map((e) => (
+                      <p key={e.path} style={{ margin: "3px 0 0", fontSize: 12.5, color: C.ivoryDim, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                        <span style={{ overflowWrap: "anywhere" }}>{String(e.path).split("/").pop()} · {e.party} · {parisStamp(e.created_at)}</span>
+                        <button onClick={() => openEvidence(e.path)} style={{ ...adminBtn(false), padding: "3px 10px", fontSize: 12 }}>Open</button>
+                      </p>
+                    ))}
+                  </div>
+                  <div>
+                    <p style={{ margin: 0, fontSize: 12.5, color: C.ivory }}><b>Link clicks</b> (within 3 h of the start):{Array.isArray(r.join_clicks) && r.join_clicks.length ? "" : " none"}</p>
+                    {Array.isArray(r.join_clicks) && r.join_clicks.map((c, i) => (
+                      <p key={i} style={{ margin: "3px 0 0", fontSize: 12.5, color: C.ivoryDim }}>
+                        {nameOf(c.clicked_by)}: Clicked the {c.provider === "meet" ? "Meet" : "Zoom"} link at {parisStamp(c.clicked_at)} ({relToStart(r, c.clicked_at)})
+                      </p>
+                    ))}
+                    <p style={{ margin: "3px 0 0", fontSize: 11.5, color: C.ivoryDim }}>A click shows the link was opened, not that the person attended.</p>
+                  </div>
+                  <p style={{ margin: 0, fontSize: 12.5, color: C.ivory }}>
+                    <b>"The session took place":</b> teacher {r.teacher_confirmed_at ? `confirmed ${parisStamp(r.teacher_confirmed_at)}` : "no"} · learner {r.learner_confirmed_at ? `confirmed ${parisStamp(r.learner_confirmed_at)}` : "no"}
+                  </p>
+                </div>
+              )}
               {r.kind === "no_show_disputed" && (r.teacher_marked_absent_at || r.learner_reported_at) && (
                 <p style={{ margin: "6px 0 0", fontSize: 12.5, color: C.ivoryDim }}>
                   Teacher marked absent at {parisStamp(r.teacher_marked_absent_at)} · learner reported at {parisStamp(r.learner_reported_at)} (Paris time)
@@ -19382,30 +20003,55 @@ function AdminSessionReviews({ card, onOpenPayment }) {
               )}
               {(r.learner_warnings != null || r.learner_recent_events != null) && (
                 <p style={{ margin: "6px 0 0", fontSize: 12.5, color: C.ivoryDim }}>
-                  Learner: {r.learner_warnings ?? 0} warning(s), {r.learner_recent_events ?? 0} event(s) in the last {days ? `${days} days` : "recently"}
+                  Learner: {r.learner_warnings ?? 0} warning(s), {r.learner_recent_events ?? 0} event(s) {days ? `in the last ${days} days` : "recently"}
                 </p>
               )}
-              {r.kind === "no_show_disputed" && (
-                <p style={{ margin: "6px 0 0", fontSize: 12.5, color: C.ivoryDim, lineHeight: 1.5 }}>
-                  If the teacher is right: choose "Teacher was right", then press Release payout.<br />
-                  If the learner is right: press Refund learner first, then choose "Learner was right".
-                </p>
+              {claim && (
+                <div style={{ marginTop: 8 }}>
+                  <button onClick={() => showMessages(r)} disabled={th?.state === "loading"} style={adminBtn(false)}>{th?.state === "loading" ? "Loading…" : "Show messages around the lesson"}</button>
+                  <p style={{ margin: "4px 0 0", fontSize: 11.5, color: C.ivoryDim }}>Viewing is logged.</p>
+                  {th?.state === "terms" && <p style={{ margin: "6px 0 0", fontSize: 12.5, color: C.burgundy }}>Not available — one of them hasn't accepted the Terms of 30 November 2026.</p>}
+                  {th?.state === "err" && <p style={{ margin: "6px 0 0", fontSize: 12.5, color: C.burgundy }}>The messages couldn't be loaded.</p>}
+                  {th?.state === "ok" && (
+                    <div style={{ margin: "6px 0 0", padding: "8px 10px", border: `1px solid ${C.inkLine}`, borderRadius: 8, maxHeight: 260, overflowY: "auto", background: "#fff" }}>
+                      {th.rows.length === 0 && <p style={{ margin: 0, fontSize: 12.5, color: C.ivoryDim }}>No messages between them since both accepted the Terms of 30 November 2026.</p>}
+                      {th.rows.map((m, i) => (
+                        <p key={i} style={{ margin: i ? "6px 0 0" : 0, fontSize: 12.5, color: C.ivory, overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}>
+                          <b>{nameOf(m.sender_id)}</b>{SYSTEM_NOTICE_RE.test(String(m.body || "")) ? <span style={{ marginLeft: 6, padding: "1px 6px", borderRadius: 6, background: C.inkSoft, border: `1px solid ${C.inkLine}`, fontSize: 11, color: C.ivoryDim }}>System notice</span> : null} <span style={{ color: C.ivoryDim }}>· {parisStamp(m.created_at)}</span>{m.unsent ? <i style={{ color: C.burgundy }}> (unsent)</i> : null}
+                          <br />{m.body}
+                        </p>
+                      ))}
+                    </div>
+                  )}
+                </div>
               )}
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
                 {r.payment_id && <button onClick={() => onOpenPayment(r.payment_id)} style={adminBtn(false)}>Open payment</button>}
-                {resolveId !== id && (r.kind === "no_show_contest" || r.kind === "no_show_disputed") ? (
+                {resolveId !== id && isOutcomeKind(r.kind) ? (
                   <>
-                    <button onClick={() => { setResolveId(id); setOutcome("teacher_right"); setNote(""); setMsg(""); }} style={adminBtn(true)}>{r.kind === "no_show_disputed" ? "Teacher was right (release the payout)" : "Teacher was right (add a warning to the learner)"}</button>
-                    <button onClick={() => { setResolveId(id); setOutcome("learner_right"); setNote(""); setMsg(""); }} style={adminBtn(false)}>{r.kind === "no_show_disputed" ? "Learner was right (refund)" : "Learner was right"}</button>
+                    <button disabled={waiting} onClick={() => { setResolveId(id); setOutcome("teacher_right"); setNote(""); setMsg(""); setSettle(null); }} style={{ ...adminBtn(true), opacity: waiting ? 0.5 : 1, cursor: waiting ? "not-allowed" : "pointer" }}>
+                      {claim ? teacherBtn : "Teacher was right (add a warning to the learner)"}
+                    </button>
+                    <button disabled={waiting} onClick={() => { setResolveId(id); setOutcome("learner_right"); setNote(""); setMsg(""); setSettle(null); }} style={{ ...adminBtn(false), opacity: waiting ? 0.5 : 1, cursor: waiting ? "not-allowed" : "pointer" }}>
+                      {claim ? learnerBtn : "Learner was right"}
+                    </button>
                   </>
-                ) : resolveId !== id && <button onClick={() => { setResolveId(id); setOutcome(null); setNote(""); setMsg(""); }} style={adminBtn(true)}>Mark resolved</button>}
+                ) : resolveId !== id && <button onClick={() => { setResolveId(id); setOutcome(null); setNote(""); setMsg(""); setSettle(null); }} style={adminBtn(true)}>Mark resolved</button>}
               </div>
+              {waiting && isOutcomeKind(r.kind) && resolveId !== id && (
+                <p style={{ margin: "6px 0 0", fontSize: 12, color: C.ivoryDim }}>Waiting for the teacher's reply until {r.respond_by ? parisStamp(r.respond_by) : "—"}</p>
+              )}
+              {claim && !am && resolveId !== id && !waiting && (
+                <p style={{ margin: "6px 0 0", fontSize: 12, color: C.ivoryDim, lineHeight: 1.5 }}>
+                  The decision moves the money: teacher right releases the held payout (a payout already sent stays) and warns the learner; learner right refunds in full and takes back the teacher's share if it was already sent.
+                </p>
+              )}
               {resolveId === id && (
                 <div style={{ marginTop: 10 }}>
                   <p className="text-sm" style={{ margin: "0 0 6px", color: C.ivoryDim }}>Short note (required, kept in the Audit log):</p>
                   <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} style={{ width: "100%", boxSizing: "border-box", padding: "9px 12px", borderRadius: 10, border: `1px solid ${C.inkLine}`, background: warm("0.03"), color: C.ivory, fontSize: 14, marginBottom: 8 }} />
                   <div style={{ display: "flex", gap: 8 }}>
-                    <button disabled={busy} onClick={() => resolve(id, r.kind)} style={adminBtn(true)}>{busy ? "Saving…" : (r.kind === "no_show_contest" || r.kind === "no_show_disputed") ? (outcome === "teacher_right" ? "Confirm: teacher was right" : "Confirm: learner was right") : "Mark resolved"}</button>
+                    <button disabled={busy} onClick={() => resolve(id, r.kind)} style={adminBtn(true)}>{busy ? "Saving…" : isOutcomeKind(r.kind) ? (outcome === "teacher_right" ? "Confirm: teacher was right" : "Confirm: learner was right") : "Mark resolved"}</button>
                     <button disabled={busy} onClick={() => { setResolveId(null); setOutcome(null); setNote(""); }} style={adminBtn(false)}>Cancel</button>
                   </div>
                 </div>
@@ -21309,8 +21955,9 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                               </td>
                               <td style={{ padding: "9px 12px" }}>
                                 <span style={{ fontSize: 11, fontWeight: 600, color: STATUS_COLOR[sess.status] || C.ivoryDim }}>
-                                  {noShowLabel(sess, sessionReviews[sess.id]) || STATUS_LABEL[sess.status] || sess.status}
+                                  {noShowLabel(sess, sessionReviews[sess.id], "teacher", sess.student.name) || STATUS_LABEL[sess.status] || sess.status}
                                 </span>
+                                {sess.status === "no_show" && <TeacherNoShowPanel compact session={sess} review={claimReviewOf(sessionReviews[sess.id])} learnerName={sess.student.name} uid={tid} />}
                                 {sess.status === "no_show" && contestWindowOpen(sess) && !(sessionReviews[sess.id] || []).length && <TeacherReportAction session={sess} mode="contest" />}
                                 {sess.status === "confirmed" && sess.paid && absentWindowOpen(sess) && !confBySession[sess.id]?.teacher_confirmed_at && <TeacherReportAction session={sess} mode="absent" />}
                               </td>
@@ -21351,8 +21998,9 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
         // its own date/time: even a settled lesson may still need a time
         // change or a cancellation, and hiding it early loses track of it.
         // Only then does it retire to My Planning, the archive with amounts.
+        const openClaim = (s) => { const r = claimReviewOf(sessionReviews[s.id]); return s.status === "no_show" && !!r && !!r.stage && r.stage !== "closed"; };
         const stripSessions = sessions
-          .filter((s) => s.status !== "cancelled" && s.status !== "no_show" && (new Date(s.date + "T" + (s.time || "00:00")) >= new Date(Date.now() - 24 * 3600 * 1000) || confirmWindowOpen(s)))
+          .filter((s) => s.status !== "cancelled" && (s.status !== "no_show" || openClaim(s)) && (new Date(s.date + "T" + (s.time || "00:00")) >= new Date(Date.now() - 24 * 3600 * 1000) || confirmWindowOpen(s) || openClaim(s)))
           .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
         return (
           <div style={{ padding: "0 0 8px" }}>
@@ -21425,7 +22073,7 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                     style={{ flexShrink: 0, width: 110, height: 110, borderRadius: MODERN ? 12 : 14, border: isSelected ? `2px solid ${C.brass}` : `1px solid ${isConfirmed ? OK_LINE : C.inkLine}`, background: MODERN ? "#FFFFFF" : (isConfirmed ? okA("0.10") : warm("0.06")), display: "flex", flexDirection: "column", alignItems: "flex-start", justifyContent: "space-between", padding: 12, cursor: "pointer", boxShadow: isSelected ? `0 0 0 3px ${C.brassDim}` : "none", transition: "box-shadow 0.15s" }}>
                     <div style={{ display: "flex", justifyContent: "space-between", width: "100%", alignItems: "center" }}>
                       <span style={{ fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: isConfirmed ? OK_C : AMBER_D }}>
-                        {isConfirmed ? "Confirmed" : s.status === "student_counter" ? "Counter" : "Pending"}
+                        {isConfirmed ? "Confirmed" : s.status === "student_counter" ? "Counter" : s.status === "no_show" ? "No-show" : "Pending"}
                       </span>
                       {s.paid && <span style={{ fontSize: 9, fontWeight: 700, color: "#fff", background: OK_C, borderRadius: 20, padding: "2px 6px" }}>Paid</span>}
                     </div>
@@ -21599,6 +22247,9 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                   )}
                   {isConfirmed && sel.paid && !(sessionReviews[sel.id] || []).length && (
                     <SessionTookPlace session={sel} me="teacher" otherName={activeLearner.name.split(" ")[0]} conf={confBySession[sel.id]} onDone={putConf} />
+                  )}
+                  {sel.status === "no_show" && (
+                    <TeacherNoShowPanel session={sel} review={claimReviewOf(sessionReviews[sel.id])} learnerName={activeLearner.name} uid={tid} />
                   )}
                 </div>
               );

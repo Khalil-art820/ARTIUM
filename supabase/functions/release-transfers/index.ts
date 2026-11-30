@@ -402,16 +402,18 @@ async function processOne(p: Payment): Promise<Outcome> {
     if (lessonError) return await release(p, new Date(Date.now() + 5 * 60 * 1000));
     if (!lesson) return await hold(p, "no_session");
 
-    // A no-show the teacher disputed, which an admin resolved in the teacher's
-    // favour (then pressed Release), is paid like a confirmed lesson; any other
-    // no_show stays held.
+    // A no-show the teacher contested (no_show_claim: "I was there"; no_show_disputed:
+    // the teacher had said the learner was absent), which an admin resolved in the
+    // teacher's favour, is paid like a confirmed lesson. Any other no_show (claim still
+    // open, learner right, a legacy report) stays held.
     let disputeWon = false;
     if (lesson.status === "no_show") {
       const { data: won, error: wonError } = await adminClient.from("session_reviews")
         .select("id").eq("lesson_session_id", p.lesson_session_id)
-        .eq("kind", "no_show_disputed").eq("status", "resolved").eq("outcome", "teacher_right").maybeSingle();
+        .in("kind", ["no_show_disputed", "no_show_claim"]).eq("status", "resolved").eq("outcome", "teacher_right")
+        .limit(1);
       if (wonError) return await release(p, new Date(Date.now() + 5 * 60 * 1000));
-      if (!won) return await hold(p, "session_no_show");
+      if (!won || won.length === 0) return await hold(p, "session_no_show");
       disputeWon = true;
     }
     if (lesson.status === "cancelled") {

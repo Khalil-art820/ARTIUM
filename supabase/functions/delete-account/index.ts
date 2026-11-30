@@ -43,10 +43,10 @@ Deno.serve(async (req) => {
     Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
   );
 
-  // Refuse while money is on the line. Deleting the account cascades
-  // lesson_sessions away with no refund and no transfer, leaving the other
-  // party out of pocket, so the person must cancel (running the refund
-  // policy) or wait. Runs before anything is deleted so a refusal changes
+  // Refuse while money is on the line. Deleting the account used to cascade
+  // lesson_sessions away; they now stay (party id set to NULL), but with no refund
+  // and no transfer the other party would still be out of pocket, so the person
+  // must cancel (running the refund policy) or wait. Runs before anything is deleted so a refusal changes
   // nothing. Two checks:
   //  1. a paid session that is still live, or whose 7-day no-show window
   //     (report-no-show) could still open: session_date from 8 days ago on,
@@ -57,6 +57,65 @@ Deno.serve(async (req) => {
   const parisToday = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(new Date());
   const windowStart = new Date(new Date(parisToday + "T00:00:00Z").getTime() - 8 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
   const mine = `teacher_id.eq.${user.id},learner_id.eq.${user.id}`;
+
+  // Lesson evidence survives a deletion: lesson_sessions.teacher_id / learner_id are
+  // ON DELETE SET NULL, so the sessions, their reviews and confirmations stay for
+  // the other party. But a dispute still being decided can't lose one of its two
+  // people (the statements, evidence and the refund all hang on them): refuse
+  // until it is resolved.
+  const { data: ownSessions, error: ownSessionsError } = await adminClient
+    .from("lesson_sessions")
+    .select("id")
+    .or(mine);
+  if (ownSessionsError) {
+    console.error("delete-account dispute check failed", ownSessionsError.message);
+    return new Response(JSON.stringify({ error: "server_error" }), {
+      status: 500,
+      headers: { ...CORS, "Content-Type": "application/json" },
+    });
+  }
+  const ownSessionIds = (ownSessions || []).map((r: { id: string }) => r.id);
+  if (ownSessionIds.length > 0) {
+    const { count: openReviews, error: reviewsError } = await adminClient
+      .from("session_reviews")
+      .select("id", { count: "exact", head: true })
+      .in("lesson_session_id", ownSessionIds)
+      // Still being decided, or decided but its refund / clawback is not finished.
+      .or("status.eq.open,settlement.in.(pending,needs_admin)");
+    if (reviewsError) {
+      console.error("delete-account dispute check failed", reviewsError.message);
+      return new Response(JSON.stringify({ error: "server_error" }), {
+        status: 500,
+        headers: { ...CORS, "Content-Type": "application/json" },
+      });
+    }
+    if ((openReviews ?? 0) > 0) {
+      return new Response(JSON.stringify({ error: "open_dispute" }), {
+        status: 409,
+        headers: { ...CORS, "Content-Type": "application/json" },
+      });
+    }
+  }
+  // A teacher whose payout reversal failed still owes money back: the reversal
+  // needs the account (release-transfers retries it). Same refusal.
+  const { count: owedReversals, error: owedError } = await adminClient
+    .from("payments")
+    .select("id", { count: "exact", head: true })
+    .eq("teacher_profile_id", user.id)
+    .eq("last_transfer_error", "reversal_failed");
+  if (owedError) {
+    console.error("delete-account reversal check failed", owedError.message);
+    return new Response(JSON.stringify({ error: "server_error" }), {
+      status: 500,
+      headers: { ...CORS, "Content-Type": "application/json" },
+    });
+  }
+  if ((owedReversals ?? 0) > 0) {
+    return new Response(JSON.stringify({ error: "open_dispute" }), {
+      status: 409,
+      headers: { ...CORS, "Content-Type": "application/json" },
+    });
+  }
   const { count: upcomingPaid, error: upcomingError } = await adminClient
     .from("lesson_sessions")
     .select("id", { count: "exact", head: true })

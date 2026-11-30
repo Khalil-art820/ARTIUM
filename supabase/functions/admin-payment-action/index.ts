@@ -25,16 +25,33 @@
 //                    characters), stored in the audit entry.
 //   resolve_review   POST { action: 'resolve_review', review_id, note, outcome? } (no payment_id).
 //                    note 1..500 characters. outcome 'teacher_right' | 'learner_right'
-//                    is REQUIRED for kinds no_show_contest and no_show_disputed
+//                    is REQUIRED for kinds no_show_claim, no_show_contest and no_show_disputed
 //                    (else outcome_required, 400); optional for learner_absent.
 //                    Audit 'session_review.resolve' (entity 'session_reviews') is
-//                    written first, then the SQL function resolve_session_review does
-//                    everything in one transaction: claim and resolve the review and,
-//                    on teacher_right, add the learner's strike ('contest_upheld' for
-//                    a contest, 'no_show_report' for a disputed no-show). No money
-//                    moves: use Refund / Release. Releasing a disputed no-show
-//                    needs outcome teacher_right. Errors: review_not_found (404),
-//                    already_resolved (409), note_required, outcome_required (400).
+//                    written first, then the SQL function resolve_session_review does the
+//                    bookkeeping in one transaction (claim + resolve the review; on
+//                    teacher_right the learner's warning: 'contest_upheld' for a contest
+//                    or a claim, 'no_show_report' for a disputed no-show), and the MONEY
+//                    then moves automatically through _shared/noShowSettlement.ts for
+//                    no_show_claim and no_show_disputed:
+//                      learner_right  full refund + the teacher's transfer reversed if it
+//                                     was already sent (audited before Stripe is called)
+//                      teacher_right  a payout held for the no-show goes back in the queue
+//                                     (release-transfers pays it); a payout already sent
+//                                     needs nothing
+//                    A legacy no_show_contest (the learner was already refunded) and a
+//                    learner_absent move no money: a warning / a record only.
+//                    A claim still awaiting the teacher's 48 h reply can't be decided
+//                    (awaiting_teacher, 409). If the money step fails the decision stays
+//                    saved with settlement 'pending' and settle-no-show-claims retries it.
+//                    Errors: review_not_found (404), already_resolved (409), awaiting_teacher (409),
+//                    note_required, outcome_required (400).
+//                    Response: { ok, action, review_id, outcome, settlement, money } with
+//                    settlement 'none' (no money step) | 'done' | 'pending' (retried by the
+//                    cron) | 'needs_admin' (use Refund / Release in Admin > Payments) and
+//                    money one of 'refunded' | 'already_refunded' | 'requeued' |
+//                    'nothing_to_release' | 'held_for_other_reason' | 'nothing' |
+//                    a reason code (needs_admin) | null.
 //
 // Response: 200 { ok: true, action, payment_id } (refund adds amount_cents).
 // Errors: { error: <code> } with codes forbidden (403), not_found (404),
@@ -51,6 +68,7 @@
 // nothing, 'payment.admin_action_noop' follows.
 import Stripe from "https://esm.sh/stripe@14?target=deno";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { settleReview } from "../_shared/noShowSettlement.ts";
 
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!, {
   apiVersion: "2024-06-20",
@@ -114,12 +132,14 @@ Deno.serve(async (req) => {
       if (reviewNote.length < 1 || reviewNote.length > 500) return json({ error: "note_required" }, 400);
       const outcome = body.outcome === "teacher_right" || body.outcome === "learner_right" ? body.outcome : null;
       const { data: review, error: reviewReadError } = await adminClient
-        .from("session_reviews").select("id, kind, status, lesson_session_id").eq("id", reviewId).maybeSingle();
+        .from("session_reviews").select("id, kind, status, stage, lesson_session_id").eq("id", reviewId).maybeSingle();
       if (reviewReadError) throw new Error("review read failed");
       if (!review) return json({ error: "review_not_found" }, 404);
       if (review.status !== "open") return json({ error: "already_resolved" }, 409);
+      // The teacher's 48 hours come first (respond-no-show / the cron end them).
+      if (review.stage === "awaiting_teacher") return json({ error: "awaiting_teacher" }, 409);
       // A contest or a disputed no-show is decided one way or the other.
-      if ((review.kind === "no_show_contest" || review.kind === "no_show_disputed") && !outcome) {
+      if (["no_show_claim", "no_show_contest", "no_show_disputed"].includes(review.kind) && !outcome) {
         return json({ error: "outcome_required" }, 400);
       }
       const { error: reviewAuditError } = await adminClient.rpc("write_audit_log", {
@@ -141,11 +161,27 @@ Deno.serve(async (req) => {
         const msg = resolveError.message ?? "";
         if (msg.includes("already_resolved")) return json({ error: "already_resolved" }, 409);
         if (msg.includes("review_not_found")) return json({ error: "review_not_found" }, 404);
+        if (msg.includes("awaiting_teacher")) return json({ error: "awaiting_teacher" }, 409);
         if (msg.includes("outcome_required")) return json({ error: "outcome_required" }, 400);
         if (msg.includes("note_required")) return json({ error: "note_required" }, 400);
         throw new Error("review resolve failed");
       }
-      return json({ ok: true, action, review_id: review.id, outcome });
+      // The decision is saved. Move the money (no-op for kinds without a money step).
+      // A failure here is not an error for the admin: settlement stays 'pending' and
+      // settle-no-show-claims retries; after 5 tries it shows as 'needs_admin'.
+      let settlement = "none";
+      let money: string | null = null;
+      if (review.kind === "no_show_claim" || review.kind === "no_show_disputed") {
+        try {
+          const settled = await settleReview(adminClient, stripe, review.id);
+          settlement = settled.settlement;
+          money = settled.detail ?? null;
+        } catch (err) {
+          console.error("admin-payment-action settle failed", (err as Error)?.message);
+          settlement = "pending";
+        }
+      }
+      return json({ ok: true, action, review_id: review.id, outcome, settlement, money });
     }
 
     if (typeof paymentId !== "string" || !UUID_RE.test(paymentId)) return json({ error: "not_found" }, 404);
