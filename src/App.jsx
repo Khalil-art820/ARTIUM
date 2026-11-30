@@ -10815,6 +10815,13 @@ const reloadSessionReviews = () => { try { window.dispatchEvent(new Event("artiu
 
 // session_date + session_time are Paris wall-clock; this gives the real
 // instant (ms), whatever the browser's own time zone is.
+// A paid lesson can't be booked or paid in its last 15 minutes (the server's
+// rule: stripe-checkout session_too_soon, and payment_due_at <= start - 15 min).
+const PAY_LEAD_MS = 15 * 60 * 1000;
+function tooLateToPay(date, time) {
+  const ms = parisWallToMs(date, time);
+  return Number.isFinite(ms) && ms - Date.now() < PAY_LEAD_MS;
+}
 function parisWallToMs(date, time) {
   const [y, m, d] = String(date).split("-").map(Number);
   const [hh, mm] = String(time || "00:00").split(":").map(Number);
@@ -17489,9 +17496,12 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                   {isPending && !isCounter && sessionTimePassed(sel.date, sel.time) && (
                     <p style={{ fontSize: 12, color: AMBER_D, margin: "0 0 8px" }}>This proposed time has already passed — suggest a new one or ask {teacher.name.split(" ")[0]} in Chat.</p>
                   )}
+                  {isPending && !isCounter && teacherPriced && !sessionTimePassed(sel.date, sel.time) && tooLateToPay(sel.date, sel.time) && (
+                    <p style={{ fontSize: 12, color: AMBER_D, margin: "0 0 8px" }}>Too late to book this time — suggest another time.</p>
+                  )}
                   {isPending && !isCounter && (
                     <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
-                      {!sessionTimePassed(sel.date, sel.time) && <button onClick={() => approveSession(sel.id)} disabled={teacherPriced && (teacherPayReady !== true || payLoading)}
+                      {!sessionTimePassed(sel.date, sel.time) && !(teacherPriced && tooLateToPay(sel.date, sel.time)) && <button onClick={() => approveSession(sel.id)} disabled={teacherPriced && (teacherPayReady !== true || payLoading)}
                         style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 13px", borderRadius: 8, background: OK_C, color: "#fff", fontSize: 12, fontWeight: 600, border: "none", cursor: teacherPriced && teacherPayReady !== true ? "not-allowed" : "pointer", opacity: teacherPriced && teacherPayReady !== true ? 0.5 : 1 }}>
                         <Check size={12} /> {teacherPriced ? `Accept & pay €${teacher.teaching.price}` : "Accept"}
                       </button>}
@@ -17584,6 +17594,8 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                       <p style={{ fontSize: 12, color: "#717171", lineHeight: 1.5, margin: "0 0 8px" }}>
                         This teacher isn't taking paid bookings yet — you'll be able to pay once their payouts are verified.
                       </p>
+                    ) : ((sel.paymentDueAt && new Date(sel.paymentDueAt).getTime() <= Date.now()) || tooLateToPay(sel.date, sel.time)) ? (
+                      <p style={{ fontSize: 12, color: AMBER_D, lineHeight: 1.5, margin: "0 0 8px" }}>The time to pay for this lesson has passed, so it will be cancelled. Ask your teacher for a new time.</p>
                     ) : (
                       <button onClick={() => startPay(sel.id)} disabled={payLoading}
                         style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 14px", borderRadius: 8, background: "none", border: `1px solid ${C.brass}`, color: C.brassLabel, fontSize: 12, fontWeight: 600, cursor: payLoading ? "not-allowed" : "pointer", opacity: payLoading ? 0.6 : 1, marginBottom: 8 }}>
