@@ -10796,7 +10796,7 @@ function useSessionReviews() {
     async function load() {
       try {
         const { data, error } = await supabase.from("session_reviews")
-          .select("id, lesson_session_id, kind, status, stage, outcome, created_at, resolved_at, respond_by, teacher_reply, teacher_replied_at, learner_statement_at")
+          .select("id, lesson_session_id, kind, status, stage, outcome, created_at, resolved_at, respond_by, teacher_reply, teacher_replied_at, learner_statement_at, teacher_message_at, public_reason")
           .in("kind", ["learner_absent", "no_show_disputed", "no_show_claim"]).limit(500);
         if (!live || error || !Array.isArray(data)) return;
         const m = {};
@@ -11141,6 +11141,63 @@ function NoShowDialog({ onClose, busy, children }) {
 }
 const noShowTextarea = { width: "100%", background: C.inkSoft, border: `1px solid ${C.inkLine}`, borderRadius: 9, padding: "8px 10px", fontSize: 13, color: C.inkText, outline: "none", resize: "vertical", boxSizing: "border-box", fontFamily: FONT_BODY };
 
+// Under a closed case's label: the learner's warning line and Artium's own explanation (plain text).
+function NoShowDecisionNotes({ review, role }) {
+  if (!review || review.stage !== "closed") return null;
+  const warn = role === "learner" && review.outcome === "teacher_right";
+  const reason = review.public_reason ? String(review.public_reason) : "";
+  if (!warn && !reason) return null;
+  return (
+    <div style={{ marginTop: 4 }}>
+      {warn && <p style={{ fontSize: 12.5, color: C.inkText, margin: 0, lineHeight: 1.5 }}>This counts as a warning on your account.</p>}
+      {reason && <p style={{ fontSize: 12.5, color: C.inkText, margin: warn ? "4px 0 0" : 0, lineHeight: 1.5, overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}>Artium's explanation: <span data-no-translate="">{reason}</span></p>}
+    </div>
+  );
+}
+
+// "Add screenshots or files" for the teacher while Artium is looking at the case.
+function NoShowAddFiles({ reviewId, uid }) {
+  const [adding, setAdding] = useState(false);
+  const [files, setFiles] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [note, setNote] = useState("");
+  async function send() {
+    if (!files.length) return;
+    setBusy(true); setErr(""); setNote("");
+    const failed = await uploadEvidence(reviewId, uid, files);
+    if (failed) setErr(FILES_FAILED_MSG); else { setNote("Files sent to Artium."); setAdding(false); }
+    setFiles(failed ? files : []);
+    setBusy(false);
+  }
+  return (
+    <div style={{ marginTop: 8 }}>
+      {!adding ? (
+        <button onClick={() => { setAdding(true); setNote(""); setErr(""); }}
+          style={{ fontSize: 11.5, color: C.ivoryDim, background: "none", border: "none", textDecoration: "underline", cursor: "pointer", padding: 0 }}>
+          Add screenshots or files
+        </button>
+      ) : (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <EvidenceFilesField files={files} setFiles={setFiles} disabled={busy} />
+          <div style={{ display: "flex", gap: 8 }}>
+            <button onClick={send} disabled={busy || !files.length}
+              style={{ padding: "7px 14px", borderRadius: 9, background: C.brass, color: C.brassText, fontSize: 12, fontWeight: 600, border: "none", cursor: busy || !files.length ? "not-allowed" : "pointer", opacity: busy || !files.length ? 0.6 : 1 }}>
+              {busy ? "Sending…" : "Send to Artium"}
+            </button>
+            <button onClick={() => { setAdding(false); setFiles([]); setErr(""); }} disabled={busy}
+              style={{ padding: "7px 12px", borderRadius: 9, background: "none", border: `1px solid ${C.inkLine}`, color: C.ivoryDim, fontSize: 12, cursor: "pointer" }}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+      {note && <p style={{ fontSize: 12, color: OK_C, margin: "6px 0 0" }}>{note}</p>}
+      {err && <p style={{ fontSize: 12, color: RED_C, margin: "6px 0 0" }}>{err}</p>}
+    </div>
+  );
+}
+
 // Learner side, in the lesson room: where the report stands, files, and "add your side".
 function LearnerNoShowPanel({ session, review, teacherName, uid, style }) {
   const [adding, setAdding] = useState(false);
@@ -11153,7 +11210,8 @@ function LearnerNoShowPanel({ session, review, teacherName, uid, style }) {
   const nm = teacherName ? String(teacherName).split(" ")[0] : "";
   const label = noShowLabel(session, [review], "learner", teacherName);
   const open = review.stage && review.stage !== "closed";
-  const needsSide = review.stage === "awaiting_admin" && review.teacher_reply === "contested" && !review.learner_statement_at;
+  const sideCase = review.kind === "no_show_disputed" || review.teacher_reply === "contested";
+  const needsSide = review.stage === "awaiting_admin" && sideCase && !review.learner_statement_at;
   async function sendFiles() {
     if (!files.length) return;
     setBusy(true); setErr(""); setNote("");
@@ -11178,10 +11236,11 @@ function LearnerNoShowPanel({ session, review, teacherName, uid, style }) {
   return (
     <div style={{ marginTop: 10, ...style }}>
       {label && <p style={{ fontSize: 12.5, fontWeight: 600, color: C.burgundy, margin: 0 }}>{label}</p>}
+      <NoShowDecisionNotes review={review} role="learner" />
       {needsSide && (
         <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
           <p style={{ fontSize: 12.5, color: C.inkText, margin: 0, lineHeight: 1.5 }}>
-            {nm ? `${nm} says they were there. Add your side for Artium` : "Your teacher says they were there. Add your side for Artium"}
+            {review.kind === "no_show_disputed" ? "Add your side for Artium" : nm ? `${nm} says they were there. Add your side for Artium` : "Your teacher says they were there. Add your side for Artium"}
           </p>
           <textarea value={text} onChange={(e) => setText(e.target.value.slice(0, 1000))} rows={4} disabled={busy}
             placeholder="Explain what happened (required)" style={noShowTextarea} />
@@ -11238,6 +11297,25 @@ function TeacherNoShowPanel({ session, review, learnerName, uid, compact, style 
   const nm = learnerName ? String(learnerName).split(" ")[0] : "";
   const label = compact ? null : noShowLabel(session, [review], "teacher", learnerName);
   const canReply = canReplyNoShow(review);
+  const [side, setSide] = useState("");
+  const [sideFiles, setSideFiles] = useState([]);
+  const awaitingAdmin = review.stage === "awaiting_admin";
+  // A contested claim already carries the teacher's message; only the disputed case asks for it here.
+  const needsSide = awaitingAdmin && !review.teacher_message_at && !(review.kind === "no_show_claim" && review.teacher_reply === "contested");
+  const sideSent = awaitingAdmin && !!review.teacher_message_at && review.kind === "no_show_disputed";
+  async function sendSide() {
+    if (!side.trim()) return;
+    setBusy(true); setErr(""); setNote("");
+    try {
+      const { error } = await supabase.rpc("teacher_add_statement", { p_review: review.id, p_message: side.trim() });
+      if (error) { setErr(statementErrMsg(error.message)); if (/already_added|wrong_state/.test(String(error.message))) reloadSessionReviews(); setBusy(false); return; }
+      const failed = sideFiles.length ? await uploadEvidence(review.id, uid, sideFiles) : 0;
+      if (failed) setNote("Your side was sent, but some files couldn't be uploaded.");
+      setSide(""); setSideFiles([]);
+      reloadSessionReviews();
+    } catch { setErr(GENERIC_ERR); }
+    setBusy(false);
+  }
   async function send(reply) {
     if (reply === "contested" && !msg.trim()) return;
     setBusy(true); setErr(""); setNote("");
@@ -11259,6 +11337,23 @@ function TeacherNoShowPanel({ session, review, learnerName, uid, compact, style 
   return (
     <div style={{ marginTop: compact ? 8 : 10, ...style }}>
       {label && <p style={{ fontSize: 12.5, fontWeight: 600, color: C.burgundy, margin: 0 }}>{label}</p>}
+      {!compact && <NoShowDecisionNotes review={review} role="teacher" />}
+      {!compact && needsSide && (
+        <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+          <p style={{ fontSize: 12.5, color: C.inkText, margin: 0, lineHeight: 1.5 }}>Add your side for Artium</p>
+          <textarea value={side} onChange={(e) => setSide(e.target.value.slice(0, 1000))} rows={4} disabled={busy}
+            placeholder="Explain what happened (required)" style={noShowTextarea} />
+          <EvidenceFilesField files={sideFiles} setFiles={setSideFiles} disabled={busy} />
+          <div>
+            <button onClick={sendSide} disabled={busy || !side.trim()}
+              style={{ padding: "7px 14px", borderRadius: 9, background: C.brass, color: C.brassText, fontSize: 12, fontWeight: 600, border: "none", cursor: busy || !side.trim() ? "not-allowed" : "pointer", opacity: busy || !side.trim() ? 0.6 : 1 }}>
+              {busy ? "Sending…" : "Send to Artium"}
+            </button>
+          </div>
+        </div>
+      )}
+      {!compact && sideSent && <p style={{ fontSize: 12.5, color: OK_C, margin: "6px 0 0" }}>Your side was sent to Artium.</p>}
+      {!compact && awaitingAdmin && !needsSide && <NoShowAddFiles reviewId={review.id} uid={uid} />}
       {canReply && (
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: label ? 8 : 0 }}>
           <button onClick={() => { setErr(""); setDlg("admit"); }} disabled={busy} style={btn(false)}>I didn't make it</button>
@@ -11305,13 +11400,18 @@ function TeacherNoShowPanel({ session, review, learnerName, uid, compact, style 
 }
 
 // The bell rows for a no-show investigation, polled:
-// [{ type: "reply"|"contested"|"admitted"|"decided", key, reviewId, sessionId, otherId, date, time, respondBy, outcome }].
+// [{ type: "reply"|"contested"|"admitted"|"noreply"|"decided", key, reviewId, sessionId, otherId, date, time, respondBy, outcome }].
 function noShowBellType(role, r) {
   const recent = (iso) => !!iso && Date.now() - new Date(iso).getTime() < 14 * DAY_MS;
-  if (r.stage === "awaiting_teacher") return role === "teacher" && canReplyNoShow(r) ? "reply" : null;
-  if (r.stage === "awaiting_admin") return role === "learner" && r.kind === "no_show_claim" && r.teacher_reply === "contested" && !r.learner_statement_at ? "contested" : null;
+  if (r.stage === "awaiting_teacher") {
+    if (role === "teacher") return canReplyNoShow(r) ? "reply" : null;
+    // The teacher's 48 hours are over with no reply: the learner is refunded.
+    return r.kind === "no_show_claim" && !r.teacher_reply && !!r.respond_by && new Date(r.respond_by).getTime() <= Date.now() ? "noreply" : null;
+  }
+  if (r.stage === "awaiting_admin") return role === "learner" && !r.learner_statement_at && ((r.kind === "no_show_claim" && r.teacher_reply === "contested") || r.kind === "no_show_disputed") ? "contested" : null;
   if (r.stage === "closed") {
     if (r.teacher_reply === "admitted") return role === "learner" && recent(r.teacher_replied_at) ? "admitted" : null;
+    if (role === "learner" && r.kind === "no_show_claim" && !r.teacher_reply && r.outcome === "learner_right") return recent(r.resolved_at) ? "noreply" : null;
     // Closed by an admin: the teacher contested (or it was a disputed no-show) and an outcome was set.
     const byAdmin = !!r.outcome && (r.teacher_reply === "contested" || r.kind === "no_show_disputed");
     return byAdmin && recent(r.resolved_at) ? "decided" : null;
@@ -11326,7 +11426,7 @@ function useNoShowBellRows(role, userId, enabled) {
     async function load() {
       try {
         const rv = await supabase.from("session_reviews")
-          .select("id, lesson_session_id, kind, status, stage, outcome, resolved_at, respond_by, teacher_reply, teacher_replied_at, learner_statement_at")
+          .select("id, lesson_session_id, kind, status, stage, outcome, resolved_at, respond_by, teacher_reply, teacher_replied_at, learner_statement_at, public_reason")
           .in("kind", ["no_show_claim", "no_show_disputed"]).limit(200);
         if (rv.error || !Array.isArray(rv.data)) return;
         const typed = rv.data.map((r) => ({ r, type: noShowBellType(role, r) })).filter((x) => x.type);
@@ -11338,9 +11438,9 @@ function useNoShowBellRows(role, userId, enabled) {
         const out = typed.filter((x) => byId[x.r.lesson_session_id]).map(({ r, type }) => {
           const s = byId[r.lesson_session_id];
           return {
-            type, key: `${type}:${r.id}`, reviewId: r.id, sessionId: s.id,
+            type, kind: r.kind, key: `${type}:${r.id}`, reviewId: r.id, sessionId: s.id,
             otherId: role === "teacher" ? s.learner_id : s.teacher_id, date: s.session_date, time: s.session_time,
-            respondBy: r.respond_by, outcome: r.outcome,
+            respondBy: r.respond_by, outcome: r.outcome, publicReason: r.public_reason || "",
           };
         });
         if (live) setRows(out);
@@ -12315,6 +12415,9 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
                   : r.outcome === "teacher_right"
                     ? `Artium decided on the report for ${day} in your favour: you'll be paid.`
                     : `Artium decided on the report for ${day}: the learner was refunded.`;
+                const bellText = r.type === "decided" && r.publicReason
+                  ? <>{text}<br />Artium's explanation: <span data-no-translate="">{r.publicReason}</span></>
+                  : text;
                 return (
                   <button key={`noshow-${r.key}`}
                     className={`tm-nrow${ackNoShowKeys.includes(r.key) ? "" : " is-unread"}`}
@@ -12328,7 +12431,7 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
                       <ShieldCheck size={18} strokeWidth={2} />
                     </span>
                     <span style={{ flex: 1, minWidth: 0 }}>
-                      <p className="tm-ntitle" style={{ margin: 0, fontSize: 15, fontWeight: 600, color: C.ivory, lineHeight: 1.3 }}>{text}</p>
+                      <p className="tm-ntitle" style={{ margin: 0, fontSize: 15, fontWeight: 600, color: C.ivory, lineHeight: 1.3 }}>{bellText}</p>
                     </span>
                   </button>
                 );
@@ -16072,13 +16175,19 @@ function LearnerNotificationBell({ authUser, teachers, learnerSessionsByTeacher,
                 const named = teachers.some((t) => t.id === r.otherId && t.name);
                 const first = named ? String(teacherName(r.otherId)).split(" ")[0] : "";
                 const day = sessionDayLabel(r.date);
-                const title = r.type === "contested"
-                  ? (first ? `${first} says they were there. Add your side.` : "Your teacher says they were there. Add your side.")
+                const mainTitle = r.type === "contested"
+                  ? (r.kind === "no_show_disputed" ? `Add your side for the lesson on ${day}.` : first ? `${first} says they were there. Add your side.` : "Your teacher says they were there. Add your side.")
+                  : r.type === "noreply"
+                    ? (first ? `${first} didn't reply within 48 hours, so you're being refunded in full.` : "Your teacher didn't reply within 48 hours, so you're being refunded in full.")
                   : r.type === "admitted"
                     ? (first ? `${first} confirmed they missed your lesson on ${day}. You're being refunded in full.` : `Your teacher confirmed they missed your lesson on ${day}. You're being refunded in full.`)
                     : r.outcome === "teacher_right"
                       ? `Artium decided on your report for ${day}: the lesson took place`
                       : `Artium decided on your report for ${day}: refunded`;
+                const decidedBell = r.type === "decided";
+                const title = decidedBell && ((r.outcome === "teacher_right") || r.publicReason)
+                  ? <>{mainTitle}{r.outcome === "teacher_right" && <><br />This counts as a warning on your account.</>}{r.publicReason && <><br />Artium's explanation: <span data-no-translate="">{r.publicReason}</span></>}</>
+                  : mainTitle;
                 return (
                   <Row
                     key={`noshow-${r.key}`}
@@ -17333,7 +17442,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
       const blockEvents = Number(data.bookingBlockEvents) || 5;
       const blockDays = Number(data.bookingBlockDays) || 30;
       if (typeof data.lateCancelCount === "number" && data.lateCancelCount >= Math.max(1, blockEvents - 2)) {
-        msg += `\n\nHeads up: ${data.lateCancelCount} late cancellations, no-show reports or warnings in ${blockDays} days — bookings are paused after ${blockEvents} in ${blockDays} days.`;
+        msg += `\n\nHeads up: ${data.lateCancelCount} late cancellations or warnings in ${blockDays} days — bookings are paused after ${blockEvents} in ${blockDays} days.`;
       }
       window.alert(msg);
     } catch (e) {
@@ -19738,11 +19847,11 @@ function AdminCommission({ card }) {
   );
 }
 // Learner protection limits: how many no-show reports a learner may file, and
-// how many late cancellations / no-show reports block their bookings.
+// how many late cancellations / warnings block their bookings.
 const LIMIT_FIELDS = [
   ["no_show_reports_max", "No-show reports allowed", 1, 50],
   ["no_show_reports_days", "days", 1, 365],
-  ["booking_block_events", "Late cancellations / no-show reports before bookings are blocked", 1, 50],
+  ["booking_block_events", "Late cancellations / warnings before bookings are blocked", 1, 50],
   ["booking_block_days", "days", 1, 365],
 ];
 function AdminLearnerLimits({ card }) {
@@ -19771,7 +19880,7 @@ function AdminLearnerLimits({ card }) {
       if (!/^\d+$/.test(raw) || n < lo || n > hi) { setErr(`Enter a whole number from ${lo} to ${hi} (${k === "no_show_reports_days" || k === "booking_block_days" ? "days" : label}).`); setMsg(""); return; }
       next[k] = n;
     }
-    if (!window.confirm(`Save these limits? No-show reports: ${next.no_show_reports_max} per ${next.no_show_reports_days} days. Bookings blocked after ${next.booking_block_events} late cancellations or no-show reports in ${next.booking_block_days} days.`)) return;
+    if (!window.confirm(`Save these limits? No-show reports: ${next.no_show_reports_max} per ${next.no_show_reports_days} days. Bookings blocked after ${next.booking_block_events} late cancellations or warnings in ${next.booking_block_days} days.`)) return;
     setBusy(true); setErr(""); setMsg("");
     const { data, error } = await supabase.from("platform_settings").update({ value: next }).eq("key", "learner_limits").select();
     setBusy(false);
@@ -19796,7 +19905,7 @@ function AdminLearnerLimits({ card }) {
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 16 }}>
             {field("no_show_reports_max")}<span style={{ color: C.ivoryDim, fontSize: 14 }}>per</span>{field("no_show_reports_days")}<span style={{ color: C.ivoryDim, fontSize: 14 }}>days</span>
           </div>
-          <p style={{ margin: "0 0 6px", fontSize: 13, fontWeight: 700, color: C.ivory }}>Late cancellations / no-show reports before bookings are blocked</p>
+          <p style={{ margin: "0 0 6px", fontSize: 13, fontWeight: 700, color: C.ivory }}>Late cancellations / warnings before bookings are blocked</p>
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 16 }}>
             {field("booking_block_events")}<span style={{ color: C.ivoryDim, fontSize: 14 }}>per</span>{field("booking_block_days")}<span style={{ color: C.ivoryDim, fontSize: 14 }}>days</span>
           </div>
@@ -19998,6 +20107,7 @@ const SETTLEMENT_TEXT = {
   pending: ["Money move retrying automatically", "warn"],
   needs_admin: ["Finish it by hand in Payments (Refund or Release)", "bad"],
 };
+const PARTY_LABEL = { learner: "learner", teacher: "teacher", deleted_account: "Deleted account" };
 function AdminSessionReviews({ card, onOpenPayment }) {
   const [rows, setRows] = useState(null);
   const [gone, setGone] = useState(false);
@@ -20005,6 +20115,7 @@ function AdminSessionReviews({ card, onOpenPayment }) {
   const [outcome, setOutcome] = useState(null);
   const [days, setDays] = useState(null);
   const [note, setNote] = useState("");
+  const [publicReason, setPublicReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const [settle, setSettle] = useState(null);       // [text, tone] after a decision
@@ -20051,24 +20162,26 @@ function AdminSessionReviews({ card, onOpenPayment }) {
       const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/admin-payment-action`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${session?.access_token}` },
-        body: JSON.stringify({ action: "resolve_review", review_id: id, note: note.trim(), ...(isOutcomeKind(kind) ? { outcome } : {}) }),
+        body: JSON.stringify({ action: "resolve_review", review_id: id, note: note.trim(), ...(isOutcomeKind(kind) ? { outcome } : {}), ...(isOutcomeKind(kind) && publicReason.trim() ? { public_reason: publicReason.trim() } : {}) }),
       });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) { setMsg(PAYMENT_ERRORS[j?.error] || PAYMENT_ERRORS.server_error); if (j?.error === "awaiting_teacher") await load(); }
       else {
         setMsg("Done. The review is marked resolved.");
         setSettle(SETTLEMENT_TEXT[j?.settlement] || null);
-        setResolveId(null); setOutcome(null); setNote(""); await load();
+        setResolveId(null); setOutcome(null); setNote(""); setPublicReason(""); await load();
       }
     } catch { setMsg(PAYMENT_ERRORS.server_error); }
     setBusy(false);
   }
-  async function openEvidence(path) {
+  // The only way to open evidence: the server signs a 5-minute link and logs it.
+  async function openEvidence(reviewId, path) {
     const w = window.open("about:blank", "_blank");
     try {
-      const { data, error } = await supabase.storage.from("dispute-evidence").createSignedUrl(path, 300);
-      if (error || !data?.signedUrl) { if (w) w.close(); setMsg("That file couldn't be opened."); return; }
-      if (w) w.location.href = data.signedUrl; else window.location.href = data.signedUrl;
+      const r = await callEdge("admin-payment-action", { action: "evidence_url", review_id: reviewId, path });
+      const url = r.ok && typeof r.data?.url === "string" ? r.data.url : "";
+      if (!url) { if (w) w.close(); setMsg(r.code === "forbidden" || r.status === 403 ? "You don't have permission to open this file." : "That file couldn't be opened."); return; }
+      if (w) w.location.href = url; else setMsg("Your browser blocked the new tab. Allow pop-ups for Artium, then press Open again.");
     } catch { if (w) w.close(); setMsg("That file couldn't be opened."); }
   }
   async function showMessages(r) {
@@ -20078,7 +20191,8 @@ function AdminSessionReviews({ card, onOpenPayment }) {
       const { data, error } = await supabase.rpc("admin_dispute_messages", { p_review: id });
       if (error) {
         const na = /terms_not_accepted/.test(String(error.message));
-        setThread((p) => ({ ...p, [id]: { state: na ? "terms" : "err", rows: [] } }));
+        const np = /permission_required/.test(String(error.message));
+        setThread((p) => ({ ...p, [id]: { state: na ? "terms" : np ? "perm" : "err", rows: [] } }));
         return;
       }
       setThread((p) => ({ ...p, [id]: { state: "ok", rows: Array.isArray(data) ? data : [] } }));
@@ -20139,6 +20253,7 @@ function AdminSessionReviews({ card, onOpenPayment }) {
                   {respondMs > Date.now() ? `Teacher's reply due ${parisStamp(r.respond_by)} (Paris time), ${formatTimeUntilLabel(respondMs - Date.now())} left` : "The teacher's 48 hours are over: the learner is refunded automatically"}
                 </p>
               )}
+              {r.public_reason && <p style={{ margin: "6px 0 0", fontSize: 12.5, color: C.ivory, overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}><b>Explanation shown to both:</b> {r.public_reason}</p>}
               {r.message && <p style={{ margin: "6px 0 0", fontSize: 13, color: C.ivory, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{r.message}</p>}
               {claim && (
                 <div style={{ margin: "8px 0 0", display: "flex", flexDirection: "column", gap: 6 }}>
@@ -20158,16 +20273,17 @@ function AdminSessionReviews({ card, onOpenPayment }) {
                     </p>
                     {Array.isArray(r.evidence) && r.evidence.map((e) => (
                       <p key={e.path} style={{ margin: "3px 0 0", fontSize: 12.5, color: C.ivoryDim, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                        <span style={{ overflowWrap: "anywhere" }}>{String(e.path).split("/").pop()} · {e.party} · {parisStamp(e.created_at)}</span>
-                        <button onClick={() => openEvidence(e.path)} style={{ ...adminBtn(false), padding: "3px 10px", fontSize: 12 }}>Open</button>
+                        <span style={{ overflowWrap: "anywhere" }}>{String(e.path).split("/").pop()} · {PARTY_LABEL[e.party] || e.party} · {parisStamp(e.created_at)}</span>
+                        <button onClick={() => openEvidence(id, e.path)} style={{ ...adminBtn(false), padding: "3px 10px", fontSize: 12 }}>Open</button>
                       </p>
                     ))}
+                    {Array.isArray(r.evidence) && r.evidence.length > 0 && <p style={{ margin: "3px 0 0", fontSize: 11.5, color: C.ivoryDim }}>Opening a file is logged.</p>}
                   </div>
                   <div>
                     <p style={{ margin: 0, fontSize: 12.5, color: C.ivory }}><b>Link clicks</b> (within 3 h of the start):{Array.isArray(r.join_clicks) && r.join_clicks.length ? "" : " none"}</p>
                     {Array.isArray(r.join_clicks) && r.join_clicks.map((c, i) => (
                       <p key={i} style={{ margin: "3px 0 0", fontSize: 12.5, color: C.ivoryDim }}>
-                        {nameOf(c.clicked_by)}: Clicked the {c.provider === "meet" ? "Meet" : "Zoom"} link at {parisStamp(c.clicked_at)} ({relToStart(r, c.clicked_at)})
+                        {c.clicked_by_party === "deleted_account" ? PARTY_LABEL.deleted_account : nameOf(c.clicked_by)}: Clicked the {c.provider === "meet" ? "Meet" : "Zoom"} link at {parisStamp(c.clicked_at)} ({relToStart(r, c.clicked_at)})
                       </p>
                     ))}
                     <p style={{ margin: "3px 0 0", fontSize: 11.5, color: C.ivoryDim }}>A click shows the link was opened, not that the person attended.</p>
@@ -20194,8 +20310,15 @@ function AdminSessionReviews({ card, onOpenPayment }) {
               )}
               {claim && (
                 <div style={{ marginTop: 8 }}>
-                  <button onClick={() => showMessages(r)} disabled={th?.state === "loading"} style={adminBtn(false)}>{th?.state === "loading" ? "Loading…" : "Show messages around the lesson"}</button>
-                  <p style={{ margin: "4px 0 0", fontSize: 11.5, color: C.ivoryDim }}>Viewing is logged.</p>
+                  {r.can_read_messages === true ? (
+                    <>
+                      <button onClick={() => showMessages(r)} disabled={th?.state === "loading"} style={adminBtn(false)}>{th?.state === "loading" ? "Loading…" : "Show messages around the lesson"}</button>
+                      <p style={{ margin: "4px 0 0", fontSize: 11.5, color: C.ivoryDim }}>Viewing is logged.</p>
+                    </>
+                  ) : (
+                    <p style={{ margin: 0, fontSize: 12.5, color: C.ivoryDim }}>Reading messages needs the view-dispute-messages permission (owner only).</p>
+                  )}
+                  {th?.state === "perm" && <p style={{ margin: "6px 0 0", fontSize: 12.5, color: C.burgundy }}>Reading messages needs the view-dispute-messages permission (owner only).</p>}
                   {th?.state === "terms" && <p style={{ margin: "6px 0 0", fontSize: 12.5, color: C.burgundy }}>Not available — one of them hasn't accepted the Terms of 30 November 2026.</p>}
                   {th?.state === "err" && <p style={{ margin: "6px 0 0", fontSize: 12.5, color: C.burgundy }}>The messages couldn't be loaded.</p>}
                   {th?.state === "ok" && (
@@ -20215,10 +20338,10 @@ function AdminSessionReviews({ card, onOpenPayment }) {
                 {r.payment_id && <button onClick={() => onOpenPayment(r.payment_id)} style={adminBtn(false)}>Open payment</button>}
                 {resolveId !== id && isOutcomeKind(r.kind) ? (
                   <>
-                    <button disabled={waiting} onClick={() => { setResolveId(id); setOutcome("teacher_right"); setNote(""); setMsg(""); setSettle(null); }} style={{ ...adminBtn(true), opacity: waiting ? 0.5 : 1, cursor: waiting ? "not-allowed" : "pointer" }}>
+                    <button disabled={waiting} onClick={() => { setResolveId(id); setOutcome("teacher_right"); setNote(""); setPublicReason(""); setMsg(""); setSettle(null); }} style={{ ...adminBtn(true), opacity: waiting ? 0.5 : 1, cursor: waiting ? "not-allowed" : "pointer" }}>
                       {claim ? teacherBtn : "Teacher was right (add a warning to the learner)"}
                     </button>
-                    <button disabled={waiting} onClick={() => { setResolveId(id); setOutcome("learner_right"); setNote(""); setMsg(""); setSettle(null); }} style={{ ...adminBtn(false), opacity: waiting ? 0.5 : 1, cursor: waiting ? "not-allowed" : "pointer" }}>
+                    <button disabled={waiting} onClick={() => { setResolveId(id); setOutcome("learner_right"); setNote(""); setPublicReason(""); setMsg(""); setSettle(null); }} style={{ ...adminBtn(false), opacity: waiting ? 0.5 : 1, cursor: waiting ? "not-allowed" : "pointer" }}>
                       {claim ? learnerBtn : "Learner was right"}
                     </button>
                   </>
@@ -20236,9 +20359,15 @@ function AdminSessionReviews({ card, onOpenPayment }) {
                 <div style={{ marginTop: 10 }}>
                   <p className="text-sm" style={{ margin: "0 0 6px", color: C.ivoryDim }}>Short note (required, kept in the Audit log):</p>
                   <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} style={{ width: "100%", boxSizing: "border-box", padding: "9px 12px", borderRadius: 10, border: `1px solid ${C.inkLine}`, background: warm("0.03"), color: C.ivory, fontSize: 14, marginBottom: 8 }} />
+                  {isOutcomeKind(r.kind) && (
+                    <>
+                      <p className="text-sm" style={{ margin: "0 0 6px", color: C.ivoryDim }}>Explanation for both (shown to them, optional):</p>
+                      <textarea value={publicReason} onChange={(e) => setPublicReason(e.target.value.slice(0, 500))} maxLength={500} rows={3} placeholder="Explanation for both (shown to them)" style={{ width: "100%", boxSizing: "border-box", padding: "9px 12px", borderRadius: 10, border: `1px solid ${C.inkLine}`, background: warm("0.03"), color: C.ivory, fontSize: 14, marginBottom: 8, resize: "vertical", fontFamily: FONT_BODY }} />
+                    </>
+                  )}
                   <div style={{ display: "flex", gap: 8 }}>
                     <button disabled={busy} onClick={() => resolve(id, r.kind)} style={adminBtn(true)}>{busy ? "Saving…" : isOutcomeKind(r.kind) ? (outcome === "teacher_right" ? "Confirm: teacher was right" : "Confirm: learner was right") : "Mark resolved"}</button>
-                    <button disabled={busy} onClick={() => { setResolveId(null); setOutcome(null); setNote(""); }} style={adminBtn(false)}>Cancel</button>
+                    <button disabled={busy} onClick={() => { setResolveId(null); setOutcome(null); setNote(""); setPublicReason(""); }} style={adminBtn(false)}>Cancel</button>
                   </div>
                 </div>
               )}

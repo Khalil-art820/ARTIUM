@@ -108,7 +108,7 @@ Deno.serve(async (req) => {
           resolution_note: "The teacher said they did not attend; the learner was refunded.",
           settlement: "pending",
         }
-      : { teacher_reply: "contested", teacher_replied_at: nowIso, teacher_message: message, stage: "awaiting_admin" };
+      : { teacher_reply: "contested", teacher_replied_at: nowIso, teacher_message: message, teacher_message_at: nowIso, stage: "awaiting_admin" };
     const { data: moved, error: moveError } = await adminClient
       .from("session_reviews")
       .update(patch)

@@ -16,7 +16,10 @@
 //    is refunded in full and the teacher's transfer reversed, or a held payout is re-queued.
 //    Idempotent (Stripe idempotency key + guarded updates); 5 failed tries -> 'needs_admin'.
 //
-// Response: { expired, settled, failed } (counts only).
+// 3. Auto-close: close_stale_learner_absent() closes open learner_absent records whose lesson
+//    started over 48 h 10 min ago with no learner report (status resolved, outcome null).
+//
+// Response: { expired, settled, failed, autoClosed } (counts only).
 import Stripe from "https://esm.sh/stripe@14?target=deno";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { audit, settleReview } from "../_shared/noShowSettlement.ts";
@@ -50,7 +53,7 @@ Deno.serve(async (req) => {
   if (ok !== true) return json({ error: "forbidden" }, 403);
 
   const startedAt = Date.now();
-  const counts = { expired: 0, settled: 0, failed: 0 };
+  const counts = { expired: 0, settled: 0, failed: 0, autoClosed: 0 };
 
   try {
     // 1. Claims nobody answered in time.
@@ -84,6 +87,11 @@ Deno.serve(async (req) => {
         await audit(adminClient, "session_review.auto_resolve_no_reply", "session_reviews", r.id, { lesson_session_id: r.lesson_session_id });
       }
     }
+
+    // 1b. "Learner absent" records nobody answered within 48 h 10 min close themselves (no money).
+    const { data: autoClosed, error: autoCloseError } = await adminClient.rpc("close_stale_learner_absent");
+    if (autoCloseError) console.error("settle-no-show-claims: auto-close failed", autoCloseError.message);
+    else counts.autoClosed = autoClosed ?? 0;
 
     // 2. Everything decided whose money hasn't moved.
     const { data: pending, error: pendingError } = await adminClient

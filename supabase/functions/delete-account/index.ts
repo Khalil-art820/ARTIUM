@@ -80,6 +80,8 @@ Deno.serve(async (req) => {
       .from("session_reviews")
       .select("id", { count: "exact", head: true })
       .in("lesson_session_id", ownSessionIds)
+      // A bare "learner absent" record is not a dispute (it closes itself).
+      .neq("kind", "learner_absent")
       // Still being decided, or decided but its refund / clawback is not finished.
       .or("status.eq.open,settlement.in.(pending,needs_admin)");
     if (reviewsError) {

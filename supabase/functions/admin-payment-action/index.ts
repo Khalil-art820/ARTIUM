@@ -23,7 +23,13 @@
 //   close_no_payout  held -> not_applicable: the admin decides to neither pay
 //                    nor refund (rare, e.g. a fraud review). Needs note (1..200
 //                    characters), stored in the audit entry.
-//   resolve_review   POST { action: 'resolve_review', review_id, note, outcome? } (no payment_id).
+//   evidence_url     POST { action: 'evidence_url', review_id, path } (no payment_id). Path must be
+//                    {review_id}/{uploader_id}/{uuid}.{ext} of THAT review (else invalid_path, 400).
+//                    Audit 'dispute.evidence_viewed' is written BEFORE signing. Response { url }:
+//                    300 s signed URL. Errors: review_not_found (404), not_found (404, no such file).
+//   resolve_review   POST { action: 'resolve_review', review_id, note, outcome?, public_reason? } (no payment_id).
+//                    public_reason (optional, <= 500, else invalid_public_reason 400) is stored on the
+//                    review and readable by both parties; note stays private.
 //                    note 1..500 characters. outcome 'teacher_right' | 'learner_right'
 //                    is REQUIRED for kinds no_show_claim, no_show_contest and no_show_disputed
 //                    (else outcome_required, 400); optional for learner_absent.
@@ -31,7 +37,7 @@
 //                    written first, then the SQL function resolve_session_review does the
 //                    bookkeeping in one transaction (claim + resolve the review; on
 //                    teacher_right the learner's warning: 'contest_upheld' for a contest
-//                    or a claim, 'no_show_report' for a disputed no-show), and the MONEY
+//                    or a claim or a disputed no-show), and the MONEY
 //                    then moves automatically through _shared/noShowSettlement.ts for
 //                    no_show_claim and no_show_disputed:
 //                      learner_right  full refund + the teacher's transfer reversed if it
@@ -86,7 +92,8 @@ function json(body: unknown, status = 200) {
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const ACTIONS = ["release", "refund", "close_no_payout", "resolve_review"];
+const ACTIONS = ["release", "refund", "close_no_payout", "resolve_review", "evidence_url"];
+const EVIDENCE_PATH_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(png|jpg|jpeg|webp|pdf)$/i;
 const SETTLED = ["paid", "partially_refunded"];
 
 Deno.serve(async (req) => {
@@ -125,11 +132,46 @@ Deno.serve(async (req) => {
     const paymentId = body?.payment_id;
     if (typeof action !== "string" || !ACTIONS.includes(action)) return json({ error: "invalid_action" }, 400);
 
+    if (action === "evidence_url") {
+      const reviewId = body?.review_id;
+      const path = body?.path;
+      if (typeof reviewId !== "string" || !UUID_RE.test(reviewId)) return json({ error: "review_not_found" }, 404);
+      // Only a file inside THIS review's folder: {review_id}/{uploader_id}/{uuid}.{ext}.
+      if (typeof path !== "string" || !EVIDENCE_PATH_RE.test(path) || path.split("/")[0].toLowerCase() !== reviewId.toLowerCase()) {
+        return json({ error: "invalid_path" }, 400);
+      }
+      const { data: ev, error: evError } = await adminClient
+        .from("session_reviews").select("id").eq("id", reviewId).maybeSingle();
+      if (evError) throw new Error("review read failed");
+      if (!ev) return json({ error: "review_not_found" }, 404);
+      // Audit BEFORE the file is signed: no record, no access.
+      const { error: evAuditError } = await adminClient.rpc("write_audit_log", {
+        p_action: "dispute.evidence_viewed",
+        p_entity: "session_reviews",
+        p_entity_id: ev.id,
+        p_changes: { by: user.id, review_id: ev.id, path },
+      });
+      if (evAuditError) {
+        console.error("admin-payment-action audit failed", "dispute.evidence_viewed");
+        throw new Error("audit write failed");
+      }
+      const { data: signed, error: signError } = await adminClient.storage
+        .from("dispute-evidence").createSignedUrl(path, 300);
+      if (signError || !signed?.signedUrl) {
+        console.error("admin-payment-action sign failed");
+        return json({ error: "not_found" }, 404);
+      }
+      return json({ url: signed.signedUrl });
+    }
+
     if (action === "resolve_review") {
       const reviewId = body?.review_id;
       if (typeof reviewId !== "string" || !UUID_RE.test(reviewId)) return json({ error: "review_not_found" }, 404);
       const reviewNote = typeof body.note === "string" ? body.note.trim() : "";
       if (reviewNote.length < 1 || reviewNote.length > 500) return json({ error: "note_required" }, 400);
+      // Optional reason shown to both parties; the internal note above stays private.
+      const publicReason = typeof body.public_reason === "string" ? body.public_reason.trim() : "";
+      if (publicReason.length > 500) return json({ error: "invalid_public_reason" }, 400);
       const outcome = body.outcome === "teacher_right" || body.outcome === "learner_right" ? body.outcome : null;
       const { data: review, error: reviewReadError } = await adminClient
         .from("session_reviews").select("id, kind, status, stage, lesson_session_id").eq("id", reviewId).maybeSingle();
@@ -146,7 +188,7 @@ Deno.serve(async (req) => {
         p_action: "session_review.resolve",
         p_entity: "session_reviews",
         p_entity_id: review.id,
-        p_changes: { by: user.id, kind: review.kind, lesson_session_id: review.lesson_session_id, outcome, note: reviewNote },
+        p_changes: { by: user.id, kind: review.kind, lesson_session_id: review.lesson_session_id, outcome, note: reviewNote, public_reason: publicReason || null },
       });
       if (reviewAuditError) {
         console.error("admin-payment-action audit failed", "session_review.resolve");
@@ -156,6 +198,7 @@ Deno.serve(async (req) => {
       // was right, add the learner's strike / warning (see resolve_session_review).
       const { error: resolveError } = await adminClient.rpc("resolve_session_review", {
         p_review: review.id, p_outcome: outcome, p_note: reviewNote, p_admin: user.id,
+        p_public_reason: publicReason || null,
       });
       if (resolveError) {
         const msg = resolveError.message ?? "";
@@ -163,6 +206,7 @@ Deno.serve(async (req) => {
         if (msg.includes("review_not_found")) return json({ error: "review_not_found" }, 404);
         if (msg.includes("awaiting_teacher")) return json({ error: "awaiting_teacher" }, 409);
         if (msg.includes("outcome_required")) return json({ error: "outcome_required" }, 400);
+        if (msg.includes("invalid_public_reason")) return json({ error: "invalid_public_reason" }, 400);
         if (msg.includes("note_required")) return json({ error: "note_required" }, 400);
         throw new Error("review resolve failed");
       }

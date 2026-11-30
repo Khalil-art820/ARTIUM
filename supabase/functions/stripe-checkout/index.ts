@@ -203,8 +203,8 @@ Deno.serve(async (req) => {
 
       // Abuse guard: repeated late cancellations (12–24h or <12h before a
       // paid session — see cancel-session) log a 'late_cancel' row in
-      // cancellation_events, no-show reports log 'no_show_report', and an upheld
-      // teacher contest logs 'contest_upheld' (a warning). At
+      // cancellation_events and a lost no-show claim logs 'contest_upheld'
+      // (no-show reports log 'no_show_report', which only feeds report-no-show's cap). At
       // learner_limits.booking_block_events or more in the trailing
       // booking_block_days (default 5 in 30) this account is temporarily
       // restricted from booking a new paid lesson. cancel-session's response
@@ -216,7 +216,7 @@ Deno.serve(async (req) => {
         .from("cancellation_events")
         .select("id", { count: "exact", head: true })
         .eq("learner_id", user.id)
-        .in("kind", ["late_cancel", "no_show_report", "contest_upheld"])
+        .in("kind", ["late_cancel", "contest_upheld"])
         .gte("created_at", windowStartIso);
       if ((lateCancelCount ?? 0) >= limits.booking_block_events) {
         return new Response(JSON.stringify({ error: "booking_restricted" }), { status: 403, headers: { ...CORS, "Content-Type": "application/json" } });

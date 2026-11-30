@@ -369,8 +369,8 @@ Deno.serve(async (req) => {
     // Abuse guard (cancellation_events): every learner-caused late tier —
     // whether a partial or a zero refund — logs one row. stripe-checkout
     // reads this table to temporarily restrict a serial late-canceller's
-    // future bookings; report-no-show logs the sibling 'no_show_report'
-    // kind into the same table.
+    // future bookings, together with 'contest_upheld' (a lost no-show claim).
+    // 'no_show_report' (report-no-show) is NOT counted here.
 
     // Hand back this learner's trailing-30-day late-cancel count so the
     // frontend can show a heads-up warning before the count reaches the
@@ -390,7 +390,7 @@ Deno.serve(async (req) => {
         .select("id", { count: "exact", head: true })
         .eq("learner_id", user.id)
         // Same kinds as stripe-checkout's booking block.
-        .in("kind", ["late_cancel", "no_show_report", "contest_upheld"])
+        .in("kind", ["late_cancel", "contest_upheld"])
         .gte("created_at", thirtyDaysAgoIso);
       lateCancelCount = count ?? 0;
     }

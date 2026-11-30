@@ -193,15 +193,18 @@ Deno.serve(async (req) => {
 
     // Abuse cap: learner_limits.no_show_reports_max reports in
     // no_show_reports_days (default 3 in 90) and further reports are refused
-    // (stripe-checkout also counts these toward its booking guard).
+    // (the booking guard in stripe-checkout no longer counts them).
     const limits = await learnerLimits(adminClient);
     const reportsSinceIso = new Date(Date.now() - limits.no_show_reports_days * 24 * 60 * 60 * 1000).toISOString();
-    const { count: recentReports } = await adminClient
-      .from("cancellation_events")
-      .select("id", { count: "exact", head: true })
-      .eq("learner_id", user.id)
-      .eq("kind", "no_show_report")
-      .gte("created_at", reportsSinceIso);
+    // Only reports NOT found justified count: a report whose claim closed learner_right
+    // (admin decision, teacher admitted, teacher silent) is excluded; pending ones count.
+    const { data: recentReports, error: recentReportsError } = await adminClient.rpc("count_unjustified_no_show_reports", {
+      p_learner: user.id, p_since: reportsSinceIso,
+    });
+    if (recentReportsError) {
+      console.error("report-no-show cap check failed", recentReportsError.message);
+      return json({ error: "server_error", message: "Something went wrong. Please try again." }, 500);
+    }
     if ((recentReports ?? 0) >= limits.no_show_reports_max) return json({ error: "booking_restricted" }, 403);
 
     const { data: payment, error: paymentError } = await adminClient
