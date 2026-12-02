@@ -363,14 +363,18 @@ export default function ArtiumGateChordify({
         </div>
       </header>
 
-      <section className="cg-hero">
+      <section className="cg-hero cg-hero--card">
         <div className="cg-hero-in">
-          <h1>
-            <span>Discover.</span>{" "}
-            <span className="cg-accent">Connect.</span><br />
-            <span>Elevate.</span>
-          </h1>
-          <p className="cg-sub">A trusted community for classical music students, teachers, artists and lovers.</p>
+          {/* Owner's pick no. 39 (2026-12-02): the headline and description
+              in white on a dark, photo-like card. */}
+          <div className="cg-hero-card">
+            <h1>
+              <span>Discover.</span><br />
+              <span>Connect.</span><br />
+              <span>Elevate.</span>
+            </h1>
+            <p className="cg-sub">A trusted community for classical music students, teachers, artists and lovers.</p>
+          </div>
         </div>
       </section>
 
