@@ -886,13 +886,12 @@ html.theme-modern .cgate .cf .cf-card.is-on .cf-cap-row.cf-cap-row.cf-cap-row .c
 /* The dots share the fan's card width, to follow its offset. */
 html.theme-modern .cgate .cg-deck-dots{--cw:clamp(132px,41vw,190px)}
 
-/* Top-bar wordmark, SumUp style (owner, 2026-12-02): lowercase "artium",
-   Saira Medium: straight-sided, rounded-corner u, m and p like SumUp's
-   wordmark (Poppins was too round and, at 700, too thick; owner), near-black. Only the top bar; the inline
-   wordmarks elsewhere keep the house style. */
+/* Top-bar wordmark, SumUp style (owner, 2026-12-02): lowercase "artium"
+   drawn as an SVG (straight stems, rounded corners, no spurs on u and m,
+   which every font tried had). Only the top bar; inline wordmarks keep the
+   house style. */
 .cgate .cg-head .cg-word.cg-word--sumup,
 html.theme-modern .cgate .cg-head .cg-word.cg-word--sumup{
-  font-family:'Saira',system-ui,-apple-system,sans-serif !important;font-weight:500 !important;
-  font-size:27px !important;letter-spacing:0 !important;text-transform:none !important;
   color:#1A1A1A !important;-webkit-text-fill-color:#1A1A1A !important;background:none !important;
-  line-height:1 !important;margin-right:0 !important;padding-bottom:2px}
+  letter-spacing:0 !important;margin-right:0 !important;line-height:1 !important;display:inline-flex !important;align-items:center}
+.cgate .cg-head .cg-word.cg-word--sumup svg{height:23px;width:auto;display:block}
