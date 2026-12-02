@@ -10602,21 +10602,67 @@ function euroAmount(cents) {
 // An unanswered proposal whose time has come and gone is dead: nobody can
 // still meet then, so it must not notify, and can't be approved.
 function sessionTimePassed(date, time) {
-  const t = new Date(`${date}T${time || "00:00"}`).getTime();
+  const t = parisWallToMs(date, time || "00:00");
   return Number.isFinite(t) && t < Date.now();
 }
-// A lesson is booked only once it is paid. Confirmed + unpaid (with a price)
-// is "waiting for payment" until the server's payment_due_at, then the server
-// cancels it (status cancelled, cancel_reason unpaid).
+// Lesson times are stored as Paris wall time; members see them in their own
+// device's zone, with the zone named. These helpers do that conversion.
+// "GMT+2" style zone names everywhere (clearer worldwide than "EET"); older
+// browsers without "shortOffset" fall back to "short".
+const TZ_NAME_STYLE = (() => { try { new Intl.DateTimeFormat("en", { timeZoneName: "shortOffset" }); return "shortOffset"; } catch { return "short"; } })();
+function sessionInstant(date, time) { return new Date(parisWallToMs(date, time || "00:00")); }
+function localZoneName(at) {
+  try {
+    const part = new Intl.DateTimeFormat(dateLocale(), { timeZoneName: TZ_NAME_STYLE }).formatToParts(at instanceof Date && !isNaN(at) ? at : new Date()).find((x) => x.type === "timeZoneName");
+    return part ? part.value : "";
+  } catch { return ""; }
+}
+// "15:00 GMT+2" (the lesson's start, in the member's own zone)
+function sessionTimeText(date, time) {
+  const d = sessionInstant(date, time);
+  if (isNaN(d)) return String(time || "");
+  return d.toLocaleTimeString(dateLocale(), { hour: "2-digit", minute: "2-digit", timeZoneName: TZ_NAME_STYLE });
+}
+// "15:00" only (when the zone is named once elsewhere, e.g. a table header)
+function sessionClock(date, time) {
+  const d = sessionInstant(date, time);
+  if (isNaN(d)) return String(time || "");
+  return d.toLocaleTimeString(dateLocale(), { hour: "2-digit", minute: "2-digit" });
+}
+// The date part of a lesson, in the member's zone (a 23:30 Paris lesson can fall on the next day).
+function sessionDateText(date, time, opts) {
+  const d = sessionInstant(date, time);
+  if (isNaN(d)) return String(date || "");
+  return d.toLocaleDateString(dateLocale(), opts);
+}
+// The member's local picker values (date "YYYY-MM-DD", time "HH:MM") -> the
+// equivalent Paris wall time, which is what gets saved.
+function localToParisWall(dateStr, timeStr) {
+  const [y, m, d] = String(dateStr).split("-").map(Number);
+  const [hh, mm] = String(timeStr || "00:00").split(":").map(Number);
+  const local = new Date(y, m - 1, d, hh || 0, mm || 0);
+  if (isNaN(local)) return { date: dateStr, time: timeStr };
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(local).map((x) => [x.type, x.value]));
+  return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour === "24" ? "00" : p.hour}:${p.minute}` };
+}
+// Paris wall time -> the member's local picker values (pre-filling a picker).
+function parisWallToLocal(date, time) {
+  const d = sessionInstant(date, time);
+  if (isNaN(d)) return { date, time };
+  const pad = (n) => String(n).padStart(2, "0");
+  return { date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, time: `${pad(d.getHours())}:${pad(d.getMinutes())}` };
+}
+// "Your time zone: GMT+2" under a time picker.
+const tzHint = () => `Your time zone: ${localZoneName(new Date())}`;
 const whenText = (d) => (d instanceof Date && !isNaN(d))
-  ? d.toLocaleString(dateLocale(), { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
+  ? d.toLocaleString(dateLocale(), { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZoneName: TZ_NAME_STYLE })
   : "";
-const sessionWhen = (s) => whenText(new Date(`${s.date}T${s.time || "00:00"}`));
+const sessionWhen = (s) => whenText(sessionInstant(s.date, s.time));
 const dueWhen = (s) => (s.paymentDueAt ? whenText(new Date(s.paymentDueAt)) : "");
 const awaitingPayment = (s, priced) => !!priced && s.status === "confirmed" && !s.paid;
 // An auto-cancelled unpaid lesson stays visible for 7 days after its start.
 const unpaidCancelShown = (s) => s.status === "cancelled" && s.cancelReason === "unpaid"
-  && Date.now() < new Date(`${s.date}T${s.time || "00:00"}`).getTime() + 7 * 24 * 3600 * 1000;
+  && Date.now() < parisWallToMs(s.date, s.time || "00:00") + 7 * 24 * 3600 * 1000;
 // Short status for cards, chips and My Planning tables (null: use the caller's own).
 function payStatusLabel(s, priced, role) {
   if (s.status === "cancelled" && s.cancelReason === "unpaid") return role === "teacher" ? "Cancelled — not paid" : "Cancelled — not paid in time";
@@ -11443,7 +11489,9 @@ function confirmWindowOpen(sess) {
   const since = Date.now() - parisWallToMs(sess.date, sess.time);
   return since >= 0 && since < COMPLAINT_MS;
 }
-const sessionDayLabel = (date) => new Date(date + "T00:00").toLocaleDateString(dateLocale(), { weekday: "long", day: "numeric", month: "long" });
+// "Mon, 7 Dec at 15:00 GMT+2", in the member's own zone.
+const sessionShortLabel = (date, time) => `${sessionDateText(date, time, { weekday: "short", day: "numeric", month: "short" })} at ${sessionTimeText(date, time)}`;
+const sessionDayLabel = (date, time) => sessionDateText(date, time || "12:00", { weekday: "long", day: "numeric", month: "long" });
 function confirmErrMsg(m) {
   const t = String(m || "");
   return /not_allowed/.test(t) ? "You can't confirm this session."
@@ -11534,7 +11582,7 @@ function useTeacherPayNotes(userId, enabled) {
         const out = [];
         data.forEach((r) => {
           const s = { date: r.session_date, time: r.session_time };
-          const recent = Date.now() < new Date(`${s.date}T${s.time || "00:00"}`).getTime() + 7 * 24 * 3600 * 1000;
+          const recent = Date.now() < parisWallToMs(s.date, s.time || "00:00") + 7 * 24 * 3600 * 1000;
           if (!recent) return;
           const base = { sessionId: r.id, learnerId: r.learner_id, date: s.date, time: s.time };
           if (r.status === "cancelled" && r.cancel_reason === "unpaid") out.push({ ...base, kind: "unpaid", key: `unpaid:${r.id}` });
@@ -11558,7 +11606,7 @@ function SessionTookPlace({ session, me, otherName, conf, onDone, style }) {
   const theirs = conf?.[`${me === "teacher" ? "learner" : "teacher"}_confirmed_at`];
   const canConfirm = !mine && confirmWindowOpen(session);
   if (!mine && !theirs && !canConfirm) return null;
-  const date = sessionDayLabel(session.date);
+  const date = sessionDayLabel(session.date, session.time);
   async function go() {
     setBusy(true); setErr("");
     try {
@@ -12334,7 +12382,7 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
                   the counter awaits an answer, and opens that session. */}
               {counters.map((c) => {
                 const key = counterKeyOf(c);
-                const label = (d, t) => `${new Date(d + "T00:00").toLocaleDateString(dateLocale(), { weekday: "short", day: "numeric", month: "short" })} at ${t}`;
+                const label = (d, t) => sessionShortLabel(d, t);
                 return (
                   <button key={`ctr-${key}`}
                     className={`tm-nrow${ackCounterKeys.includes(key) ? "" : " is-unread"}`}
@@ -12379,8 +12427,8 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
                     <span style={{ flex: 1, minWidth: 0 }}>
                       <p className="tm-ntitle" style={{ margin: 0, fontSize: 15, fontWeight: 600, color: C.ivory, lineHeight: 1.3 }}>
                         {first
-                          ? `${first} confirmed your session on ${sessionDayLabel(r.date)} took place. Confirm?`
-                          : `Your learner confirmed your session on ${sessionDayLabel(r.date)} took place. Confirm?`}
+                          ? `${first} confirmed your session on ${sessionDayLabel(r.date, r.time)} took place. Confirm?`
+                          : `Your learner confirmed your session on ${sessionDayLabel(r.date, r.time)} took place. Confirm?`}
                       </p>
                     </span>
                   </button>
@@ -12389,7 +12437,7 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
               {/* A learner reported I didn't show up (reply within 48 h), or Artium decided. */}
               {noShowRows.map((r) => {
                 const first = confirmNames[r.otherId] ? String(confirmNames[r.otherId]).split(" ")[0] : "";
-                const day = sessionDayLabel(r.date);
+                const day = sessionDayLabel(r.date, r.time);
                 const text = r.type === "reply"
                   ? (first ? `${first} reported you didn't show up on ${day}. Reply by ${reviewWhen(r.respondBy)}.` : `Your learner reported you didn't show up on ${day}. Reply by ${reviewWhen(r.respondBy)}.`)
                   : r.outcome === "teacher_right"
@@ -12420,7 +12468,7 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
                   drops off once read. Opens that session. */}
               {unreadPay.map((r) => {
                 const first = confirmNames[r.learnerId] ? String(confirmNames[r.learnerId]).split(" ")[0] : "";
-                const when = whenText(new Date(`${r.date}T${r.time || "00:00"}`));
+                const when = sessionWhen(r);
                 const text = r.kind === "paid"
                   ? (first ? `${first} paid — ${when} is booked.` : `Your learner paid — ${when} is booked.`)
                   : (first ? `${first} didn't pay, so ${when} was cancelled. Your slot is free.` : `Your learner didn't pay, so ${when} was cancelled. Your slot is free.`);
@@ -16084,7 +16132,7 @@ function LearnerNotificationBell({ authUser, teachers, learnerSessionsByTeacher,
                   key={`prop-${p.id}`}
                   icon={<Calendar size={18} strokeWidth={2} />}
                   tileBg={brassA("0.14")} tileColor={C.brass}
-                  title={`${teacherName(p.teacherId)} proposed ${p.date} · ${p.time}`}
+                  title={`${teacherName(p.teacherId)} proposed ${parisWallToLocal(p.date, p.time).date} · ${sessionTimeText(p.date, p.time)}`}
                   subtitle="Awaiting your reply"
                   unread={!ackPropIds.includes(p.id)}
                   onClick={() => { ackProposal(p.id); goTo(p.teacherId, p.id); }}
@@ -16134,8 +16182,8 @@ function LearnerNotificationBell({ authUser, teachers, learnerSessionsByTeacher,
                     icon={<CheckCircle2 size={18} strokeWidth={2} />}
                     tileBg="rgba(63,139,92,0.14)" tileColor={C.forest}
                     title={teachers.some((t) => t.id === r.otherId && t.name)
-                      ? `${String(teacherName(r.otherId)).split(" ")[0]} confirmed your session on ${sessionDayLabel(r.date)} took place. Confirm?`
-                      : `Your teacher confirmed your session on ${sessionDayLabel(r.date)} took place. Confirm?`}
+                      ? `${String(teacherName(r.otherId)).split(" ")[0]} confirmed your session on ${sessionDayLabel(r.date, r.time)} took place. Confirm?`
+                      : `Your teacher confirmed your session on ${sessionDayLabel(r.date, r.time)} took place. Confirm?`}
                     subtitle="Open your lesson room"
                     unread={!ackConfirmKeys.includes(key)}
                     onClick={() => {
@@ -16150,7 +16198,7 @@ function LearnerNotificationBell({ authUser, teachers, learnerSessionsByTeacher,
               {noShowRows.map((r) => {
                 const named = teachers.some((t) => t.id === r.otherId && t.name);
                 const first = named ? String(teacherName(r.otherId)).split(" ")[0] : "";
-                const day = sessionDayLabel(r.date);
+                const day = sessionDayLabel(r.date, r.time);
                 const mainTitle = r.type === "contested"
                   ? (r.kind === "no_show_disputed" ? `Add your side for the lesson on ${day}.` : first ? `${first} says they were there. Add your side.` : "Your teacher says they were there. Add your side.")
                   : r.type === "noreply"
@@ -16754,9 +16802,9 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
           });
           const allSessions = LEARNER_PLANNING.flatMap(({ teacher, sessions }) =>
             sessions.map((s) => ({ ...s, teacher }))
-          ).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+          ).sort((a, b) => parisWallToMs(a.date, a.time) - parisWallToMs(b.date, b.time));
           const byMonth = {};
-          allSessions.forEach((s) => { const k = s.date.slice(0, 7); (byMonth[k] = byMonth[k] || []).push(s); });
+          allSessions.forEach((s) => { const k = parisWallToLocal(s.date, s.time).date.slice(0, 7); (byMonth[k] = byMonth[k] || []).push(s); });
           const STATUS_LABEL = { confirmed: "Confirmed", teacher_proposed: "Awaiting confirm", student_proposed: "Pending", cancelled: "Cancelled", no_show: "No-show — refunded" };
           const STATUS_COLOR = { confirmed: OK_C, teacher_proposed: MODERN ? AMBER_C : C.brass, student_proposed: AMBER_C, cancelled: RED_C, no_show: C.burgundy };
           return (
@@ -16804,13 +16852,12 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
                         <thead>
                           <tr style={{ background: THEAD_BG }}>
                             {["Teacher", "Date · Time", "Status", "Amount"].map((h) => (
-                              <th key={h} style={{ padding: "8px 12px", textAlign: "left", fontSize: 10, fontWeight: 700, color: C.brassLabel, textTransform: "uppercase", letterSpacing: "0.06em", borderBottom: `1px solid ${C.inkLine}` }}>{h}</th>
+                              <th key={h} style={{ padding: "8px 12px", textAlign: "left", fontSize: 10, fontWeight: 700, color: C.brassLabel, textTransform: "uppercase", letterSpacing: "0.06em", borderBottom: `1px solid ${C.inkLine}` }}>{h}{h === "Date · Time" && <span translate="no"> ({localZoneName(new Date())})</span>}</th>
                             ))}
                           </tr>
                         </thead>
                         <tbody>
                           {sessions.map((s, i) => {
-                            const dt = new Date(s.date + "T" + s.time);
                             const pay = paymentsBySession[s.id];
                             const isRefund = pay?.status === "refunded" || pay?.status === "partially_refunded";
                             const amount = isRefund
@@ -16829,7 +16876,7 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
                                     </div>
                                   </div>
                                 </td>
-                                <td style={{ padding: "9px 12px", color: C.ivory }}>{dt.toLocaleDateString(dateLocale(), { day: "numeric", month: "short" })} · {s.time}</td>
+                                <td style={{ padding: "9px 12px", color: C.ivory }}>{sessionDateText(s.date, s.time, { day: "numeric", month: "short" })} · {sessionClock(s.date, s.time)}</td>
                                 <td style={{ padding: "9px 12px" }}>
                                   <span style={{ fontSize: 11, fontWeight: 600, color: awaitingPayment(s, s.teacher.priced) ? AMBER_D : STATUS_COLOR[s.status] || C.ivoryDim }}>{noShowLabel(s, sessionReviews[s.id], "learner", s.teacher.name) || payStatusLabel(s, s.teacher.priced, "learner") || STATUS_LABEL[s.status] || s.status}</span>
                                 </td>
@@ -17057,12 +17104,12 @@ function logJoinClick(teacherId, learnerId, provider) {
 function VideoSessionTab({ sessions, teacher, zoomLink, meetLink, learnerId }) {
   const now = Date.now();
   const nextSession = sessions
-    .filter((s) => s.status === "confirmed" && s.paid && new Date(s.date + "T" + s.time).getTime() > now)
-    .sort((a, b) => new Date(a.date + "T" + a.time) - new Date(b.date + "T" + b.time))[0];
+    .filter((s) => s.status === "confirmed" && s.paid && sessionInstant(s.date, s.time).getTime() > now)
+    .sort((a, b) => sessionInstant(a.date, a.time) - sessionInstant(b.date, b.time))[0];
 
   let nextBanner = null;
   if (nextSession) {
-    const dt = new Date(nextSession.date + "T" + nextSession.time);
+    const dt = sessionInstant(nextSession.date, nextSession.time);
     const dateStr = dt.toLocaleDateString(dateLocale(), { weekday: "long", day: "numeric", month: "long" });
     const hoursUntil = Math.round((dt.getTime() - now) / (1000 * 60 * 60));
     const countdown = hoursUntil < 24
@@ -17071,7 +17118,7 @@ function VideoSessionTab({ sessions, teacher, zoomLink, meetLink, learnerId }) {
     nextBanner = (
       <div style={{ borderRadius: 12, padding: "14px 16px", background: OK_BG, border: `1px solid ${OK_LINE}` }}>
         <p style={{ fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em", color: OK_C, margin: "0 0 4px" }}>Next session</p>
-        <p style={{ fontSize: 15, fontWeight: 700, color: C.inkText, margin: 0 }}>{dateStr} at {nextSession.time}</p>
+        <p style={{ fontSize: 15, fontWeight: 700, color: C.inkText, margin: 0 }}>{dateStr} at {sessionTimeText(nextSession.date, nextSession.time)}</p>
         <p style={{ fontSize: 12, color: OK_C, margin: "3px 0 0" }}>{countdown} · Paid ✓</p>
       </div>
     );
@@ -17321,8 +17368,9 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
   }
 
   function submitCounter(id) {
-    const d = counterDate[id]; const t = counterTime[id];
-    if (!d || !t) return;
+    if (!counterDate[id] || !counterTime[id]) return;
+    // The pickers hold the member's own local time; Paris wall time is what is stored.
+    const { date: d, time: t } = localToParisWall(counterDate[id], counterTime[id]);
     if (sessionTimePassed(d, t)) { window.alert("That time has already passed — pick a date and time later than now."); return; }
     const before = sessions.find((s) => s.id === id);
     // Re-countering your own counter keeps the teacher's time as the
@@ -17339,7 +17387,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
     }).eq("id", id).then(({ error }) => {
       if (error) { console.error("submitCounter", error.message); window.alert(sessionErrMsg(error.message, "Something went wrong. Please try again.")); return; }
       if (!authUser?.id || !teacher?.id || !changedFrom) return;
-      const label = (dd, tt) => `${new Date(dd + "T00:00").toLocaleDateString(dateLocale(), { weekday: "short", day: "numeric", month: "short" })} at ${tt}`;
+      const label = (dd, tt) => sessionShortLabel(dd, tt);
       supabase.from("direct_messages").insert({
         sender_id: authUser.id, recipient_id: teacher.id,
         body: `I suggested a new time for our lesson: ${label(d, t)} (instead of ${label(changedFrom.date, changedFrom.time)}).`,
@@ -17348,7 +17396,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
   }
 
   function timeUntil(s) {
-    return new Date(s.date + "T" + s.time).getTime() - Date.now();
+    return sessionInstant(s.date, s.time).getTime() - Date.now();
   }
   // Only an unpaid session still has a hard cancel lock (no money on the
   // line, so nothing to prorate) — it uses the same platform-fixed window a
@@ -17368,7 +17416,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
       // The teacher's strip loses the card on its next poll; say so in chat
       // so it doesn't just vanish from their side.
       if (!gone || !authUser?.id || !teacher?.id) return;
-      const when = `${new Date(gone.date + "T00:00").toLocaleDateString(dateLocale(), { weekday: "short", day: "numeric", month: "short" })} at ${gone.time}`;
+      const when = sessionShortLabel(gone.date, gone.time);
       supabase.from("direct_messages").insert({
         sender_id: authUser.id, recipient_id: teacher.id,
         body: gone.status === "student_proposed"
@@ -17379,8 +17427,9 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
   }
   function startEditCounter(s) {
     setSelectedSessionId(s.id);
-    setCounterDate((p) => ({ ...p, [s.id]: s.date }));
-    setCounterTime((p) => ({ ...p, [s.id]: s.time }));
+    const local = parisWallToLocal(s.date, s.time);
+    setCounterDate((p) => ({ ...p, [s.id]: local.date }));
+    setCounterTime((p) => ({ ...p, [s.id]: local.time }));
     setShowCounter((p) => ({ ...p, [s.id]: true }));
   }
 
@@ -17498,8 +17547,8 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
         // Only then does it retire to My Planning, the archive with amounts.
         const openClaim = (s) => { const r = claimReviewOf(sessionReviews[s.id]); return s.status === "no_show" && !!r && !!r.stage && r.stage !== "closed"; };
         const stripSessions = sessions
-          .filter((s) => (s.status !== "cancelled" || unpaidCancelShown(s)) && (s.status !== "no_show" || openClaim(s)) && (new Date(s.date + "T" + (s.time || "00:00")) >= new Date(Date.now() - 24 * 3600 * 1000) || confirmWindowOpen(s) || openClaim(s)))
-          .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+          .filter((s) => (s.status !== "cancelled" || unpaidCancelShown(s)) && (s.status !== "no_show" || openClaim(s)) && (sessionInstant(s.date, s.time) >= new Date(Date.now() - 24 * 3600 * 1000) || confirmWindowOpen(s) || openClaim(s)))
+          .sort((a, b) => parisWallToMs(a.date, a.time) - parisWallToMs(b.date, b.time));
         return (
           <div>
             {sessions.length === 0 && (
@@ -17515,7 +17564,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                 <p style={{ fontSize: 13, color: C.ivoryDim, fontStyle: "italic", padding: "10px 4px" }}>No upcoming sessions — past ones live in My Planning.</p>
               )}
               {stripSessions.map((s) => {
-                const dt = new Date(s.date + "T" + s.time);
+                const dt = sessionInstant(s.date, s.time);
                 const isConfirmed = s.status === "confirmed";
                 const waitPay = awaitingPayment(s, teacherPriced);
                 const unpaidGone = s.status === "cancelled";
@@ -17547,7 +17596,8 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                     </div>
                     <div style={{ textAlign: "left" }}>
                       <p style={{ fontSize: 18, fontWeight: 800, color: C.inkText, margin: 0, lineHeight: 1 }}>{dt.getDate()}</p>
-                      <p style={{ fontSize: 11, color: C.ivoryDim, margin: "2px 0 0" }}>{dt.toLocaleDateString(dateLocale(), { month: "short" })} · {s.time}</p>
+                      <p style={{ fontSize: 11, color: C.ivoryDim, margin: "2px 0 0" }}>{dt.toLocaleDateString(dateLocale(), { month: "short" })} · {sessionClock(s.date, s.time)}</p>
+                      <p translate="no" style={{ fontSize: 9, color: C.ivoryDim, margin: "1px 0 0", whiteSpace: "nowrap" }}>{localZoneName(dt)}</p>
                     </div>
                   </button>
                 );
@@ -17557,7 +17607,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
 
             {/* Detail panel for selected session */}
             {sel && (() => {
-              const dt = new Date(sel.date + "T" + sel.time);
+              const dt = sessionInstant(sel.date, sel.time);
               const isConfirmed = sel.status === "confirmed";
               const isPending = sel.status === "teacher_proposed";
               const isOwnCounter = sel.status === "student_proposed";
@@ -17565,7 +17615,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
               return (
                 <div style={{ borderTop: `1px solid ${C.inkLine}`, padding: "16px 4px 8px" }}>
                   <p style={{ fontSize: 13, fontWeight: 700, color: C.inkText, margin: "0 0 2px" }}>
-                    {dt.toLocaleDateString(dateLocale(), { weekday: "long", day: "numeric", month: "long" })} at {sel.time}
+                    {dt.toLocaleDateString(dateLocale(), { weekday: "long", day: "numeric", month: "long" })} at {sessionTimeText(sel.date, sel.time)}
                   </p>
                   {sel.proposedBy === "student" && !isConfirmed && sel.status !== "cancelled" && <p style={{ fontSize: 11, color: C.brassLabel, margin: "0 0 10px" }}>Your counter-proposal — awaiting teacher</p>}
                   {awaitingPayment(sel, teacherPriced) && (
@@ -17612,6 +17662,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                         <input type="time" value={counterTime[sel.id] || ""} onChange={(e) => setCounterTime((p) => ({ ...p, [sel.id]: e.target.value }))}
                           style={{ flex: 1, background: C.inkSoft, border: `1px solid ${C.inkLine}`, borderRadius: 9, padding: "8px 10px", fontSize: 13, color: C.inkText, outline: "none" }} />
                       </div>
+                      <p style={{ fontSize: 11, color: C.ivoryDim, margin: "-2px 0 0" }}>{tzHint()}</p>
                       <div style={{ display: "flex", gap: 8 }}>
                         <button onClick={() => submitCounter(sel.id)} disabled={!counterDate[sel.id] || !counterTime[sel.id]}
                           style={{ flex: 1, padding: "8px 0", borderRadius: 9, background: C.brass, color: C.brassText, fontSize: 13, fontWeight: 600, border: "none", cursor: !counterDate[sel.id] || !counterTime[sel.id] ? "not-allowed" : "pointer", opacity: !counterDate[sel.id] || !counterTime[sel.id] ? 0.5 : 1 }}>
@@ -20218,7 +20269,7 @@ function AdminSessionReviews({ card, onOpenPayment }) {
               <p style={{ margin: 0, fontSize: 13, fontWeight: 700, color: C.ivory }}>{REVIEW_KIND[r.kind] || r.kind}</p>
               {r.stage && <p style={{ margin: "3px 0 0", fontSize: 12.5, color: C.ivoryDim }}>Stage: {REVIEW_STAGE[r.stage] || r.stage}</p>}
               <p style={{ margin: "3px 0 0", fontSize: 12.5, color: C.ivoryDim, overflowWrap: "anywhere" }}>
-                {r.teacher_name || "—"} (teacher) · {r.learner_name || "—"} (learner) · Lesson {when(r.session_date)} {r.session_time || ""}
+                {r.teacher_name || "—"} (teacher) · {r.learner_name || "—"} (learner) · Lesson {when(r.session_date)} {r.session_time || ""}{r.session_time ? " (Paris time)" : ""}
               </p>
               {waiting && respondMs && (
                 <p style={{ margin: "3px 0 0", fontSize: 12.5, fontWeight: 600, color: AMBER_D }}>
@@ -20486,7 +20537,7 @@ function AdminPayments({ card }) {
         const s = paymentState(open);
         const { canRelease, canRefund, canClose } = s;
         const lines = [
-          ["Created", fmtDate(open.created_at)], ["Lesson", `${open.session_date ? fmtDate(open.session_date) : "—"} ${open.session_time || ""}`.trim()],
+          ["Created", fmtDate(open.created_at)], ["Lesson", `${open.session_date ? fmtDate(open.session_date) : "—"} ${open.session_time || ""}${open.session_time ? " (Paris time)" : ""}`.trim()],
           ["Type", open.kind === "promotion" ? "Promotion" : "Lesson"], ["Teacher", open.teacher_name || "—"], ["Learner", open.learner_name || "—"],
           ["Gross", adminEur(open.gross_amount_cents)], ["Artium commission", adminEur(open.commission_cents)], ["Teacher share", adminEur(open.teacher_amount_cents)],
           ["Refunded", adminEur(open.refunded_cents)], ["Taken back from teacher", adminEur(open.transfer_reversed_cents)],
@@ -20540,7 +20591,7 @@ function AdminPayments({ card }) {
                 {(rows || []).map((r) => (
                   <button key={r.id} onClick={() => { setOpenId(r.id); setMsg(""); }} style={{ display: "flex", flexDirection: "column", gap: 5, padding: "9px 12px", borderRadius: 10, border: `1px solid ${C.inkLine}`, background: warm("0.03"), cursor: "pointer", textAlign: "left" }}>
                     <span style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", fontSize: 11.5, color: C.ivoryDim }}>
-                      <span>{fmtDate(r.created_at)}{r.kind === "promotion" ? " · Promotion" : r.session_date ? ` · Lesson ${fmtDate(r.session_date)} ${r.session_time || ""}` : ""}</span>
+                      <span>{fmtDate(r.created_at)}{r.kind === "promotion" ? " · Promotion" : r.session_date ? ` · Lesson ${fmtDate(r.session_date)} ${r.session_time || ""}${r.session_time ? " (Paris time)" : ""}` : ""}</span>
                       <span>Gross {adminEur(r.gross_amount_cents)} · Teacher {adminEur(r.teacher_amount_cents)}</span>
                     </span>
                     <span style={{ fontWeight: 600, fontSize: 14, color: C.ivory, overflowWrap: "anywhere" }}>{r.teacher_name || "—"} → {r.learner_name || "—"}</span>
@@ -21849,19 +21900,21 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
 
   function proposeSession() {
     if (!newDate || !newTime || !activeLearner) return;
-    if (sessionTimePassed(newDate, newTime)) { setProposeErr("that time has already passed — pick a date and time later than now."); return; }
+    // The pickers hold the teacher's own local time; Paris wall time is what is stored.
+    if (sessionTimePassed(localToParisWall(newDate, newTime).date, localToParisWall(newDate, newTime).time)) { setProposeErr("that time has already passed — pick a date and time later than now."); return; }
     const intervalDays = { none: 0, weekly: 7, biweekly: 14, monthly: 30 }[recurring];
     const count = recurring === "none" ? 1 : recurringCount;
     const dates = [];
     for (let i = 0; i < count; i++) {
+      // Local calendar days (noon avoids DST edges); each is converted to Paris on its own below.
       const d = new Date(newDate + "T12:00:00");
       d.setDate(d.getDate() + i * intervalDays);
-      dates.push(d.toISOString().slice(0, 10));
+      dates.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`);
     }
     // Insert and let the DB hand back real ids — a client-side Date.now()
     // id wouldn't match anything a later approve/counter/cancel tried to
     // update or delete by id.
-    const rows = dates.map((dateStr) => ({ teacher_id: tid, learner_id: activeLearner.id, session_date: dateStr, session_time: newTime, status: "teacher_proposed", proposed_by: "teacher", paid: false }));
+    const rows = dates.map((dateStr) => { const paris = localToParisWall(dateStr, newTime); return { teacher_id: tid, learner_id: activeLearner.id, session_date: paris.date, session_time: paris.time, status: "teacher_proposed", proposed_by: "teacher", paid: false }; });
     supabase.from("lesson_sessions").insert(rows).select("id, session_date, session_time, status, proposed_by, paid, payment_due_at, cancel_reason, details").then(({ data, error }) => {
       if (error) { console.error("proposeSession", error.message); setProposeErr(sessionErrMsg(error.message, error.message)); return; }
       setProposeErr("");
@@ -21880,8 +21933,9 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
   }
 
   function proposeNewTime(id) {
-    const d = counterDate[id]; const t = counterTime[id];
-    if (!d || !t) return;
+    if (!counterDate[id] || !counterTime[id]) return;
+    // The pickers hold the teacher's own local time; Paris wall time is what is stored.
+    const { date: d, time: t } = localToParisWall(counterDate[id], counterTime[id]);
     if (sessionTimePassed(d, t)) { window.alert("That time has already passed — pick a date and time later than now."); return; }
     setSessions((prev) => prev.map((s) => s.id === id ? { ...s, date: d, time: t, status: "teacher_proposed" } : s));
     setShowCounter((prev) => ({ ...prev, [id]: false }));
@@ -21929,7 +21983,7 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
     }
   }
 
-  function timeUntil(s) { return new Date(s.date + "T" + s.time).getTime() - Date.now(); }
+  function timeUntil(s) { return sessionInstant(s.date, s.time).getTime() - Date.now(); }
   function cancelLocked(s) { return s.status === "confirmed" && timeUntil(s) < CANCEL_FULL_H * 60 * 60 * 1000; }
   function modifyLocked(s) { return s.status === "confirmed" && timeUntil(s) < MODIFY_LOCK_H * 60 * 60 * 1000; }
 
@@ -22159,10 +22213,10 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
           if (!learner) return [];
           const student = { id: learnerId, name: learner.name, instrument: learner.instrument, price: 60 };
           return (sessList || []).map(sess => ({ ...sess, student }));
-        }).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+        }).sort((a, b) => parisWallToMs(a.date, a.time) - parisWallToMs(b.date, b.time));
         const byMonth = {};
         allSessions.forEach(sess => {
-          const key = sess.date.slice(0, 7);
+          const key = parisWallToLocal(sess.date, sess.time).date.slice(0, 7);
           if (!byMonth[key]) byMonth[key] = [];
           byMonth[key].push(sess);
         });
@@ -22208,13 +22262,13 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                       <thead>
                         <tr style={{ background: THEAD_BG }}>
                           {["Student", "Date · Time", "Status", "Amount"].map(h => (
-                            <th key={h} style={{ padding: "8px 12px", textAlign: "left", fontSize: 10, fontWeight: 700, color: C.brassLabel, textTransform: "uppercase", letterSpacing: "0.06em", borderBottom: `1px solid ${C.inkLine}` }}>{h}</th>
+                            <th key={h} style={{ padding: "8px 12px", textAlign: "left", fontSize: 10, fontWeight: 700, color: C.brassLabel, textTransform: "uppercase", letterSpacing: "0.06em", borderBottom: `1px solid ${C.inkLine}` }}>{h}{h === "Date · Time" && <span translate="no"> ({localZoneName(new Date())})</span>}</th>
                           ))}
                         </tr>
                       </thead>
                       <tbody>
                         {sessions.map((sess, i) => {
-                          const dt = new Date(sess.date + "T" + sess.time);
+                          const dt = sessionInstant(sess.date, sess.time);
                           const pay = paymentsBySession[sess.id];
                           const isRefund = pay?.status === "refunded" || pay?.status === "partially_refunded";
                           const amount = isRefund
@@ -22238,7 +22292,7 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                                 </div>
                               </td>
                               <td style={{ padding: "9px 12px", color: C.ivory }}>
-                                {dt.toLocaleDateString(dateLocale(), { day: "numeric", month: "short" })} · {sess.time}
+                                {dt.toLocaleDateString(dateLocale(), { day: "numeric", month: "short" })} · {sessionClock(sess.date, sess.time)}
                               </td>
                               <td style={{ padding: "9px 12px" }}>
                                 <span style={{ fontSize: 11, fontWeight: 600, color: awaitingPayment(sess, priced) ? AMBER_D : STATUS_COLOR[sess.status] || C.ivoryDim }}>
@@ -22287,8 +22341,8 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
         // Only then does it retire to My Planning, the archive with amounts.
         const openClaim = (s) => { const r = claimReviewOf(sessionReviews[s.id]); return s.status === "no_show" && !!r && !!r.stage && r.stage !== "closed"; };
         const stripSessions = sessions
-          .filter((s) => (s.status !== "cancelled" || unpaidCancelShown(s)) && (s.status !== "no_show" || openClaim(s)) && (new Date(s.date + "T" + (s.time || "00:00")) >= new Date(Date.now() - 24 * 3600 * 1000) || confirmWindowOpen(s) || openClaim(s)))
-          .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+          .filter((s) => (s.status !== "cancelled" || unpaidCancelShown(s)) && (s.status !== "no_show" || openClaim(s)) && (sessionInstant(s.date, s.time) >= new Date(Date.now() - 24 * 3600 * 1000) || confirmWindowOpen(s) || openClaim(s)))
+          .sort((a, b) => parisWallToMs(a.date, a.time) - parisWallToMs(b.date, b.time));
         return (
           <div style={{ padding: "0 0 8px" }}>
             {/* Propose new session button */}
@@ -22307,6 +22361,7 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                     <input type="time" value={newTime} onChange={(e) => setNewTime(e.target.value)}
                       style={{ flex: 1, background: C.inkSoft, border: `1px solid ${C.inkLine}`, borderRadius: 9, padding: "8px 10px", fontSize: 13, color: C.inkText, outline: "none" }} />
                   </div>
+                  <p style={{ fontSize: 11, color: C.ivoryDim, margin: "-4px 0 10px" }}>{tzHint()}</p>
                   {/* Recurring options */}
                   <p style={{ fontSize: 11, fontWeight: 600, color: C.ivoryDim, margin: "0 0 6px", textTransform: "uppercase", letterSpacing: "0.06em" }}>Recurrence</p>
                   <div style={{ display: "flex", gap: 6, marginBottom: 10, flexWrap: "wrap" }}>
@@ -22351,7 +22406,7 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                 <p style={{ fontSize: 13, color: C.ivoryDim }}>No upcoming sessions — past ones live in My Planning.</p>
               )}
               {stripSessions.map((s) => {
-                const dt = new Date(s.date + "T" + s.time);
+                const dt = sessionInstant(s.date, s.time);
                 const isConfirmed = s.status === "confirmed";
                 const waitPay = awaitingPayment(s, priced);
                 const unpaidGone = s.status === "cancelled";
@@ -22368,7 +22423,8 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                     </div>
                     <div style={{ textAlign: "left" }}>
                       <p style={{ fontSize: 18, fontWeight: 800, color: C.inkText, margin: 0, lineHeight: 1 }}>{dt.getDate()}</p>
-                      <p style={{ fontSize: 11, color: C.ivoryDim, margin: "2px 0 0" }}>{dt.toLocaleDateString(dateLocale(), { month: "short" })} · {s.time}</p>
+                      <p style={{ fontSize: 11, color: C.ivoryDim, margin: "2px 0 0" }}>{dt.toLocaleDateString(dateLocale(), { month: "short" })} · {sessionClock(s.date, s.time)}</p>
+                      <p translate="no" style={{ fontSize: 9, color: C.ivoryDim, margin: "1px 0 0", whiteSpace: "nowrap" }}>{localZoneName(dt)}</p>
                     </div>
                   </button>
                 );
@@ -22377,7 +22433,7 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
 
             {/* Session detail panel */}
             {sel && (() => {
-              const dt = new Date(sel.date + "T" + sel.time);
+              const dt = sessionInstant(sel.date, sel.time);
               const isConfirmed = sel.status === "confirmed";
               const isCounter = sel.status === "student_counter" || sel.status === "student_proposed";
               const isPending = sel.status === "teacher_proposed";
@@ -22385,7 +22441,7 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
               return (
                 <div style={{ borderTop: `1px solid ${C.inkLine}`, padding: "16px 20px 8px" }}>
                   <p style={{ fontSize: 13, fontWeight: 700, color: C.inkText, margin: "0 0 2px" }}>
-                    {dt.toLocaleDateString(dateLocale(), { weekday: "long", day: "numeric", month: "long" })} at {sel.time}
+                    {dt.toLocaleDateString(dateLocale(), { weekday: "long", day: "numeric", month: "long" })} at {sessionTimeText(sel.date, sel.time)}
                   </p>
 
                   {sel.status === "cancelled" && sel.cancelReason === "unpaid" && (
@@ -22404,11 +22460,11 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                         <p style={{ fontSize: 12, color: C.ivoryDim, margin: "0 0 10px", display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
                           <span>Changed from</span>
                           <span style={{ textDecoration: "line-through" }}>
-                            {new Date(sel.changedFrom.date + "T00:00").toLocaleDateString(dateLocale(), { weekday: "short", day: "numeric", month: "short" })} at {sel.changedFrom.time}
+                            {sessionShortLabel(sel.changedFrom.date, sel.changedFrom.time)}
                           </span>
                           <span aria-hidden="true">→</span>
                           <span style={{ color: C.inkText, fontWeight: 600 }}>
-                            {dt.toLocaleDateString(dateLocale(), { weekday: "short", day: "numeric", month: "short" })} at {sel.time}
+                            {sessionShortLabel(sel.date, sel.time)}
                           </span>
                         </p>
                       )}
@@ -22441,6 +22497,7 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                         <input type="time" value={counterTime[sel.id] || ""} onChange={(e) => setCounterTime((p) => ({ ...p, [sel.id]: e.target.value }))}
                           style={{ flex: 1, background: C.inkSoft, border: `1px solid ${C.inkLine}`, borderRadius: 9, padding: "8px 10px", fontSize: 13, color: C.inkText, outline: "none" }} />
                       </div>
+                      <p style={{ fontSize: 11, color: C.ivoryDim, margin: "-2px 0 0" }}>{tzHint()}</p>
                       <div style={{ display: "flex", gap: 8 }}>
                         <button onClick={() => proposeNewTime(sel.id)} disabled={!counterDate[sel.id] || !counterTime[sel.id]}
                           style={{ flex: 1, padding: "8px 0", borderRadius: 9, background: C.brass, color: C.brassText, fontSize: 13, fontWeight: 600, border: "none", cursor: !counterDate[sel.id] || !counterTime[sel.id] ? "not-allowed" : "pointer", opacity: !counterDate[sel.id] || !counterTime[sel.id] ? 0.5 : 1 }}>
@@ -22555,11 +22612,11 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
       {tab === "video" && (
         <div style={{ padding: "20px" }}>
           {nextSession ? (() => {
-            const dt = new Date(nextSession.date + "T" + nextSession.time);
+            const dt = sessionInstant(nextSession.date, nextSession.time);
             return (
               <div style={{ background: OK_BG2, border: `1px solid ${OK_LINE}`, borderRadius: 12, padding: "16px 20px", marginBottom: 20 }}>
                 <p style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em", color: OK_C, margin: "0 0 4px" }}>Next session with {activeLearner.name.split(" ")[0]}</p>
-                <p style={{ fontSize: 16, fontWeight: 700, color: C.ivory, margin: 0 }}>{dt.toLocaleDateString(dateLocale(), { weekday: "long", day: "numeric", month: "long" })} at {nextSession.time}</p>
+                <p style={{ fontSize: 16, fontWeight: 700, color: C.ivory, margin: 0 }}>{dt.toLocaleDateString(dateLocale(), { weekday: "long", day: "numeric", month: "long" })} at {sessionTimeText(nextSession.date, nextSession.time)}</p>
               </div>
             );
           })() : (
