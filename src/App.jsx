@@ -16876,7 +16876,7 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
                                     </div>
                                   </div>
                                 </td>
-                                <td style={{ padding: "9px 12px", color: C.ivory }}>{sessionDateText(s.date, s.time, { day: "numeric", month: "short" })} · {sessionClock(s.date, s.time)}</td>
+                                <td style={{ padding: "9px 12px", color: C.ivory }}>{sessionDateText(s.date, s.time, { day: "numeric", month: "short" })} · {sessionTimeText(s.date, s.time)}</td>
                                 <td style={{ padding: "9px 12px" }}>
                                   <span style={{ fontSize: 11, fontWeight: 600, color: awaitingPayment(s, s.teacher.priced) ? AMBER_D : STATUS_COLOR[s.status] || C.ivoryDim }}>{noShowLabel(s, sessionReviews[s.id], "learner", s.teacher.name) || payStatusLabel(s, s.teacher.priced, "learner") || STATUS_LABEL[s.status] || s.status}</span>
                                 </td>
@@ -22292,7 +22292,7 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                                 </div>
                               </td>
                               <td style={{ padding: "9px 12px", color: C.ivory }}>
-                                {dt.toLocaleDateString(dateLocale(), { day: "numeric", month: "short" })} · {sessionClock(sess.date, sess.time)}
+                                {dt.toLocaleDateString(dateLocale(), { day: "numeric", month: "short" })} · {sessionTimeText(sess.date, sess.time)}
                               </td>
                               <td style={{ padding: "9px 12px" }}>
                                 <span style={{ fontSize: 11, fontWeight: 600, color: awaitingPayment(sess, priced) ? AMBER_D : STATUS_COLOR[sess.status] || C.ivoryDim }}>
