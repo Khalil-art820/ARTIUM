@@ -922,3 +922,7 @@ html.theme-modern .cgate .cg-student button.cg-btn.cg-btn.cg-btn.cg-btn:hover:no
   border-radius:10px !important;font-family:'DM Sans',system-ui,-apple-system,sans-serif !important;font-weight:600 !important}
 html.theme-modern .cgate .cg-student button.cg-btn.cg-btn.cg-btn.cg-btn:hover:not(:disabled){background:#000000 !important}
 html.theme-modern .cgate .cg-student button.cg-btn.cg-btn.cg-btn.cg-btn.cg-btn--welcome{font-size:clamp(16px,4.6vw,18px) !important}
+
+/* "Explore artium": the same drawn wordmark as the top bar (owner,
+   2026-12-02), its letters' body matched to the heading's lowercase. */
+.cgate .cg-list h2 .cg-wm-inline{height:.76em !important;width:auto;display:inline-block !important;vertical-align:-.04em !important;margin-left:.04em}
