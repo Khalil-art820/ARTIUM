@@ -16852,7 +16852,7 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
                         <thead>
                           <tr style={{ background: THEAD_BG }}>
                             {["Teacher", "Date · Time", "Status", "Amount"].map((h) => (
-                              <th key={h} style={{ padding: "8px 12px", textAlign: "left", fontSize: 10, fontWeight: 700, color: C.brassLabel, textTransform: "uppercase", letterSpacing: "0.06em", borderBottom: `1px solid ${C.inkLine}` }}>{h}{h === "Date · Time" && <span translate="no"> ({localZoneName(new Date())})</span>}</th>
+                              <th key={h} style={{ padding: "8px 12px", textAlign: "left", fontSize: 10, fontWeight: 700, color: C.brassLabel, textTransform: "uppercase", letterSpacing: "0.06em", borderBottom: `1px solid ${C.inkLine}` }}>{h}</th>
                             ))}
                           </tr>
                         </thead>
@@ -22262,7 +22262,7 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                       <thead>
                         <tr style={{ background: THEAD_BG }}>
                           {["Student", "Date · Time", "Status", "Amount"].map(h => (
-                            <th key={h} style={{ padding: "8px 12px", textAlign: "left", fontSize: 10, fontWeight: 700, color: C.brassLabel, textTransform: "uppercase", letterSpacing: "0.06em", borderBottom: `1px solid ${C.inkLine}` }}>{h}{h === "Date · Time" && <span translate="no"> ({localZoneName(new Date())})</span>}</th>
+                            <th key={h} style={{ padding: "8px 12px", textAlign: "left", fontSize: 10, fontWeight: 700, color: C.brassLabel, textTransform: "uppercase", letterSpacing: "0.06em", borderBottom: `1px solid ${C.inkLine}` }}>{h}</th>
                           ))}
                         </tr>
                       </thead>
