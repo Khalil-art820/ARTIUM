@@ -1,16 +1,16 @@
 import React from "react";
+import ArtiumWordmark from "./ArtiumWordmark";
 
 /**
- * The top bar's wordmark — ARTIUM with the crossbar-less A — sized to sit in
- * running text. Screen readers hear "Artium".
+ * The "artium" wordmark sized to sit in running text ("Why artium",
+ * "© 2026 artium"…): the drawn SumUp-style wordmark (owner, 2026-12-02),
+ * its letters matched to the surrounding lowercase. Screen readers hear
+ * "Artium".
  */
 export default function ArtiumWord({ className = "" }) {
   return (
     <span className={`aw-mark ${className}`.trim()} role="img" aria-label="Artium">
-      <svg viewBox="0 0 720 700" aria-hidden="true">
-        <path d="M0 700L316 0H404L720 700H551L360 277L169 700Z" fill="currentColor" />
-      </svg>
-      <span aria-hidden="true">RTIUM</span>
+      <ArtiumWordmark className="awm awm--inline" title="" />
     </span>
   );
 }

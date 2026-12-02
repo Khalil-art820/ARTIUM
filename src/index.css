@@ -104,3 +104,24 @@ html.i18n-pending body{visibility:hidden}
 .agate .wordmark > svg, .artium-wm > svg {
   display: inline-block !important; vertical-align: baseline !important;
 }
+
+/* The drawn "artium" wordmark everywhere (owner, 2026-12-02; see
+   components/ArtiumWordmark.jsx). Its viewBox keeps room above the letters
+   for the t and the i's dot: x-height = 100 of 142 units.
+   --bar: top bars, menu, logo lockup. About as tall as the old caps, lifted
+   13% so the letters' body centres on whatever sits beside it.
+   --inline: in running text; the letters' body matches the text's
+   lowercase and sits on its baseline. The old wrappers' letter-spacing,
+   shrunk font sizes and negative margins (made for the spaced capitals)
+   are reset. */
+.awm{display:inline-block !important;width:auto !important;flex:none;overflow:visible}
+.awm.awm--bar{height:1.1em !important;vertical-align:middle !important;transform:translateY(-13%)}
+.awm.awm--inline{height:.76em !important;vertical-align:-.04em !important;transform:none}
+.aw-mark,.artium-wm,.cg-word.cg-word-inline{letter-spacing:0 !important;text-transform:none !important}
+.aw-mark{font-size:1em !important;margin:0 .02em !important}
+.cgate .cg-word.cg-word-inline{font-size:1em !important;margin:0 .02em !important}
+/* On its own line above "is one tap away": logo-sized. */
+.cgate .cg-app h2 .cg-word.cg-word-inline{font-size:1.6em !important;margin:0 0 .12em !important}
+.artium-net-word,.am-word,.artium-lp-word{letter-spacing:0 !important;margin-right:0 !important}
+/* App top bars: the same size as the entry gate's top bar (23px). */
+.artium-net-word .awm.awm--bar,.artium-lp-word .awm.awm--bar{height:23px !important;transform:translateY(-4.4px)}

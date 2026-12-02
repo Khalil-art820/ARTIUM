@@ -78,6 +78,7 @@ import ArtiumWord from "./components/ArtiumWord";
 import BackArrow from "./components/BackArrow";
 import ArtiumMenu, { readLang } from "./components/ArtiumMenu.jsx";
 import ArtiumMark from "./components/ArtiumMark.jsx";
+import ArtiumWordmark from "./components/ArtiumWordmark";
 import DirectMessages, { Thread as DmThread } from "./components/chat/DirectMessages.jsx";
 import { setLanguage, currentLanguage } from "./i18n/runtime.js";
 import PayoutSection from "./components/payout/PayoutSection.jsx";
@@ -2303,20 +2304,11 @@ function AccessGate({ onUnlock }) {
    to call itself — nothing new, just moved up front and shared.
 ========================================================= */
 function AuthWordmark({ size = 24 }) {
+  // The drawn "artium" wordmark (SumUp style, owner 2026-12-02), sized to
+  // sit in running text at this font size.
   return (
-    <span
-      className="artium-wm"
-      aria-label="ARTIUM"
-      style={{
-        display: "inline-flex", alignItems: "center", justifyContent: "center",
-        fontFamily: FONT_JOST, fontWeight: 500,
-        fontSize: size, letterSpacing: "0.02em", color: C.ivory,
-      }}
-    >
-      <svg width={size * 0.72} height={size * 0.7} viewBox="0 0 720 700" aria-hidden="true" style={{ marginRight: 2 }}>
-        <path d="M0 700L316 0H404L720 700H570L360 235L150 700Z" fill="currentColor" />
-      </svg>
-      <span aria-hidden="true">RTIUM</span>
+    <span className="artium-wm" aria-label="Artium" role="img" style={{ fontSize: size, color: C.ivory, lineHeight: 1 }}>
+      <ArtiumWordmark className="awm awm--inline" title="" />
     </span>
   );
 }
@@ -5764,11 +5756,7 @@ export default function App() {
               {MODERN && appTab !== "map" && netAvatar}
               {/* The globe page shows the back arrow only on the left. */}
               {!(MODERN && appTab === "map") && (
-              <span className="artium-net-word" aria-label="ARTIUM">
-                <svg viewBox="0 0 720 700" aria-hidden="true">
-                  <path d="M0 700L316 0H404L720 700H570L360 235L150 700Z" fill="currentColor" />
-                </svg>
-                <span aria-hidden="true">RT<span className="aw-g">IUM</span></span>
+              <span className="artium-net-word" aria-label="Artium"><ArtiumWordmark className="awm awm--bar" title="" />
               </span>
               )}
               <span className="artium-net-right">
@@ -6462,11 +6450,7 @@ function Landing({ myConnCount = 0, onLogout, onApply, onBack, onPreview, onProf
         {/* No menu and no wordmark in this bar: the back arrow only on the
             left (owner's call, 2026-11-13). */}
         {!MODERN && (
-        <span className="artium-lp-word" aria-label="ARTIUM">
-          <svg className="artium-lp-word-a" viewBox="0 0 720 700" aria-hidden="true">
-            <path d="M0 700L316 0H404L720 700H570L360 235L150 700Z" fill="currentColor" />
-          </svg>
-          <span aria-hidden="true">RTIUM</span>
+        <span className="artium-lp-word" aria-label="Artium"><ArtiumWordmark className="awm awm--bar" title="" />
         </span>
         )}
         <div className="artium-lp-right">
@@ -8003,11 +7987,7 @@ function SignupFlow({ draft, update, toggleTaste, step, setStep, editing, onSubm
           {editing ? (
             /* Edit-profile mode wears the app's own wordmark, arrowless —
                the flow's footer buttons do all the walking. */
-            <span className="artium-net-word" aria-label="ARTIUM">
-              <svg viewBox="0 0 720 700" aria-hidden="true">
-                <path d="M0 700L316 0H404L720 700H570L360 235L150 700Z" fill="currentColor" />
-              </svg>
-              <span aria-hidden="true">RT<span className="aw-g">IUM</span></span>
+            <span className="artium-net-word" aria-label="Artium"><ArtiumWordmark className="awm awm--bar" title="" />
             </span>
           ) : (<>
           <button
@@ -15608,16 +15588,12 @@ function StepTeaching({ draft, update, editing }) {
 function ArtiumLockup({ size = 20 }) {
   const disc = Math.round(size * 1.7);
   return (
-    <span className="artium-lockup" aria-label="ARTIUM" role="img" style={{ display: "inline-flex", alignItems: "center", gap: Math.round(size * 0.45) }}>
+    <span className="artium-lockup" aria-label="Artium" role="img" style={{ display: "inline-flex", alignItems: "center", gap: Math.round(size * 0.45) }}>
       <span aria-hidden="true" style={{ flex: "none", display: "grid", borderRadius: "50%", boxShadow: "0 4px 10px -4px rgba(0,0,0,.45)" }}>
         <ArtiumMark size={disc} />
       </span>
-      <span className="artium-wm" aria-hidden="true" style={{ display: "inline-flex", alignItems: "center", fontFamily: "'Jost', system-ui, sans-serif", fontWeight: 600,
-        fontSize: size * 0.95, letterSpacing: "0.2em", color: "#12352E", lineHeight: 1 }}>
-        <svg width={size * 0.95 * 0.72} height={size * 0.95 * 0.7} viewBox="0 0 720 700" style={{ marginRight: "0.16em", display: "block" }}>
-          <path d="M0 700L316 0H404L720 700H570L360 235L150 700Z" fill="currentColor" />
-        </svg>
-        RTIUM
+      <span className="artium-wm" aria-hidden="true" style={{ display: "inline-flex", alignItems: "center", fontSize: size * 0.95, color: "#12352E", lineHeight: 1 }}>
+        <ArtiumWordmark className="awm awm--bar" title="" />
       </span>
     </span>
   );
@@ -16465,11 +16441,7 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
         )}
         {MODERN && appTab !== "map" && learnerAvatar}
         {!(MODERN && appTab === "map") && (
-        <span className="artium-net-word" aria-label="ARTIUM">
-          <svg viewBox="0 0 720 700" aria-hidden="true">
-            <path d="M0 700L316 0H404L720 700H570L360 235L150 700Z" fill="currentColor" />
-          </svg>
-          <span aria-hidden="true">RT<span className="aw-g">IUM</span></span>
+        <span className="artium-net-word" aria-label="Artium"><ArtiumWordmark className="awm awm--bar" title="" />
         </span>
         )}
         <span className="artium-net-right">

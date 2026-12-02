@@ -1,3 +1,4 @@
+import ArtiumWordmark from "../components/ArtiumWordmark";
 import React from "react";
 import BackArrow from "../components/BackArrow";
 
@@ -42,11 +43,7 @@ export default function WallOfComposers({ onBack, modern, avatarNode }) {
             <BackArrow />
           </button>
           {avatarNode}
-          <span className="artium-net-word" aria-label="ARTIUM">
-            <svg viewBox="0 0 720 700" aria-hidden="true">
-              <path d="M0 700L316 0H404L720 700H570L360 235L150 700Z" fill="currentColor" />
-            </svg>
-            <span aria-hidden="true">RT<span className="aw-g">IUM</span></span>
+          <span className="artium-net-word" aria-label="Artium"><ArtiumWordmark className="awm awm--bar" title="" />
           </span>
         </header>
       ) : (

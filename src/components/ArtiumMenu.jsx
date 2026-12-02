@@ -1,3 +1,4 @@
+import ArtiumWordmark from "./ArtiumWordmark";
 import React from "react";
 import "./ArtiumMenu.css";
 import { setLanguage } from "../i18n/runtime.js"; // eslint-disable-line no-unused-vars
@@ -155,9 +156,8 @@ function Drawer({ onClose, onProfile, onPaymentAccount, onLogout, onLegal }) {
             </svg>
           </span>
           <span className="am-name">
-            <b className="am-word" aria-label="ARTIUM" data-no-translate="">
-              <svg viewBox="0 0 720 700" aria-hidden="true"><path d="M0 700L316 0H404L720 700H570L360 235L150 700Z" fill="currentColor" /></svg>
-              <span aria-hidden="true">RTIUM</span>
+            <b className="am-word" aria-label="Artium" data-no-translate="">
+              <ArtiumWordmark className="awm awm--bar" title="" />
             </b>
             <em>A world connected by music</em>
           </span>

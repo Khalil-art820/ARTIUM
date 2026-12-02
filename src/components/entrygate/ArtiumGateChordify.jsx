@@ -125,13 +125,10 @@ function InstallAppBanner() {
     </section>
   );
 }
-// The top bar's wordmark, inline in running text.
+// The wordmark inline in running text: the drawn one, like the top bar.
 const ArtiumWord = () => (
   <span className="cg-word cg-word-inline" role="img" aria-label="Artium">
-    <svg className="cg-lambda" viewBox="0 0 720 700" aria-hidden="true">
-      <path d="M0 700L316 0H404L720 700H530L360 324L190 700Z" fill="currentColor" />
-    </svg>
-    <span aria-hidden="true">RTIUM</span>
+    <ArtiumWordmark className="awm awm--inline" title="" />
   </span>
 );
 const ShareGlyph = () => (
