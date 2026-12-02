@@ -325,13 +325,10 @@ export default function ArtiumGateChordify({
           {/* The menu leads the bar, before the wordmark (your profile is
               on the member counter now). */}
           <ArtiumMenu onProfile={onAvatar} onPaymentAccount={onPaymentAccount} onLogout={onLogout} legalSheet={legalSheet} />
-          <div className="cg-word" aria-label="ARTIUM">
-            {/* The house wordmark, kept from the original gate: Jost caps,
-                wide tracking, and the crossbar-less A drawn as a glyph. */}
-            <svg className="cg-lambda" viewBox="0 0 720 700" aria-hidden="true">
-              <path d="M0 700L316 0H404L720 700H570L360 235L150 700Z" fill="currentColor" />
-            </svg>
-            <span aria-hidden="true">RT<span className="aw-g">IUM</span></span>
+          <div className="cg-word cg-word--sumup" role="img" aria-label="Artium">
+            {/* Top-bar wordmark in the SumUp style the owner chose
+                (2026-12-02): lowercase, heavy geometric sans, tight. */}
+            <span aria-hidden="true">artium</span>
           </div>
           </div>
           <div className="cg-actions">
