@@ -13605,7 +13605,7 @@ function demoCommonFor(me) {
   return out;
 }
 
-function NetworkExplorer({ students, allCons, myId, myConservatoryId, onOpenStudent, onMessage, isGuest, onGuestClick, learnerMode = false, connectionsOverride = null }) {
+function NetworkExplorer({ students, allCons, myId, myConservatoryId, onOpenStudent, onMessage, isGuest, onGuestClick, learnerMode = false, learnerHead = null, connectionsOverride = null }) {
   // Students connect; learners browse teachers as before.
   const connLive = useConnections(learnerMode || connectionsOverride ? null : myId);
   const conn = connectionsOverride || connLive;
@@ -13769,7 +13769,7 @@ function NetworkExplorer({ students, allCons, myId, myConservatoryId, onOpenStud
     if (!list.some((m) => m.id === id)) setTab("all");
     setTimeout(() => {
       const el = cardRefs.current[id];
-      if (el) try { el.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" }); } catch { /* old Safari */ }
+      if (el) try { el.scrollIntoView({ behavior: "smooth", inline: "center", block: learnerMode ? "center" : "nearest" }); } catch { /* old Safari */ }
     }, 60);
   }
   const guard = (fn) => () => { if (isGuest) { onGuestClick && onGuestClick(); return; } fn(); };
@@ -13800,7 +13800,7 @@ function NetworkExplorer({ students, allCons, myId, myConservatoryId, onOpenStud
   const chipLabel = (key, v) => (key === "cons" ? (consById[v]?.short || consById[v]?.name || v) : v);
 
   return (
-    <div className="nx">
+    <div className={`nx${learnerMode ? " nx--learner" : ""}`}>
       {/* Filters */}
       <div className="nx-filters" role="toolbar" aria-label={learnerMode ? "Filter teachers" : "Filter musicians"}>
         {useConn && !learnerMode ? (
@@ -13825,6 +13825,29 @@ function NetworkExplorer({ students, allCons, myId, myConservatoryId, onOpenStud
                 <span className="nx-head-text">
                   <span className="nx-head-n">{n === 1 ? "1 connection" : `${n} connections`}</span>
                   <span className="nx-head-sub">{cities === 1 ? "in 1 city" : `in ${cities} cities`}</span>
+                </span>
+              </div>
+            );
+          })()
+        ) : learnerMode && learnerHead ? (
+          // The learner's home, drawn like the musicians' head row: a few
+          // teachers' faces (grey circles to fill four), the welcome in bold
+          // where the count is, and the one-line summary under it.
+          (() => {
+            const faces = [...members].sort((a, b) => (b.photoUrl ? 1 : 0) - (a.photoUrl ? 1 : 0)).slice(0, 4);
+            const slots = [...faces, ...Array.from({ length: 4 - faces.length }, (_, i) => ({ id: `empty-${i}`, empty: true }))];
+            return (
+              <div className="nx-head">
+                <span className="nx-head-faces" aria-hidden="true">
+                  {slots.map((m) => (
+                    <span key={m.id} className={`nx-head-face${m.empty ? " is-empty" : ""}`}>
+                      {m.empty ? null : m.photoUrl ? <img src={m.photoUrl} alt="" /> : <b>{initials(m.name || "?")}</b>}
+                    </span>
+                  ))}
+                </span>
+                <span className="nx-head-text">
+                  <h1 className="nx-head-n">{learnerHead.title}</h1>
+                  <span className="nx-head-sub">{learnerHead.sub}</span>
                 </span>
               </div>
             );
@@ -13916,12 +13939,16 @@ function NetworkExplorer({ students, allCons, myId, myConservatoryId, onOpenStud
       {useConn && !isGuest ? (
         <NxPeopleYouMayKnow demo={demoGlobe} members={members} myId={myId} conn={conn} consById={consById} onOpen={(m) => (onOpenStudent ? onOpenStudent(m.id) : selectFromCarousel(m))} />
       ) : (<>
-      <div className="nx-tabs" role="tablist" aria-label="Musicians">
+      <div className={learnerMode ? "nx-demo-seg nx-lseg" : "nx-tabs"} role="tablist" aria-label="Musicians">
         {(learnerMode ? [["featured", "Featured"], ["all", "All"]] : [["featured", "Featured"], ["nearby", "Nearby"], ["all", "All"]]).map(([v, t]) => (
           <button key={v} type="button" role="tab" aria-selected={tab === v} className={tab === v ? "is-on" : ""} onClick={() => setTab(v)}>{t}</button>
         ))}
       </div>
-      {members.length === 0 && !settled ? (
+      {members.length === 0 && !settled && learnerMode ? (
+        <div className="pk"><div className="mc-list" aria-busy="true" aria-label="Loading musicians">
+          {[0, 1, 2, 3].map((i) => <span key={i} className="mc mc-skel"><span /><i /><i /></span>)}
+        </div></div>
+      ) : members.length === 0 && !settled ? (
         <div className="nx-carousel" aria-busy="true" aria-label="Loading musicians">
           {[0, 1, 2].map((i) => <span key={i} className="nx-card nx-card-skel"><span /><i /><i /></span>)}
         </div>
@@ -13942,6 +13969,39 @@ function NetworkExplorer({ students, allCons, myId, myConservatoryId, onOpenStud
             </>
           )}
         </div>
+      ) : learnerMode ? (
+        // Teachers as the musicians' cards: two to a row. The whole card is
+        // one tap target; the black pill is the price, not a second button.
+        <div className="pk"><div className="mc-list" role="list">
+          {list.map((m) => {
+            const inst = (m.instrumentList && m.instrumentList[0]) || m.instrumentLabel;
+            const blurb = m.teaching?.pitch || m.bio;
+            return (
+              <button key={m.id} type="button" role="listitem" ref={(el) => { cardRefs.current[m.id] = el; }}
+                className={`mc mc--teacher${m.id === selectedId ? " is-on" : ""}`} onClick={() => selectFromCarousel(m)}
+                aria-label={`${m.name}${m.instrumentLabel ? `, ${m.instrumentLabel}` : ""}${m.city ? `, ${m.city}` : ""}`}>
+                <span className="mc-open">
+                  <span className="mc-photo" aria-hidden="true">
+                    {m.photoUrl ? <img src={m.photoUrl} alt="" loading="lazy" /> : <b className="tm-initials">{initials(m.name || "?")}</b>}
+                  </span>
+                  <span className="mc-main">
+                    <span className="mc-name"><span data-no-translate="">{m.name}{m.id === myId ? " (you)" : ""}</span>{m.verified && <NxVerified size={18} />}</span>
+                    {(m.year || m.city) && <span className="mc-school" data-no-translate="">{m.year || m.city}</span>}
+                    {inst && (
+                      <span className="mc-tags">
+                        <span className="mc-tag">{/piano/i.test(inst) ? <Piano size={14} strokeWidth={1.8} /> : <Music2 size={14} strokeWidth={1.8} />}{inst}</span>
+                      </span>
+                    )}
+                    {blurb && <span className="mc-bio" data-no-translate="">{blurb}</span>}
+                  </span>
+                </span>
+                <span className="mc-actions">
+                  <span className="mc-btn">{m.teaching?.price ? `€${m.teaching.price} / lesson` : "View"}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div></div>
       ) : (
         <div className="nx-carousel" role="list">
           {list.map((m) => (
@@ -16469,7 +16529,7 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
   const openMyProfile = () => { if (appTab !== "profile") learnerPrevTab.current = appTab; setSelectedId(null); setAppTab("profile"); };
   const learnerAvatar = <ArtiumMenu onProfile={openMyProfile} onLogout={onLogout} legalSheet={TermsSheet} />;
   return (
-    <div className="min-h-full flex flex-col artium-has-tabs" style={{ background: C.inkSoft, color: C.ivory }}>
+    <div className={`min-h-full flex flex-col artium-has-tabs${appTab === "map" && !selectedId ? " tm-tab-map" : ""}`} style={{ background: C.inkSoft, color: C.ivory }}>
       {/* Same header the conservatory side draws on its network/welcome
           screen — back puck, wordmark, passive member count, play/pause,
           avatar — reused verbatim so the learner never lands on a page that
@@ -16549,16 +16609,25 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
           means the learner inherits the work done there — satellite imagery,
           relief, borders, zoom, and pins that group instead of piling up. */}
       {appTab === "map" && !selectedId && (
-        <div className="artium-aw-in" style={{ paddingTop: 18, paddingBottom: 28 }}>
+        <div className={`artium-aw-in${MODERN ? " artium-aw-in--learner" : ""}`} style={{ paddingTop: 18, paddingBottom: 28 }}>
+          {!MODERN && (<>
           <p className="artium-aw-eyebrow"><i />Find a teacher<i /></p>
           <h1 className="artium-aw-h1">{learner ? `Welcome, ${learner.name.split(" ")[0]}` : "Find a teacher"}</h1>
           <p className="artium-aw-sub">
             {teachers.length === 1 ? `${teachers.length} conservatory student` : `${teachers.length} conservatory students`} offering lessons
             {learner && learner.location ? ` · you're in ${learner.location}` : ""}.
           </p>
+          </>)}
 
           {MODERN ? (
-            <NetworkExplorer learnerMode students={teachers} allCons={learnerCons} onOpenStudent={selectTeacher} />
+            <NetworkExplorer learnerMode students={teachers} allCons={learnerCons} onOpenStudent={selectTeacher}
+              learnerHead={{
+                title: learner ? `Welcome, ${learner.name.split(" ")[0]}` : "Find a teacher",
+                sub: <>
+                  {teachers.length === 1 ? `${teachers.length} conservatory student` : `${teachers.length} conservatory students`} offering lessons
+                  {learner && learner.location ? ` · you're in ${learner.location}` : ""}.
+                </>,
+              }} />
           ) : (
           <div className="artium-aw-stage">
             <span className="artium-aw-glow" aria-hidden="true" />

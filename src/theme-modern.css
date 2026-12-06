@@ -1704,3 +1704,24 @@ html.theme-modern .artium-lp-bar > .am-burger:first-child + .artium-lp-word{marg
    magenta-to-indigo gradient (owner, 2026-11-16). */
 html.theme-modern .aw-g{background:linear-gradient(45deg,#AD2868 0%,#6C3578 50%,#2B4385 100%);-webkit-background-clip:text;background-clip:text;
   -webkit-text-fill-color:transparent;color:#6C3578}
+
+/* ---- Learner home ("Find a teacher"), drawn like the musicians' Network page ----
+   Learner mode only (.nx--learner). Head row, chips, globe and the white page
+   come from the shared rules above; this adds the teacher cards (the
+   musicians' .mc card, as one tap target), the Featured | All pill and the
+   loading skeleton. */
+html.theme-modern .nx--learner .nx-head-n{margin:0;font-size:17px;font-weight:600;color:#222222;letter-spacing:-.01em;line-height:1.25}
+html.theme-modern .nx--learner .nx-lseg{margin:6px auto 12px}
+html.theme-modern .nx--learner .nx-lseg button{height:27.5px;padding:0 14.5px;font-size:12.5px}
+html.theme-modern .nx--learner .pk .mc.mc--teacher{width:100%;appearance:none;-webkit-appearance:none;cursor:pointer;color:inherit;margin:0;-webkit-tap-highlight-color:transparent}
+html.theme-modern .nx--learner .pk .mc.mc--teacher .mc-open{cursor:pointer}
+html.theme-modern .nx--learner .pk .mc.mc--teacher .mc-main{align-items:center}
+html.theme-modern .nx--learner .pk .mc.mc--teacher:active .mc-btn{opacity:.85}
+html.theme-modern .nx--learner .pk .mc.mc--teacher:focus-visible{outline:2px solid #000000;outline-offset:2px}
+html.theme-modern .nx--learner .pk .mc.mc--teacher.is-on{border-color:#000000 !important;box-shadow:0 0 0 2px #000000,0 12px 28px rgba(0,0,0,.16) !important}
+html.theme-modern .nx--learner .pk .mc .mc-btn{background:#000000;border-color:#000000;color:#FFFFFF;pointer-events:none}
+html.theme-modern .nx--learner .pk .mc-skel{cursor:default;min-height:236px;align-items:center;padding-top:16px}
+html.theme-modern .nx--learner .pk .mc-skel span{display:block;width:84px;height:84px;border-radius:50%;background:#EDEDEA;margin-bottom:12px;animation:nxPulse 1.2s ease-in-out infinite alternate}
+html.theme-modern .nx--learner .pk .mc-skel i{display:block;height:10px;border-radius:5px;background:#EDEDEA;margin:6px 0 0;width:70%}
+html.theme-modern .nx--learner .pk .mc-skel i + i{width:45%}
+html.theme-modern .nx--learner .nx-empty{border-color:#E4E4E4;background:#FFFFFF}
