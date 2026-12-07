@@ -1,0 +1,132 @@
+/* Concerts: the hirer app (Find a Concert Pianist), its signup, and the musician Concerts tab, in the new design. All rules under html.theme-modern.
+   Hooks: .cc (any concert surface), .cc-hirer / .cc-disc / .cc-form / .cc-conv / .cc-bk / .cc-su / .cc-tab (the screens),
+   .cc-pill, .cc-offer, .cc-agree, .cc-sum, .cc-bub (the shared booking pieces), .cc-mp (hirer's view of a pianist, on .mp). */
+
+/* ---- White pages ---- */
+html.theme-modern:has(.cc-hirer),html.theme-modern:has(.cc-hirer) body,html.theme-modern:has(.cc-hirer) #root,html.theme-modern:has(.cc-hirer) #root > div,
+html.theme-modern:has(.cc-su),html.theme-modern:has(.cc-su) body,html.theme-modern:has(.cc-su) #root,html.theme-modern:has(.cc-su) #root > div,
+html.theme-modern:has(.tm-tab-concerts),html.theme-modern:has(.tm-tab-concerts) body,html.theme-modern:has(.tm-tab-concerts) #root,html.theme-modern:has(.tm-tab-concerts) #root > div,
+html.theme-modern .tm-tab-concerts,html.theme-modern .tm-tab-concerts .artium-net-bar,
+html.theme-modern .cc-hirer,html.theme-modern .cc-conv,html.theme-modern .artium-su.cc-su,html.theme-modern .cc-su-done{background:#FFFFFF !important;background-image:none !important}
+
+/* ---- Shared: type ---- */
+html.theme-modern .cc-t,html.theme-modern .cc-h,html.theme-modern .cc-conv-name{font-family:'Fira Sans',system-ui,-apple-system,sans-serif !important;font-weight:600 !important;color:#000000 !important;letter-spacing:-.01em}
+html.theme-modern .cc-h{font-size:24px !important;line-height:1.2}
+html.theme-modern .cc-conv-name{font-size:17px !important}
+html.theme-modern .cc-mute{color:#717171 !important}
+html.theme-modern .cc-lab,html.theme-modern .cc-key{font-family:'Fira Sans',system-ui,-apple-system,sans-serif !important;color:#717171 !important;font-weight:600}
+html.theme-modern .cc .fld-label{color:#222222 !important;font-weight:600 !important}
+html.theme-modern .cc .fld-opt{color:#8A8A8A}
+
+/* ---- Shared: inputs white, #DDDDDD, radius 10 ---- */
+html.theme-modern .cc :not(.artium-aw-field) > input:not([type="file"]):not([type="checkbox"]):not([type="radio"]),
+html.theme-modern .cc textarea{background:#FFFFFF !important;border:1px solid #DDDDDD !important;border-radius:10px !important;color:#222222 !important;box-shadow:none !important;outline:none}
+html.theme-modern .cc :not(.artium-aw-field) > input:not([type="file"]):focus,
+html.theme-modern .cc textarea:focus{border-color:#222222 !important}
+html.theme-modern .cc input::placeholder,html.theme-modern .cc textarea::placeholder{color:#9A9A9A}
+
+/* ---- Shared: buttons. PrimaryBtn / the send disc -> black pill; GhostBtn -> white #DDDDDD pill ---- */
+html.theme-modern .cc button[style*="background: rgb(8, 104, 104)"]{background:#000000 !important;border:1px solid #000000 !important;color:#FFFFFF !important;border-radius:999px !important;font-family:'Fira Sans',system-ui,sans-serif !important;font-weight:600 !important}
+html.theme-modern .cc button[style*="background: rgb(236, 231, 226)"]{background:#F2F2F2 !important;border:1px solid #F2F2F2 !important;color:#9A9A9A !important;border-radius:999px !important;font-family:'Fira Sans',system-ui,sans-serif !important;font-weight:600 !important}
+html.theme-modern .cc button[style*="1px solid rgb(232, 226, 220)"]:not(.py-2){background:#FFFFFF !important;border:1px solid #DDDDDD !important;color:#222222 !important;border-radius:999px !important;font-family:'Fira Sans',system-ui,sans-serif !important;font-weight:600 !important}
+html.theme-modern .cc button[style*="1px solid rgb(232, 226, 220)"]:not(.py-2):hover{border-color:#222222 !important}
+html.theme-modern .cc button.cc-send{padding:11px !important}
+/* Chips (event type, budget, signup choices): white outlined, black when chosen */
+html.theme-modern .cc button.py-2[data-on]{background:#FFFFFF !important;border:1px solid #DDDDDD !important;color:#222222 !important;border-radius:999px !important;font-family:'Fira Sans',system-ui,sans-serif !important;font-weight:500 !important}
+html.theme-modern .cc button.py-2[data-on]:hover:not(:disabled){border-color:#222222 !important}
+html.theme-modern .cc button.py-2[data-on="1"]{background:#000000 !important;border-color:#000000 !important;color:#FFFFFF !important;font-weight:600 !important}
+/* Round back buttons: plain, no gold or teal ring */
+html.theme-modern .cc .artium-aw-round{width:38px;height:38px;border:0 !important;background:transparent !important;color:#000000 !important;box-shadow:none !important;transform:none !important}
+html.theme-modern .cc .artium-aw-round:hover{background:#F2F2F2 !important}
+
+/* ---- Status pills: grey chip, meaningful colours kept as tints ---- */
+html.theme-modern .cc-pill{background:#F2F2F2 !important;border-color:transparent !important;font-family:'Fira Sans',system-ui,sans-serif !important}
+html.theme-modern .cc-pill--open{color:#222222 !important}
+html.theme-modern .cc-pill--open > span{background:#222222 !important}
+html.theme-modern .cc-pill--negotiating{background:#FDF0E2 !important}
+html.theme-modern .cc-pill--agreed,html.theme-modern .cc-pill--confirmed{background:#E6F5ED !important}
+html.theme-modern .cc-pill--declined{background:#FBE9E7 !important}
+
+/* ---- Event summary, offers, agreement: white bordered cards ---- */
+html.theme-modern .cc-sum{background:#FFFFFF !important;border-bottom:1px solid #EBEBEB !important}
+html.theme-modern .cc-offer{background:#FFFFFF !important;border:1px solid #EBEBEB !important;border-radius:16px !important;box-shadow:0 1px 3px rgba(0,0,0,.05)}
+html.theme-modern .cc-offer--proposed{border-color:#222222 !important}
+html.theme-modern .cc-offer-st--proposed{color:#222222 !important}
+html.theme-modern .cc-offer .cc-fee{color:#000000 !important;font-family:'Fira Sans',system-ui,sans-serif !important;font-weight:600 !important}
+html.theme-modern .cc-super{background:#FFFFFF !important;border:1px dashed #DDDDDD !important;color:#717171 !important;font-family:'Fira Sans',system-ui,sans-serif !important}
+html.theme-modern .cc-agree{background:#FFFFFF !important;border:1px solid #EBEBEB !important;border-radius:16px !important;box-shadow:0 1px 3px rgba(0,0,0,.05)}
+html.theme-modern .cc-check{border-color:#2EAA6E !important}
+html.theme-modern .cc-check svg{stroke:#2EAA6E !important}
+html.theme-modern .cc-review{background:#FFFFFF !important;border:1px solid #EBEBEB !important;border-radius:16px !important}
+
+/* ---- Conversation ---- */
+html.theme-modern .cc-conv-head{background:#FFFFFF;border-bottom:1px solid #EBEBEB !important}
+html.theme-modern .cc-offerform,html.theme-modern .cc-compose{background:#FFFFFF;border-top:1px solid #EBEBEB !important}
+/* Bubbles as in Messages: grey received, the app's violet sent */
+html.theme-modern .cc-bub{border-radius:22px !important;padding:8px 13px !important;font-size:15px !important;line-height:1.35;font-weight:400 !important;font-family:'Fira Sans',system-ui,sans-serif}
+html.theme-modern .cc-bub.is-theirs{background:#EFEFEF !important;color:#000000 !important}
+html.theme-modern .cc-bub.is-mine{background:#7638FA !important;color:#FFFFFF !important}
+
+/* ---- Bookings / Concerts list pages ---- */
+html.theme-modern .cc-page{background:#FFFFFF}
+html.theme-modern .cc-page-head{padding-left:20px !important;padding-right:20px !important;text-align:left}
+html.theme-modern .cc-empty p{color:#717171 !important}
+
+/* ---- Rows as white cards (hirer's pianists and both sides' bookings) ---- */
+html.theme-modern .cc .artium-aw-list{gap:10px !important;background:transparent !important;border:0 !important;border-radius:0 !important;overflow:visible !important}
+html.theme-modern .cc .artium-aw-list > .artium-aw-row{background:#FFFFFF !important;border:1px solid #EBEBEB !important;border-radius:16px !important;padding:12px 14px;box-shadow:0 1px 3px rgba(0,0,0,.05);transform:none !important}
+html.theme-modern .cc .artium-aw-list > .artium-aw-row:hover{background:#FAFAFA !important;border-color:#DDDDDD !important}
+html.theme-modern .cc .artium-aw-row-t{font-family:'Fira Sans',system-ui,sans-serif !important;font-weight:600 !important;font-size:15.5px;color:#000000 !important}
+html.theme-modern .cc .artium-aw-row-c{font-size:13px;color:#717171 !important}
+html.theme-modern .cc .artium-aw-row > svg:last-child{color:#000000 !important}
+html.theme-modern .cc .artium-aw-teach,html.theme-modern .cc .cc-fee-chip{background:#F2F2F2 !important;color:#222222 !important;border-radius:999px !important;font-size:12px !important;font-weight:600 !important;letter-spacing:0 !important;text-transform:none !important;padding:4px 10px !important;margin:0 !important;font-family:'Fira Sans',system-ui,sans-serif}
+html.theme-modern .cc .artium-aw-inst img{filter:grayscale(1) contrast(1.05)}
+
+/* ---- The hirer's Pianists page ---- */
+html.theme-modern .cc-disc .artium-aw-bar{background:#FFFFFF !important;border-bottom:1px solid #EDEDED;grid-template-columns:1fr auto}
+html.theme-modern .cc-disc .artium-aw-bar > span:first-child{display:none}
+html.theme-modern .cc-disc .artium-net-word{display:inline-flex;align-items:center;color:#1C1C1C}
+html.theme-modern .cc-disc .artium-aw-bar .artium-aw-count,html.theme-modern .cc-disc .artium-aw-bar .artium-aw-count svg{color:#1C1C1C}
+html.theme-modern .cc-disc .tm-hm-faces img{box-shadow:0 0 0 2px #FFFFFF}
+html.theme-modern .cc-disc .tm-hm-n.tm-hm-n{background:linear-gradient(165deg,#D58A97 0%,#B45E6D 42%,#A8505F 60%,#8A3B49 100%) !important;color:#FFFFFF !important;box-shadow:0 0 0 2px #FFFFFF,0 2px 6px -2px rgba(110,40,55,.45) !important}
+html.theme-modern .cc-disc .artium-aw-eyebrow{display:block !important;margin:22px 0 0 !important;font:600 11.5px/1.3 'Fira Sans',system-ui,sans-serif !important;letter-spacing:.08em !important;color:#717171 !important;text-align:left}
+html.theme-modern .cc-disc .artium-aw-eyebrow i{display:none !important}
+html.theme-modern .cc-disc .artium-aw-h1{margin:4px 0 0 !important;text-align:left !important;font:600 26px/1.18 'Fira Sans',system-ui,sans-serif !important;letter-spacing:-.015em !important;color:#000000 !important}
+html.theme-modern .cc-disc .artium-aw-sub{margin:4px 0 0 !important;text-align:left !important;font-size:13.5px !important;font-weight:400 !important;color:#717171 !important}
+html.theme-modern .cc-disc .artium-aw-stats{display:grid !important;grid-template-columns:repeat(3,1fr);gap:10px !important;margin-top:18px !important;padding:0 !important;border:0 !important;border-radius:0 !important;background:transparent !important;box-shadow:none !important}
+html.theme-modern .cc-disc .artium-aw-stat{background:#FFFFFF !important;border:1px solid #EBEBEB !important;border-radius:14px !important;box-shadow:none !important;padding:12px 6px 11px !important}
+html.theme-modern .cc-disc .artium-aw-stat-n{display:inline-flex;align-items:center;justify-content:center;gap:6px;font:600 20px/1 'Fira Sans',system-ui,sans-serif !important;color:#000000 !important}
+html.theme-modern .cc-disc .artium-aw-stat-n svg{color:#717171}
+html.theme-modern .cc-disc .artium-aw-stat-l{margin-top:6px !important;font-size:12px !important;font-weight:400 !important;letter-spacing:0 !important;text-transform:none !important;color:#717171 !important}
+html.theme-modern .cc-disc .artium-aw-stat-l::after{display:none !important}
+html.theme-modern .cc-disc .artium-aw-field{height:46px;background:#FFFFFF !important;border:1px solid #DDDDDD !important;border-radius:12px !important}
+html.theme-modern .cc-disc .artium-aw-field:focus-within{border-color:#222222 !important}
+html.theme-modern .cc-disc .artium-aw-field svg{color:#717171}
+html.theme-modern .cc-disc .artium-aw-listhead{margin:22px 0 12px}
+html.theme-modern .cc-disc .artium-aw-listhead h2{font:600 18px/1.2 'Fira Sans',system-ui,sans-serif !important;color:#000000 !important}
+html.theme-modern .cc-disc .artium-aw-listhead span{font-size:13px;color:#717171}
+html.theme-modern .cc-disc .artium-aw-empty{color:#717171 !important;text-align:left}
+
+/* ---- Inquiry form ---- */
+html.theme-modern .cc-form{background:#FFFFFF}
+
+/* ---- Hirer's view of a pianist: the .mp page ---- */
+html.theme-modern .cc-mp .mp-nolinks{margin:0}
+
+/* ---- Hirer signup ---- */
+html.theme-modern .cc-su .su-stepper{margin-top:18px}
+html.theme-modern .cc-su .su-dot{background:#FFFFFF;border:1.5px solid #DDDDDD;color:#717171;font-weight:600;box-shadow:none}
+html.theme-modern .cc-su .su-dot.is-done{border-color:#000000;color:#000000}
+html.theme-modern .cc-su .su-dot.is-on{border:0;background:#000000;color:#FFFFFF;box-shadow:none}
+html.theme-modern .cc-su .su-dots-line{background:#DDDDDD}
+html.theme-modern .cc-su .su-dots-line.is-done{background:#000000}
+html.theme-modern .cc-su .su-dots-line.is-next{background:linear-gradient(90deg,#000000 0,#000000 22%,#DDDDDD 38%)}
+html.theme-modern .cc-su .su-step-title{text-align:left;margin-top:16px;font:600 26px/1.18 'Fira Sans',system-ui,sans-serif;letter-spacing:-.015em;color:#000000}
+html.theme-modern .cc-su .artium-su-next-btn{background:#000000 !important;border:1px solid #000000 !important;color:#FFFFFF !important;border-radius:999px !important;box-shadow:none !important;font-family:'Fira Sans',system-ui,sans-serif !important;font-weight:600 !important}
+html.theme-modern .cc-su .artium-su-next-btn:hover:not(:disabled){background:#222222 !important;transform:none}
+html.theme-modern .cc-su .artium-su-next-btn.is-off,html.theme-modern .cc-su .artium-su-next-btn:disabled{background:#F2F2F2 !important;border-color:#F2F2F2 !important;color:#9A9A9A !important}
+html.theme-modern .cc-su .artium-su-back{background:#FFFFFF !important;border:1px solid #DDDDDD !important;color:#222222 !important;border-radius:999px !important;font-weight:600}
+html.theme-modern .cc-su .artium-su-back:hover{border-color:#222222 !important;color:#222222 !important}
+html.theme-modern .cc-su-done h2{font-family:'Fira Sans',system-ui,sans-serif !important;font-weight:600 !important;color:#000000 !important}
+/* The discover page itself (.artium-aw paints cream): white like the rest. */
+html.theme-modern .artium-aw.cc-disc{background:#FFFFFF !important}

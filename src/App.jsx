@@ -74,6 +74,8 @@ const NetworkGlobe = lazy(() => import("./components/network/NetworkGlobe.jsx"))
 import "leaflet/dist/leaflet.css";
 import "./theme-modern.css";
 import "./components/profile/musician-profile.css";
+import "./components/promote/promote-modern.css";
+import "./components/concerts/concerts-modern.css";
 import ArtiumWord from "./components/ArtiumWord";
 import BackArrow from "./components/BackArrow";
 import ArtiumMenu, { readLang } from "./components/ArtiumMenu.jsx";
@@ -1089,6 +1091,7 @@ function Chip({ active, onClick, children, disabled = false }) {
     <button
       onClick={onClick}
       disabled={disabled}
+      data-on={active ? "1" : "0"}
       className="px-3.5 py-2 rounded-full text-sm transition-colors"
       style={{
         fontFamily: FONT_BODY,
@@ -6084,10 +6087,10 @@ export default function App() {
                   onBack={() => setActiveConcertInquiryId(null)}
                 />
               ) : (
-                <div style={{ padding: "24px 0 0" }}>
-                  <div className="px-6 pb-2">
-                    <h2 style={{ fontFamily: FONT_DISPLAY, fontSize: 24, fontWeight: 600, color: C.ivory, margin: 0 }}>Concerts</h2>
-                    <p style={{ fontSize: 13, color: C.ivoryDim, marginTop: 4 }}>Hirers who have reached out about a booking.</p>
+                <div className="cc cc-page cc-tab" style={{ padding: "24px 0 0" }}>
+                  <div className="px-6 pb-2 cc-page-head">
+                    <h2 className="cc-h" style={{ fontFamily: FONT_DISPLAY, fontSize: 24, fontWeight: 600, color: C.ivory, margin: 0 }}>Concerts</h2>
+                    <p className="cc-mute" style={{ fontSize: 13, color: C.ivoryDim, marginTop: 4 }}>Hirers who have reached out about a booking.</p>
                   </div>
                   <BookingsList inquiries={pianistInquiries} role="pianist" students={students} onOpen={setActiveConcertInquiryId} />
                 </div>
@@ -6771,9 +6774,9 @@ function HirerSignup({ authUser, onBack, onDone }) {
 
   if (done) {
     return (
-      <div className="min-h-full" style={{ background: C.ink, color: C.ivory, fontFamily: FONT_BODY }}>
+      <div className="min-h-full cc cc-su cc-su-done" style={{ background: C.ink, color: C.ivory, fontFamily: FONT_BODY }}>
         <div className="max-w-xl mx-auto px-6" style={{ paddingTop: 96, textAlign: "center" }}>
-          <div style={{ width: 58, height: 58, margin: "0 auto 20px", borderRadius: "50%", border: `1.5px solid ${C.brass}`, display: "flex", alignItems: "center", justifyContent: "center" }}>
+          <div className="cc-check" style={{ width: 58, height: 58, margin: "0 auto 20px", borderRadius: "50%", border: `1.5px solid ${C.brass}`, display: "flex", alignItems: "center", justifyContent: "center" }}>
             <CheckIcon size={26} color={C.brass} />
           </div>
           <h2 style={{ fontFamily: FONT_DISPLAY, fontSize: 28, fontWeight: 600, margin: 0 }}>You're in</h2>
@@ -6790,7 +6793,7 @@ function HirerSignup({ authUser, onBack, onDone }) {
   }
 
   return (
-    <div className="artium-su">
+    <div className="artium-su cc cc-su">
       {confirmLeave && (
         <div
           className="fixed z-50 flex items-center justify-center"
@@ -6898,7 +6901,7 @@ function HirerSignup({ authUser, onBack, onDone }) {
         )}
         {step === 2 && (
           <div style={{ maxWidth: 560 }}>
-            <div style={{ background: warm("0.05"), border: `1px solid ${C.inkLine}`, borderRadius: 12, padding: "18px 22px", display: "flex", flexDirection: "column", gap: 10 }}>
+            <div className="cc-review" style={{ background: warm("0.05"), border: `1px solid ${C.inkLine}`, borderRadius: 12, padding: "18px 22px", display: "flex", flexDirection: "column", gap: 10 }}>
               {[
                 ["Account", authUser?.email || ""],
                 ["Hiring as", `${d.name} — ${d.org}`],
@@ -6908,7 +6911,7 @@ function HirerSignup({ authUser, onBack, onDone }) {
                 d.notes ? ["Notes", d.notes] : null,
               ].filter(Boolean).map(([k, v]) => (
                 <div key={k} style={{ display: "flex", gap: 14 }}>
-                  <span style={{ fontFamily: FONT_MONO, fontSize: 11, color: C.brassLabel, letterSpacing: 0.5, width: 92, flexShrink: 0, paddingTop: 2 }}>{k.toUpperCase()}</span>
+                  <span className="cc-lab" style={{ fontFamily: FONT_MONO, fontSize: 11, color: C.brassLabel, letterSpacing: 0.5, width: 92, flexShrink: 0, paddingTop: 2 }}>{k.toUpperCase()}</span>
                   <span style={{ fontSize: 14, lineHeight: 1.5 }}>{v}</span>
                 </div>
               ))}
@@ -6968,7 +6971,7 @@ function StatusPill({ status }) {
   const label = INQUIRY_STATUS_LABEL[status] || status || "Open";
   const color = INQUIRY_STATUS_COLOR[status] || C.ivoryDim;
   return (
-    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 10.5, fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase", padding: "4px 10px", borderRadius: 999, border: `1px solid ${color}`, color, flexShrink: 0 }}>
+    <span className={`cc-pill cc-pill--${status || "open"}`} style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 10.5, fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase", padding: "4px 10px", borderRadius: 999, border: `1px solid ${color}`, color, flexShrink: 0 }}>
       <span style={{ width: 6, height: 6, borderRadius: "50%", background: color }} />
       {label}
     </span>
@@ -6996,10 +6999,10 @@ function EventSummaryCard({ inquiry }) {
     inquiry.audience ? `${inquiry.audience} guests` : null, inquiry.budget,
   ].filter(Boolean);
   return (
-    <div style={{ position: "sticky", top: 0, zIndex: 5, background: C.parchment, borderBottom: `1px solid ${C.inkLine}`, padding: "14px 18px", display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
+    <div className="cc-sum" style={{ position: "sticky", top: 0, zIndex: 5, background: C.parchment, borderBottom: `1px solid ${C.inkLine}`, padding: "14px 18px", display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
       <div style={{ minWidth: 0 }}>
-        <p style={{ margin: 0, fontFamily: FONT_DISPLAY, fontSize: 17, fontWeight: 600, color: C.ivory }}>{inquiry.eventType || "Concert engagement"}</p>
-        <p style={{ margin: "3px 0 0", fontSize: 12.5, color: C.ivoryDim }}>{bits.join(" · ") || "Details to follow"}</p>
+        <p className="cc-t" style={{ margin: 0, fontFamily: FONT_DISPLAY, fontSize: 17, fontWeight: 600, color: C.ivory }}>{inquiry.eventType || "Concert engagement"}</p>
+        <p className="cc-mute" style={{ margin: "3px 0 0", fontSize: 12.5, color: C.ivoryDim }}>{bits.join(" · ") || "Details to follow"}</p>
       </div>
       <StatusPill status={inquiry.status} />
     </div>
@@ -7026,7 +7029,7 @@ function ConcertMessageBubble({ m, mine }) {
   return (
     <div style={{ maxWidth: "78%", alignSelf: mine ? "flex-end" : "flex-start", display: "flex", flexDirection: "column", gap: 6 }}>
       {m.body && (
-        <div className="px-3.5 py-2 rounded-2xl text-sm" data-no-translate="" style={{ background: mine ? C.brass : C.inkSoft, color: mine ? C.brassText : C.ivory, fontWeight: mine ? 500 : 400 }}>
+        <div className={`px-3.5 py-2 rounded-2xl text-sm cc-bub ${mine ? "is-mine" : "is-theirs"}`} data-no-translate="" style={{ background: mine ? C.brass : C.inkSoft, color: mine ? C.brassText : C.ivory, fontWeight: mine ? 500 : 400 }}>
           {m.body}
         </div>
       )}
@@ -7064,7 +7067,7 @@ function OfferCard({ offer, isMine, expanded, onToggle, onAccept, onDecline, onC
   const superseded = offer.status === "superseded";
   if (superseded && !expanded) {
     return (
-      <button onClick={onToggle} style={{ alignSelf: "center", textAlign: "left", background: "transparent", border: `1px dashed ${C.inkLine}`, borderRadius: 999, padding: "7px 16px", color: C.ivoryDim, fontFamily: FONT_MONO, fontSize: 11.5, cursor: "pointer" }}>
+      <button onClick={onToggle} className="cc-super" style={{ alignSelf: "center", textAlign: "left", background: "transparent", border: `1px dashed ${C.inkLine}`, borderRadius: 999, padding: "7px 16px", color: C.ivoryDim, fontFamily: FONT_MONO, fontSize: 11.5, cursor: "pointer" }}>
         v{offer.version} · superseded — view
       </button>
     );
@@ -7075,24 +7078,24 @@ function OfferCard({ offer, isMine, expanded, onToggle, onAccept, onDecline, onC
   const fee = fmtEUR(offer.feeEur);
   const statusColor = offer.status === "accepted" ? OK_C : offer.status === "declined" ? C.burgundy : offer.status === "superseded" ? C.ivoryDim : C.brassLabel;
   return (
-    <div style={{ alignSelf: "stretch", border: `1px solid ${offer.status === "proposed" ? C.brass : C.inkLine}`, borderRadius: 14, padding: "16px 18px", background: C.parchment, opacity: superseded ? 0.6 : 1 }}>
+    <div className={`cc-offer cc-offer--${offer.status}`} style={{ alignSelf: "stretch", border: `1px solid ${offer.status === "proposed" ? C.brass : C.inkLine}`, borderRadius: 14, padding: "16px 18px", background: C.parchment, opacity: superseded ? 0.6 : 1 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
-        <span style={{ fontFamily: FONT_MONO, fontSize: 11, letterSpacing: "0.06em", color: C.brassLabel }}>OFFER · V{offer.version}</span>
+        <span className="cc-lab" style={{ fontFamily: FONT_MONO, fontSize: 11, letterSpacing: "0.06em", color: C.brassLabel }}>OFFER · V{offer.version}</span>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <span style={{ fontSize: 10.5, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.04em", color: statusColor }}>{offer.status}</span>
+          <span className={`cc-offer-st cc-offer-st--${offer.status}`} style={{ fontSize: 10.5, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.04em", color: statusColor }}>{offer.status}</span>
           {superseded && <button onClick={onToggle} style={{ background: "none", border: "none", color: C.ivoryDim, fontSize: 11, cursor: "pointer", padding: 0 }}>Collapse</button>}
         </div>
       </div>
       {fee && (
         <div style={{ display: "flex", alignItems: "baseline", gap: 14, marginBottom: 10 }}>
-          <span style={{ fontFamily: FONT_MONO, fontSize: 10.5, color: C.ivoryDim, letterSpacing: "0.04em", width: 116, flexShrink: 0, textTransform: "uppercase" }}>Fee</span>
-          <span style={{ fontFamily: FONT_DISPLAY, fontSize: 27, fontWeight: 700, color: C.brassLabel, lineHeight: 1 }}>{fee}</span>
+          <span className="cc-key" style={{ fontFamily: FONT_MONO, fontSize: 10.5, color: C.ivoryDim, letterSpacing: "0.04em", width: 116, flexShrink: 0, textTransform: "uppercase" }}>Fee</span>
+          <span className="cc-fee" style={{ fontFamily: FONT_DISPLAY, fontSize: 27, fontWeight: 700, color: C.brassLabel, lineHeight: 1 }}>{fee}</span>
         </div>
       )}
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {rows.map(([label, v]) => (
           <div key={label} style={{ display: "flex", gap: 14 }}>
-            <span style={{ fontFamily: FONT_MONO, fontSize: 10.5, color: C.ivoryDim, letterSpacing: "0.04em", width: 116, flexShrink: 0, textTransform: "uppercase", paddingTop: 2 }}>{label}</span>
+            <span className="cc-key" style={{ fontFamily: FONT_MONO, fontSize: 10.5, color: C.ivoryDim, letterSpacing: "0.04em", width: 116, flexShrink: 0, textTransform: "uppercase", paddingTop: 2 }}>{label}</span>
             <span style={{ fontSize: 14, color: C.ivory, lineHeight: 1.5, whiteSpace: "pre-wrap" }}>{v}</span>
           </div>
         ))}
@@ -7178,19 +7181,19 @@ function AgreementPanel({ inquiry, role, myName, onSign, signing, acceptedOffer 
 
   if (inquiry.status === "confirmed") {
     return (
-      <div style={{ background: "#FFFFFF", border: `1px solid ${C.brass}`, borderRadius: 16, padding: "22px", margin: 16 }}>
+      <div className="cc-agree is-done" style={{ background: "#FFFFFF", border: `1px solid ${C.brass}`, borderRadius: 16, padding: "22px", margin: 16 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12 }}>
-          <span style={{ width: 30, height: 30, borderRadius: "50%", border: `1.5px solid ${C.brass}`, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+          <span className="cc-check" style={{ width: 30, height: 30, borderRadius: "50%", border: `1.5px solid ${C.brass}`, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
             <CheckIcon size={15} color={C.brass} />
           </span>
-          <p style={{ margin: 0, fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600, color: C.ivory }}>Booking confirmed</p>
+          <p className="cc-t" style={{ margin: 0, fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600, color: C.ivory }}>Booking confirmed</p>
         </div>
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           {[["Date", fmtConcertDate(inquiry.eventDate || acceptedOffer?.eventDate)], ["Location", inquiry.location], ["Fee", fee], ["Status", "Confirmed"]]
             .filter(([, v]) => v)
             .map(([k, v]) => (
               <div key={k} style={{ display: "flex", gap: 14 }}>
-                <span style={{ fontFamily: FONT_MONO, fontSize: 11, color: C.brassLabel, letterSpacing: "0.04em", width: 78, flexShrink: 0 }}>{k.toUpperCase()}</span>
+                <span className="cc-key" style={{ fontFamily: FONT_MONO, fontSize: 11, color: C.brassLabel, letterSpacing: "0.04em", width: 78, flexShrink: 0 }}>{k.toUpperCase()}</span>
                 <span style={{ fontSize: 14, color: C.ivory }}>{v}</span>
               </div>
             ))}
@@ -7202,13 +7205,13 @@ function AgreementPanel({ inquiry, role, myName, onSign, signing, acceptedOffer 
   }
 
   return (
-    <div style={{ background: C.parchment, border: `1px solid ${C.brass}`, borderRadius: 16, padding: "20px 22px", margin: 16 }}>
-      <p style={{ margin: 0, fontFamily: FONT_MONO, fontSize: 11, letterSpacing: "0.06em", color: C.brassLabel }}>AGREEMENT</p>
+    <div className="cc-agree" style={{ background: C.parchment, border: `1px solid ${C.brass}`, borderRadius: 16, padding: "20px 22px", margin: 16 }}>
+      <p className="cc-lab" style={{ margin: 0, fontFamily: FONT_MONO, fontSize: 11, letterSpacing: "0.06em", color: C.brassLabel }}>AGREEMENT</p>
       <p style={{ margin: "10px 0 0", fontSize: 14, color: C.ivory, lineHeight: 1.7 }}>
         I agree to the terms above and wish to proceed with the booking.
       </p>
       {mySignedAt ? (
-        <p style={{ marginTop: 14, marginBottom: 0, fontSize: 13, color: OK_C, fontWeight: 600 }}>
+        <p className="cc-signed" style={{ marginTop: 14, marginBottom: 0, fontSize: 13, color: OK_C, fontWeight: 600 }}>
           Signed — {mySignedName}, {dateStr(mySignedAt)}
         </p>
       ) : (
@@ -7350,10 +7353,10 @@ function ConcertConversation({ inquiryId, role, myId, myName, otherName, student
   const offerBtnLabel = currentProposed && currentProposed.createdBy !== myId ? "Make a counter-offer" : "Make an offer";
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: C.ink }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 16px", borderBottom: `1px solid ${C.inkLine}`, flexShrink: 0 }}>
+    <div className="cc cc-conv" style={{ display: "flex", flexDirection: "column", height: "100%", background: C.ink }}>
+      <div className="cc-conv-head" style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 16px", borderBottom: `1px solid ${C.inkLine}`, flexShrink: 0 }}>
         <button onClick={onBack} className="artium-aw-round" aria-label="Back"><BackArrow size={20} /></button>
-        <p style={{ margin: 0, flex: 1, fontSize: 14, fontWeight: 600, color: C.ivory }}>{otherName || (role === "hirer" ? "The pianist" : "The hirer")}</p>
+        <p className="cc-conv-name" style={{ margin: 0, flex: 1, fontSize: 14, fontWeight: 600, color: C.ivory }}>{otherName || (role === "hirer" ? "The pianist" : "The hirer")}</p>
         {!closed && !confirmLeaveDeal && (
           <button onClick={() => setConfirmLeaveDeal(true)}
             style={{ background: "none", border: "none", cursor: "pointer", color: C.ivoryDim, fontFamily: FONT_BODY, fontSize: 12, fontWeight: 600, padding: 0 }}>
@@ -7399,8 +7402,8 @@ function ConcertConversation({ inquiryId, role, myId, myName, otherName, student
       </div>
 
       {showOfferForm && (
-        <div style={{ borderTop: `1px solid ${C.inkLine}`, padding: 16, maxHeight: "62vh", overflowY: "auto", flexShrink: 0 }}>
-          <p style={{ margin: "0 0 12px", fontFamily: FONT_DISPLAY, fontSize: 17, fontWeight: 600, color: C.ivory }}>{counterFrom ? "Counter-offer" : "Make an offer"}</p>
+        <div className="cc-offerform" style={{ borderTop: `1px solid ${C.inkLine}`, padding: 16, maxHeight: "62vh", overflowY: "auto", flexShrink: 0 }}>
+          <p className="cc-t" style={{ margin: "0 0 12px", fontFamily: FONT_DISPLAY, fontSize: 17, fontWeight: 600, color: C.ivory }}>{counterFrom ? "Counter-offer" : "Make an offer"}</p>
           <OfferForm
             initial={counterFrom || { eventDate: inquiry.eventDate, venue: inquiry.venue }}
             submitting={submittingOffer}
@@ -7421,14 +7424,14 @@ function ConcertConversation({ inquiryId, role, myId, myName, otherName, student
       )}
 
       {!closed && (
-        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "12px 16px", borderTop: `1px solid ${C.inkLine}`, flexShrink: 0 }}>
+        <div className="cc-compose" style={{ display: "flex", alignItems: "center", gap: 8, padding: "12px 16px", borderTop: `1px solid ${C.inkLine}`, flexShrink: 0 }}>
           <button onClick={() => fileRef.current?.click()} disabled={uploading} className="artium-aw-round" aria-label="Attach file">
             <Paperclip size={16} strokeWidth={2} />
           </button>
           <input ref={fileRef} type="file" style={{ display: "none" }} onChange={handleAttach} />
           <input style={{ ...inputStyle, flex: 1 }} value={text} onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter") handleSend(); }} placeholder="Write a message…" />
-          <button onClick={handleSend} disabled={sending || !text.trim()} className="rounded-full p-3" style={{ background: C.brass, opacity: sending || !text.trim() ? 0.6 : 1 }}>
+          <button onClick={handleSend} disabled={sending || !text.trim()} className="rounded-full p-3 cc-send" style={{ background: C.brass, opacity: sending || !text.trim() ? 0.6 : 1 }}>
             <Send size={16} color={C.brassText} />
           </button>
         </div>
@@ -7443,7 +7446,7 @@ function ConcertConversation({ inquiryId, role, myId, myName, otherName, student
 function BookingsList({ inquiries, role, students, onOpen }) {
   if (!inquiries.length) {
     return (
-      <div style={{ padding: "60px 24px", textAlign: "center" }}>
+      <div className="cc cc-empty" style={{ padding: "60px 24px", textAlign: "center" }}>
         <p style={{ color: C.ivoryDim, fontSize: 14 }}>
           {role === "hirer" ? "No inquiries yet — contact a pianist from the Pianists tab." : "No concert inquiries yet."}
         </p>
@@ -7451,7 +7454,7 @@ function BookingsList({ inquiries, role, students, onOpen }) {
     );
   }
   return (
-    <div className="artium-aw-list" style={{ padding: "16px 16px 32px" }}>
+    <div className="artium-aw-list cc cc-bk" style={{ padding: "16px 16px 32px" }}>
       {inquiries.map((inq) => {
         const other = role === "hirer" ? students.find((s) => s.id === inq.pianistId) : null;
         const otherName = role === "hirer" ? (other?.name || "Pianist") : (inq.hirerName || "Hirer");
@@ -7488,10 +7491,10 @@ function PianistDiscover({ students, onOpen }) {
   });
 
   return (
-    <div className="artium-aw">
+    <div className="artium-aw cc cc-disc">
       <header className="artium-aw-bar">
         <span />
-        <GateLogo word={21} />
+        {MODERN ? <span className="artium-net-word" aria-label="Artium"><ArtiumWordmark className="awm awm--bar" title="" /></span> : <GateLogo word={21} />}
         <span className="artium-aw-bar-right">
           <span className="artium-aw-count">{MODERN ? <HeaderMembers count={students.length} faces={students} /> : <><Users size={16} strokeWidth={1.8} />{students.length}</>}</span>
         </span>
@@ -7539,7 +7542,7 @@ function PianistDiscover({ students, onOpen }) {
                   <p className="artium-aw-row-t">{p.name}</p>
                   <p className="artium-aw-row-c"><span aria-hidden="true" style={{ fontSize: 11, lineHeight: 1 }}>{"\uD83D\uDCCD"}</span>{[cons?.name, cons?.city].filter(Boolean).join(", ") || "Conservatory pianist"}</p>
                 </span>
-                {p.concertFee ? <span className="artium-aw-teach">€{p.concertFee}</span> : <span style={{ fontSize: 11, color: C.ivoryDim, flexShrink: 0 }}>Fee on request</span>}
+                {p.concertFee ? <span className="artium-aw-teach">€{p.concertFee}</span> : <span className="cc-fee-chip" style={{ fontSize: 11, color: C.ivoryDim, flexShrink: 0 }}>Fee on request</span>}
                 {instrumentIcons(p).length > 0 && (
                   <span className="artium-aw-inst" data-two={instrumentIcons(p).length > 1 ? "1" : "0"}>
                     <span className="artium-aw-inst-art" aria-hidden="true">
@@ -7571,6 +7574,73 @@ function HirerPianistProfile({ student, conservatory, onBack, onContact }) {
       <div style={{ fontSize: 15, color: C.ivory, lineHeight: 1.6 }}>{children}</div>
     </div>
   );
+  if (MODERN) {
+    // The musicians' profile page (.mp), seen by a hirer: same data as the
+    // classic layout below, Contact & Book in the place of Connect / Message.
+    const given = LINK_FIELDS.filter((f) => (student.links || {})[f.key]);
+    const place = conservatory ? [conservatory.name, conservatory.city].filter(Boolean).join(", ") : "";
+    return (
+      <div className="mp cc-mp">
+        <div className="mp-inner">
+          <div className={`mp-hero${student.coverPhotoUrl ? "" : " is-blank"}`}>
+            {student.coverPhotoUrl && <img className="mp-hero-img" src={student.coverPhotoUrl} alt="" />}
+            <button type="button" className="mp-back" onClick={onBack} aria-label="Back"><BackArrow size={24} /></button>
+          </div>
+          <header className="mp-id">
+            <div className="mp-portrait">{student.photoUrl ? <img src={student.photoUrl} alt="" /> : <span>{initials(student.name || "?")}</span>}</div>
+            <div className="mp-who">
+              <h1 className="mp-name"><span data-no-translate="">{student.name}</span></h1>
+            </div>
+          </header>
+          <div className="mp-details">
+            <div className="mp-lines">
+              {place && <p className="mp-place"><span data-no-translate="">{place}</span></p>}
+              <p className="mp-meta">Concert pianist</p>
+            </div>
+          </div>
+          <div className="mp-actions">
+            <button type="button" className="mp-btn is-solid" onClick={onContact}>Contact &amp; Book<ArrowRight size={17} strokeWidth={2.2} /></button>
+          </div>
+          {given.length > 0 ? (
+            <nav className="mp-links" aria-label="Links">
+              {given.map(({ key, label, Icon }, i) => (
+                <React.Fragment key={key}>
+                  {i > 0 && <i className="mp-link-sep" aria-hidden="true">·</i>}
+                  <a className="mp-link" href={href(student.links[key])} target="_blank" rel="noreferrer">
+                    {key === "website" ? <Link2 size={18} strokeWidth={2.4} /> : <Icon size={17} strokeWidth={2.2} />}{label}
+                  </a>
+                </React.Fragment>
+              ))}
+            </nav>
+          ) : <p className="mp-quiet mp-nolinks" style={{ padding: "18px 20px 0" }}>No links shared.</p>}
+          {student.bio && (
+            <section className="mp-sec">
+              <p className="mp-text" data-no-translate="">{student.bio}</p>
+            </section>
+          )}
+          {(student.pieces || []).length > 0 && (
+            <section className="mp-sec">
+              <h2 className="mp-h">Current repertoire</h2>
+              <ul className="mp-list">
+                {student.pieces.map((p, i) => (
+                  <li key={i}>
+                    <span className="mp-list-t"><b data-no-translate="">{p.title}</b><em data-no-translate="">{p.composer}</em></span>
+                    {PIECE_STATUS[p.status] && <span className={`mp-status is-${p.status}`}>{PIECE_STATUS[p.status].label}</span>}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {(student.tastes || []).length > 0 && (
+            <section className="mp-sec">
+              <h2 className="mp-h">Preferences</h2>
+              <div className="mp-tags">{student.tastes.map((x) => <span key={x} className="mp-tag">{x}</span>)}</div>
+            </section>
+          )}
+        </div>
+      </div>
+    );
+  }
   return (
     <div style={{ maxWidth: 640, margin: "0 auto", padding: "40px 24px" }}>
       <button onClick={onBack} className="artium-aw-round" style={{ marginBottom: 20 }} aria-label="Back"><BackArrow size={20} /></button>
@@ -7632,10 +7702,10 @@ function ConcertInquiryForm({ pianist, hirerMeta, onSubmit, onCancel, submitting
   const firstName = pianist?.name?.split(" ")[0] || "the pianist";
 
   return (
-    <div style={{ maxWidth: 560, margin: "0 auto", padding: "32px 24px 60px" }}>
+    <div className="cc cc-form" style={{ maxWidth: 560, margin: "0 auto", padding: "32px 24px 60px" }}>
       <button onClick={onCancel} className="artium-aw-round" style={{ marginBottom: 20 }} aria-label="Back"><BackArrow size={20} /></button>
-      <p style={{ fontFamily: FONT_MONO, fontSize: 11, letterSpacing: "0.06em", color: C.brassLabel, margin: "0 0 6px" }}>CONTACT {firstName.toUpperCase()}</p>
-      <h2 style={{ fontFamily: FONT_DISPLAY, fontSize: 26, fontWeight: 600, color: C.ivory, margin: "0 0 24px" }}>Tell us about the engagement</h2>
+      <p className="cc-lab" style={{ fontFamily: FONT_MONO, fontSize: 11, letterSpacing: "0.06em", color: C.brassLabel, margin: "0 0 6px" }}>CONTACT {firstName.toUpperCase()}</p>
+      <h2 className="cc-h" style={{ fontFamily: FONT_DISPLAY, fontSize: 26, fontWeight: 600, color: C.ivory, margin: "0 0 24px" }}>Tell us about the engagement</h2>
       <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
         <Field label="Event type">
           <div className="flex flex-wrap gap-2">
@@ -7753,7 +7823,7 @@ function HirerApp({ authUser, students, onHome }) {
   const overlayOpen = !!activeInquiryId || composing || !!selectedPianistId;
 
   return (
-    <div className="min-h-full flex flex-col artium-has-tabs" style={{ background: C.inkSoft, color: C.ivory }}>
+    <div className="min-h-full flex flex-col artium-has-tabs cc cc-hirer" style={{ background: C.inkSoft, color: C.ivory }}>
       <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
         {activeInquiryId ? (
           <ConcertConversation
@@ -7771,10 +7841,10 @@ function HirerApp({ authUser, students, onHome }) {
         ) : tab === "pianists" ? (
           <PianistDiscover students={pianists} onOpen={setSelectedPianistId} />
         ) : (
-          <div style={{ padding: "24px 0 0" }}>
-            <div className="px-6 pb-2">
-              <h2 style={{ fontFamily: FONT_DISPLAY, fontSize: 24, fontWeight: 600, color: C.ivory, margin: 0 }}>Bookings</h2>
-              <p style={{ fontSize: 13, color: C.ivoryDim, marginTop: 4 }}>Every pianist you've reached out to.</p>
+          <div className="cc-page" style={{ padding: "24px 0 0" }}>
+            <div className="px-6 pb-2 cc-page-head">
+              <h2 className="cc-h" style={{ fontFamily: FONT_DISPLAY, fontSize: 24, fontWeight: 600, color: C.ivory, margin: 0 }}>Bookings</h2>
+              <p className="cc-mute" style={{ fontSize: 13, color: C.ivoryDim, marginTop: 4 }}>Every pianist you've reached out to.</p>
             </div>
             <BookingsList inquiries={inquiries} role="hirer" students={students} onOpen={setActiveInquiryId} />
           </div>
@@ -18230,7 +18300,7 @@ function ArtiumSoundCard({ myProfile, authUser }) {
 
   if (!uid) {
     return (
-      <div style={card}>
+      <div className="pm-card" style={card}>
         {label(<ArtiumWord />)}
         <p style={{ fontSize: 14, color: C.ivoryDim, margin: "10px 0 0" }}>
           Log in with your student account to submit a recording.
@@ -18243,7 +18313,7 @@ function ArtiumSoundCard({ myProfile, authUser }) {
   const showForm = !mine || mine.status === "rejected" || replacing;
 
   return (
-    <div style={card}>
+    <div className="pm-card" style={card}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
         <Logo size={17} markSize={26} />
       </div>
@@ -18519,7 +18589,7 @@ function PromoteMe({ myProfile, authUser, focus }) {
   const card = PANEL;
 
   return (
-    <div style={{ padding: "20px 16px 120px", background: C.ink, minHeight: "100%", fontFamily: FONT_BODY }}>
+    <div className="pm-root" style={{ padding: "20px 16px 120px", background: C.ink, minHeight: "100%", fontFamily: FONT_BODY }}>
       <div style={{ maxWidth: 560, margin: "0 auto", display: "flex", flexDirection: "column", gap: 16 }}>
 
         {/* Header */}
@@ -18622,6 +18692,7 @@ function PromoteMe({ myProfile, authUser, focus }) {
             ].map(({ v, t, d }) => (
               <button
                 key={v}
+                className="pm-row"
                 onClick={() => setPromoMode(v)}
                 style={{
                   display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12,
@@ -18645,7 +18716,7 @@ function PromoteMe({ myProfile, authUser, focus }) {
               an approved (or rejected) student can keep applying for the
               other open Saturdays. */}
           {true && (
-            <div style={card}>
+            <div className="pm-card" style={card}>
               {label("Your video")}
               <p style={{ fontSize: 12, color: C.ivoryDim, margin: "8px 0 10px", lineHeight: 1.5 }}>
                 Paste a link from <b>YouTube, Facebook, Google Drive, Dropbox</b> or <b>Instagram</b> only.
@@ -18678,7 +18749,7 @@ function PromoteMe({ myProfile, authUser, focus }) {
               />
 
               {freeError && <p style={{ fontSize: 13, color: C.burgundy, margin: "12px 0 0" }}>{freeError}</p>}
-              <button onClick={submitFree} disabled={freeSubmitting}
+              <button className="pm-btn" onClick={submitFree} disabled={freeSubmitting}
                 style={{ marginTop: 16, width: "100%", padding: "13px 0", borderRadius: 12, border: "none", background: C.brass, color: C.brassText, fontSize: 15, fontWeight: 700, cursor: freeSubmitting ? "default" : "pointer", opacity: freeSubmitting ? 0.7 : 1 }}>
                 {freeSubmitting ? "Submitting…" : "Submit for approval"}
               </button>
@@ -18709,7 +18780,7 @@ function PromoteMe({ myProfile, authUser, focus }) {
           })}
 
           {freeRejected && (
-            <div style={card}>
+            <div className="pm-card" style={card}>
               {label("Status")}
               <div style={{ display: "flex", alignItems: "center", gap: 8, margin: "10px 0 4px" }}>
                 <span style={{ width: 9, height: 9, borderRadius: "50%", background: "#B3261E", display: "inline-block" }} />
@@ -18729,7 +18800,7 @@ function PromoteMe({ myProfile, authUser, focus }) {
 
         {view === "aclassicaltone" && promoMode === "paid" && (<>
         {/* Offer */}
-        <div style={card}>
+        <div className="pm-card" style={card}>
           {label("What you get")}
           <ul style={{ margin: "12px 0 0", padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 9 }}>
             {PROMO_OFFER.map((o, i) => (
@@ -18746,7 +18817,7 @@ function PromoteMe({ myProfile, authUser, focus }) {
 
         {/* Submission form (hidden once submitted, unless rejected) */}
         {(!mine || rejected) && (
-          <div style={card}>
+          <div className="pm-card" style={card}>
             {label("Your promotional video")}
             <p style={{ fontSize: 12, color: C.ivoryDim, margin: "8px 0 10px", lineHeight: 1.5 }}>
               Paste a link from <b>Google Drive, Dropbox, OneDrive, YouTube</b> or <b>WeTransfer</b> only.
@@ -18785,7 +18856,7 @@ function PromoteMe({ myProfile, authUser, focus }) {
             </p>
 
             {error && <p style={{ fontSize: 13, color: C.burgundy, margin: "12px 0 0" }}>{error}</p>}
-            <button onClick={submit} disabled={submitting}
+            <button className="pm-btn" onClick={submit} disabled={submitting}
               style={{ marginTop: 16, width: "100%", padding: "13px 0", borderRadius: 12, border: "none", background: C.brass, color: C.brassText, fontSize: 15, fontWeight: 700, cursor: submitting ? "default" : "pointer", opacity: submitting ? 0.7 : 1 }}>
               {submitting ? "Submitting…" : "Submit for approval"}
             </button>
@@ -18794,7 +18865,7 @@ function PromoteMe({ myProfile, authUser, focus }) {
 
         {/* Status + payment */}
         {mine && !rejected && (
-          <div style={card}>
+          <div className="pm-card" style={card}>
             {label("Status")}
             <div style={{ display: "flex", alignItems: "center", gap: 8, margin: "10px 0 4px" }}>
               <span style={{ width: 9, height: 9, borderRadius: "50%", background: approved ? OK_C : (MODERN ? AMBER_D : C.brass), display: "inline-block" }} />
@@ -18819,7 +18890,7 @@ function PromoteMe({ myProfile, authUser, focus }) {
                   <CheckCircle2 size={17} /> Paid — promotion booked
                 </div>
               ) : (
-              <button onClick={approved ? payForPromo : undefined} disabled={!approved || payLoading}
+              <button className="pm-btn" onClick={approved ? payForPromo : undefined} disabled={!approved || payLoading}
                 title={approved ? "" : "Available after approval"}
                 style={{ width: "100%", padding: "13px 0", borderRadius: 12, border: "none", background: "#635BFF", color: "#fff", fontSize: 15, fontWeight: 700, cursor: approved ? (payLoading ? "default" : "pointer") : "not-allowed", opacity: approved ? 1 : 0.4, display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>
                 <CreditCard size={17} /> {payLoading ? "Redirecting…" : `Pay €${promoTotal} with Stripe`}
@@ -18832,7 +18903,7 @@ function PromoteMe({ myProfile, authUser, focus }) {
         )}
 
         {rejected && (
-          <div style={{ ...card, background: "#FDECEC" }}>
+          <div className="pm-card pm-warn" style={{ ...card, background: "#FDECEC" }}>
             <p style={{ fontSize: 14, color: C.burgundy, fontWeight: 600, margin: 0 }}>Your previous link wasn't approved. Please submit a new video link above.</p>
           </div>
         )}
