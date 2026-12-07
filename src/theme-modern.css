@@ -1901,3 +1901,9 @@ html.theme-modern .tm-notif-page .tm-conn-yes,html.theme-modern .tm-notif-page .
 html.theme-modern .tm-notif-page .tm-conn-yes{background:#000000 !important;color:#FFFFFF !important}
 html.theme-modern .tm-notif-page .tm-conn-no{background:#F2F2F2 !important;color:#222222 !important}
 html.theme-modern .tm-notif-list .tm-ncaught,html.theme-modern .tm-notif-page .tm-nempty{color:#717171 !important}
+/* Lessons page (both rooms): initials avatars neutral, as in Messages,
+   instead of the green gradient (owner, 2026-12-07). */
+html.theme-modern .tm-tab-lessons .tm-initials,html.theme-modern .lr-modern .tm-initials{background:#F2F2F2 !important;color:#717171 !important;font-family:'Fira Sans',system-ui,-apple-system,sans-serif !important;font-weight:600 !important}
+/* Teacher's Lessons page: room enough at the bottom that the chat's message
+   box clears the bottom tab bar (it sat ~7px under it). */
+html.theme-modern .tm-tab-lessons .lr-room{padding-bottom:calc(72px + env(safe-area-inset-bottom,0px)) !important}
