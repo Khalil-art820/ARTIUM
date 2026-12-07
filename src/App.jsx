@@ -10573,16 +10573,16 @@ function LoginScreen({ onSubmit, onBack, error, unfinished, onResume }) {
     setSubmitting(false);
   }
   return (
-    <div className="min-h-full flex flex-col" style={{ background: MODERN ? C.ink : C.inkSoft, color: C.ivory }}>
-      <div style={{ background: warm("0.05"), borderBottom: `1px solid ${C.inkLine}`, padding: "0 32px", height: 60, display: "flex", alignItems: "center" }}>
+    <div className="min-h-full flex flex-col lg-new" style={{ background: MODERN ? C.ink : C.inkSoft, color: C.ivory }}>
+      <div className="lg-bar" style={{ background: warm("0.05"), borderBottom: `1px solid ${C.inkLine}`, padding: "0 32px", height: 60, display: "flex", alignItems: "center" }}>
         <button onClick={onBack} style={{ color: C.ivoryDim, background: "none", border: "none", cursor: "pointer", display: "flex", alignItems: "center", padding: 0, marginRight: 12 }}>
           <BackArrow />
         </button>
-        <Logo size={20} />
+        {MODERN ? <span className="artium-net-word" aria-label="Artium"><ArtiumWordmark className="awm awm--bar" title="" /></span> : <Logo size={20} />}
       </div>
       <div className="flex-1 flex items-center justify-center px-6 py-12">
-        <div className="w-full max-w-md lg-fade" style={{ background: SURF, border: `1px solid ${C.inkLine}`, borderRadius: 12, padding: 40, boxShadow: MODERN ? "0 1px 2px rgba(0,0,0,0.04), 0 8px 24px -16px rgba(0,0,0,0.14)" : "0 4px 24px rgba(0,0,0,0.28)" }}>
-          <h2 style={{ fontSize: 24, fontWeight: 700, letterSpacing: -0.3, marginBottom: 4 }}>Welcome back</h2>
+        <div className="w-full max-w-md lg-fade lg-card" style={{ background: SURF, border: `1px solid ${C.inkLine}`, borderRadius: 12, padding: 40, boxShadow: MODERN ? "0 1px 2px rgba(0,0,0,0.04), 0 8px 24px -16px rgba(0,0,0,0.14)" : "0 4px 24px rgba(0,0,0,0.28)" }}>
+          <h2 className="lg-title" style={{ fontSize: 24, fontWeight: 700, letterSpacing: -0.3, marginBottom: 4 }}>Welcome back</h2>
           <p style={{ color: C.ivoryDim, fontSize: 15, marginBottom: 24 }}>Log in to your <ArtiumWord /> account.</p>
 
           {/* Someone who abandoned signup has no account, and no way of knowing
@@ -10592,7 +10592,7 @@ function LoginScreen({ onSubmit, onBack, error, unfinished, onResume }) {
               something is broken. This is the one case where the person cannot
               tell which door is theirs, so the door says so. */}
           {unfinished && (
-            <div style={{ marginBottom: 22, padding: "13px 15px", borderRadius: 12, border: MODERN ? "1px solid rgba(8,104,104,0.3)" : "1px solid rgba(239,208,155,0.35)", background: MODERN ? "rgba(8,104,104,0.06)" : "rgba(239,208,155,0.06)" }}>
+            <div className="lg-unfinished" style={{ marginBottom: 22, padding: "13px 15px", borderRadius: 12, border: MODERN ? "1px solid rgba(8,104,104,0.3)" : "1px solid rgba(239,208,155,0.35)", background: MODERN ? "rgba(8,104,104,0.06)" : "rgba(239,208,155,0.06)" }}>
               <p style={{ margin: 0, fontSize: 13.5, fontWeight: 700, color: C.brassLabel }}>You didn't finish signing up</p>
               <p className="text-sm" style={{ margin: "4px 0 0", color: C.ivoryDim, lineHeight: 1.5 }}>
                 There's no account yet — it's only created at the last step. Everything you filled in is still here.
@@ -10602,7 +10602,7 @@ function LoginScreen({ onSubmit, onBack, error, unfinished, onResume }) {
               </button>
             </div>
           )}
-          <GoogleBtn />
+          <div className="lg-google"><GoogleBtn /></div>
           <Divider />
           <Field label="Email address">
             <input style={inputStyle} type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" />
@@ -10611,9 +10611,11 @@ function LoginScreen({ onSubmit, onBack, error, unfinished, onResume }) {
             <PasswordField value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Your password" />
           </Field>
           {error && <p style={{ fontSize: 13, color: C.burgundy, marginBottom: 16 }}>{error}</p>}
+          <div className="lg-submit">
           <PrimaryBtn full disabled={submitting || !email || !password} onClick={handleSubmit} icon={ArrowRight}>
             {submitting ? "Logging in…" : "Continue"}
           </PrimaryBtn>
+          </div>
         </div>
       </div>
     </div>
