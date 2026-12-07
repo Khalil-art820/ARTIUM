@@ -8866,7 +8866,7 @@ function HomeCityField({ draft, update }) {
         <SuggestInput value={q} onChange={setQ} placeholder="Start typing, e.g. Paris" suggestions={hits} onPick={pick} />
       )}
       <p className="su-link-note" style={{ marginTop: 8 }}>
-        <Info size={17} strokeWidth={1.8} aria-hidden="true" />Only used to place you on the globe. It is not shown on your profile.
+        <Info size={17} strokeWidth={1.8} aria-hidden="true" />Places you on the globe and shows on your card.
       </p>
     </Field>
   );
