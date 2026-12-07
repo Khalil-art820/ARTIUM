@@ -1751,3 +1751,97 @@ html.theme-modern .nx-btn-ghost{background:#FFFFFF;border:1px solid #DDDDDD;colo
    white behind the page too, so no beige shows under a short profile. */
 html.theme-modern .artium-has-tabs.tm-learner-mp{background:#FFFFFF !important}
 html.theme-modern:has(.tm-learner-mp) #root,html.theme-modern:has(.tm-learner-mp) body{background:#FFFFFF}
+/* Learner Lesson Room (Chat / Schedule & Payments / Video Session, the
+   teacher switch and My Planning) in the Find a teacher / .mp language: white
+   page, outlined pills, black primary pills, grey secondary text.
+   Everything is scoped to .lr-modern, which only the learner's room carries,
+   so the teacher's room is untouched. Shared panels (session took place,
+   no-show, modals) are restyled here by their inline colours. */
+html.theme-modern:has(.lr-modern) #root,html.theme-modern:has(.lr-modern) body{background:#FFFFFF}
+html.theme-modern .lr-modern{background:#FFFFFF !important}
+html.theme-modern .lr-sched,html.theme-modern .lr-video,html.theme-modern .lr-plan,html.theme-modern .lr-pills,html.theme-modern .lr-count{font-family:-apple-system,BlinkMacSystemFont,'Inter','Segoe UI',Roboto,sans-serif}
+html.theme-modern .lr-count{text-align:left !important;font-size:14px !important;font-weight:500;color:#717171 !important;margin:0 0 4px !important}
+html.theme-modern .lr-pills{padding:8px 0 14px !important;gap:8px !important}
+html.theme-modern .lr-pill{height:36px;padding:0 15px !important;border-radius:999px !important;border:1px solid #DDDDDD !important;background:#FFFFFF !important;color:#222222 !important;box-shadow:none !important;font:500 14px/1 -apple-system,BlinkMacSystemFont,'Inter','Segoe UI',Roboto,sans-serif !important;cursor:pointer;transition:border-color .15s,background .15s}
+html.theme-modern .lr-pill:hover{border-color:#222222 !important}
+html.theme-modern .lr-pill.is-on{background:#222222 !important;border-color:#222222 !important;color:#FFFFFF !important}
+html.theme-modern .lr-trow{background:#FFFFFF !important;border:1px solid #EBEBEB !important;border-radius:16px !important;box-shadow:0 2px 4px rgba(0,0,0,.05),0 8px 20px rgba(0,0,0,.08) !important;padding:12px 14px !important}
+html.theme-modern .lr-trow p:first-child{font:600 16px/1.25 'Fira Sans',system-ui,-apple-system,sans-serif !important;color:#000000 !important}
+html.theme-modern .lr-trow p + p{font-size:13px !important;color:#717171 !important}
+html.theme-modern .lr-trow svg{stroke:#717171}
+html.theme-modern .lr-roomwrap{background:#FFFFFF !important;box-shadow:none !important;border-radius:0 !important;margin:0 20px 8px !important}
+html.theme-modern .lr-bottom{padding:8px 20px 20px !important}
+html.theme-modern .lr-circle{background:#FFFFFF !important;border:1px solid #EBEBEB !important;box-shadow:0 2px 4px rgba(0,0,0,.08),0 8px 20px rgba(0,0,0,.12) !important}
+html.theme-modern .lr-circle svg{stroke:#000000 !important}
+html.theme-modern .lr-bottom button span{color:#717171}
+/* Room tabs */
+html.theme-modern .lr-tabs{background:#FFFFFF !important;border-bottom:1px solid #EDEDED !important}
+html.theme-modern .lr-tab{color:#717171 !important;border-bottom:2px solid transparent !important;font-weight:500 !important;font-size:12px !important}
+html.theme-modern .lr-tab.is-on{color:#000000 !important;border-bottom:2px solid #000000 !important;font-weight:600 !important}
+html.theme-modern .lr-unread{background:#000000 !important;color:#FFFFFF !important}
+/* Session cards */
+html.theme-modern .lr-card{background:#FFFFFF !important;border:1px solid #EBEBEB !important;border-radius:14px !important;box-shadow:0 1px 3px rgba(0,0,0,.06),0 3px 8px rgba(0,0,0,.07) !important}
+html.theme-modern .lr-sched > div[style*="overflow-x: auto"]{padding:14px 2px 14px !important}
+html.theme-modern .lr-card.is-on{border-color:#000000 !important;box-shadow:0 0 0 1px #000000,0 3px 8px rgba(0,0,0,.10) !important}
+html.theme-modern .lr-st[data-k="ok"]{color:#222222 !important}
+html.theme-modern .lr-paid{background:#F2F2F2 !important;color:#222222 !important}
+html.theme-modern .lr-day{font:600 22px/1 'Fira Sans',system-ui,-apple-system,sans-serif !important;color:#000000 !important}
+html.theme-modern .lr-card p{color:#717171}
+html.theme-modern .lr-card p.lr-day{color:#000000}
+/* Notes: grey, upright */
+html.theme-modern .lr-room .lr-note,html.theme-modern .lr-room .lr-sched p{font-style:normal !important}
+html.theme-modern .lr-note{color:#717171 !important}
+html.theme-modern .lr-detail{border-top:1px solid #EDEDED !important}
+html.theme-modern .lr-detail > p:first-child{color:#000000 !important;font-weight:600 !important}
+/* Buttons: primary = black pill, secondary = white pill, destructive = red text */
+html.theme-modern .lr-room .lr-b,
+html.theme-modern .lr-room [style*="position: fixed"] button,
+html.theme-modern .lr-room .lr-sched button[style*="1px solid rgb(8, 104, 104)"],
+html.theme-modern .lr-room .lr-sched button[style*="1px solid rgb(232, 226, 220)"]:not(.lr-card):not(.lr-subtab),
+html.theme-modern .lr-room .lr-sched button[style*="background: rgb(8, 104, 104)"]{border-radius:999px !important;min-height:36px;padding:0 16px !important;font:600 13px/1 -apple-system,BlinkMacSystemFont,'Inter','Segoe UI',Roboto,sans-serif !important}
+html.theme-modern .lr-room .lr-b.lr-b-pri,
+html.theme-modern .lr-room .lr-sched button[style*="background: rgb(8, 104, 104)"],
+html.theme-modern .lr-room [style*="position: fixed"] button[style*="background: rgb(8, 104, 104)"]{background:#000000 !important;border:1px solid #000000 !important;color:#FFFFFF !important}
+html.theme-modern .lr-room .lr-b.lr-b-sec,
+html.theme-modern .lr-room .lr-sched button[style*="1px solid rgb(8, 104, 104)"],
+html.theme-modern .lr-room .lr-sched button[style*="1px solid rgb(232, 226, 220)"]:not(.lr-card):not(.lr-subtab),
+html.theme-modern .lr-room [style*="position: fixed"] button[style*="1px solid rgb(232, 226, 220)"]{background:#FFFFFF !important;border:1px solid #DDDDDD !important;color:#222222 !important}
+html.theme-modern .lr-room .lr-b.lr-b-del{background:#FFFFFF !important;border:1px solid #DDDDDD !important;color:#B3261E !important}
+html.theme-modern .lr-room .lr-b-pri svg{stroke:#FFFFFF}
+html.theme-modern .lr-room .lr-b:disabled{opacity:.5}
+html.theme-modern .lr-room [style*="position: fixed"] > div{border-radius:20px !important;box-shadow:0 2px 4px rgba(0,0,0,.08),0 12px 28px rgba(0,0,0,.16) !important}
+html.theme-modern .lr-room .lr-sched button[style*="underline"]{color:#717171 !important}
+/* Chips, sub-tabs, agenda, inputs */
+html.theme-modern .lr-chip{background:#F2F2F2 !important;color:#222222 !important;border:0 !important;border-radius:999px !important;font-weight:600 !important}
+html.theme-modern .lr-chip svg{stroke:#222222}
+html.theme-modern .lr-subtabs{border-bottom:1px solid #EDEDED !important}
+html.theme-modern .lr-subtab{color:#717171 !important;border-bottom:2px solid transparent !important;font-weight:500 !important}
+html.theme-modern .lr-subtab.is-on{color:#000000 !important;border-bottom:2px solid #000000 !important;font-weight:600 !important}
+html.theme-modern .lr-agenda{background:#FFFFFF !important;border:1px solid #EBEBEB !important;border-radius:12px !important;color:#222222 !important}
+html.theme-modern .lr-input{background:#FFFFFF !important;border:1px solid #DDDDDD !important;border-radius:10px !important;color:#222222 !important}
+html.theme-modern .lr-input:focus{border-color:#222222 !important}
+html.theme-modern .lr-sched textarea{background:#FFFFFF !important;border:1px solid #DDDDDD !important;border-radius:10px !important}
+/* Video Session */
+html.theme-modern .lr-vcard{background:#FFFFFF !important;border:1px solid #EBEBEB !important;border-radius:16px !important;box-shadow:0 2px 4px rgba(0,0,0,.05),0 6px 16px rgba(0,0,0,.07)}
+html.theme-modern .lr-vcard p{color:#000000}
+html.theme-modern .lr-vcard p[style*="font-style: italic"]{font-style:normal !important;color:#717171 !important}
+html.theme-modern .lr-vnext > p:first-child{color:#717171 !important}
+html.theme-modern .lr-vnext > p:last-child{color:#717171 !important}
+html.theme-modern .lr-join{display:inline-flex !important;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 16px;border-radius:999px;background:#000000;color:#FFFFFF !important;font:600 13px/1 -apple-system,BlinkMacSystemFont,'Inter','Segoe UI',Roboto,sans-serif !important}
+html.theme-modern .lr-vcard span[style*="COMING"],html.theme-modern .lr-vcard span[style*="border-radius: 20px"]{background:#F2F2F2 !important;color:#717171 !important}
+/* My Planning */
+html.theme-modern .lr-plan{background:#FFFFFF !important}
+html.theme-modern .lr-pm{border:0 !important;border-radius:0 !important;border-bottom:1px solid #EDEDED !important;margin-bottom:0 !important}
+html.theme-modern .lr-pmh{background:#FFFFFF !important;padding:14px 0 !important}
+html.theme-modern .lr-pmh > span:first-child{font:600 16px/1.25 'Fira Sans',system-ui,-apple-system,sans-serif !important;color:#000000 !important}
+html.theme-modern .lr-pmh span{color:#717171}
+html.theme-modern .lr-pt thead tr{background:#FFFFFF !important}
+html.theme-modern .lr-pt th{color:#717171 !important;border-bottom:1px solid #EDEDED !important;padding-left:0 !important}
+html.theme-modern .lr-pt tbody tr{background:#FFFFFF !important;border-bottom:1px solid #EDEDED !important}
+html.theme-modern .lr-pt td:first-child{padding-left:0 !important}
+html.theme-modern .lr-pt td p:first-child{color:#000000 !important}
+html.theme-modern .lr-plan .artium-aw-sort{background:#FFFFFF;border:1px solid #DDDDDD;color:#222222}
+/* Learner Lesson Room: the header strip (count, teacher pills, teacher row) is white too. */
+html.theme-modern .lr-modern,html.theme-modern .lr-modern > .lr-head{background:#FFFFFF !important}
+/* …and the app wrapper behind them, so a short page (My Planning) has no cream band below it. */
+html.theme-modern:has(.tm-learner-mp),html.theme-modern:has(.tm-learner-mp) #root > div{background:#FFFFFF !important}

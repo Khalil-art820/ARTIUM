@@ -10888,7 +10888,7 @@ function CancelTerms({ session, feePct, style }) {
   const pct = locked != null ? locked : feePct;
   if (pct == null) return null;
   return (
-    <p style={{ fontSize: 12, color: C.ivoryDim, lineHeight: 1.5, margin: "0 0 8px", ...style }}>
+    <p className="lr-note" style={{ fontSize: 12, color: C.ivoryDim, lineHeight: 1.5, margin: "0 0 8px", ...style }}>
       {`Free cancellation up to ${CANCEL_FULL_H} h before.`}{" "}
       {`Between ${CANCEL_FULL_H} h and ${CANCEL_ZERO_H} h before: ${pct}% of the price is kept.`}{" "}
       {`Less than ${CANCEL_ZERO_H} h before: no refund.`}
@@ -16559,7 +16559,7 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
   const openMyProfile = () => { if (appTab !== "profile") learnerPrevTab.current = appTab; setSelectedId(null); setAppTab("profile"); };
   const learnerAvatar = <ArtiumMenu onProfile={openMyProfile} onLogout={onLogout} legalSheet={TermsSheet} />;
   return (
-    <div className={`min-h-full flex flex-col artium-has-tabs${appTab === "map" && !selectedId ? " tm-tab-map" : ""}${(appTab === "map" && selectedId) || appTab === "profile" ? " tm-learner-mp" : ""}`} style={{ background: C.inkSoft, color: C.ivory }}>
+    <div className={`min-h-full flex flex-col artium-has-tabs${appTab === "map" && !selectedId ? " tm-tab-map" : ""}${(appTab === "map" && selectedId) || appTab === "profile" || appTab === "lesson" ? " tm-learner-mp" : ""}`} style={{ background: C.inkSoft, color: C.ivory }}>
       {/* Same header the conservatory side draws on its network/welcome
           screen — back puck, wordmark, passive member count, play/pause,
           avatar — reused verbatim so the learner never lands on a page that
@@ -16938,7 +16938,7 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
           const STATUS_LABEL = { confirmed: "Confirmed", teacher_proposed: "Awaiting confirm", student_proposed: "Pending", cancelled: "Cancelled", no_show: "No-show — refunded" };
           const STATUS_COLOR = { confirmed: OK_C, teacher_proposed: MODERN ? AMBER_C : C.brass, student_proposed: AMBER_C, cancelled: RED_C, no_show: C.burgundy };
           return (
-            <div style={{ padding: "16px 20px 32px", background: PAGE_BG, minHeight: "100%" }}>
+            <div className="lr-modern lr-plan" style={{ padding: "16px 20px 32px", background: PAGE_BG, minHeight: "100%" }}>
               <div className="artium-aw-listhead">
                 <button className="artium-aw-sort" style={{ marginLeft: 0 }} onClick={() => setLearnerRoomView("teachers")}>
                   <BackArrow size={16} /> Lesson Room
@@ -16967,8 +16967,8 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
                 const monthLabel = new Date(Number(y), Number(m) - 1, 1).toLocaleDateString(dateLocale(), { month: "long", year: "numeric" });
                 const isOpen = !!learnerOpenMonths[monthKey];
                 return (
-                  <div key={monthKey} style={{ marginBottom: 12, border: `1px solid ${C.inkLine}`, borderRadius: 10, overflow: "hidden" }}>
-                    <button onClick={() => setLearnerOpenMonths((p) => ({ ...p, [monthKey]: !p[monthKey] }))}
+                  <div key={monthKey} className="lr-pm" style={{ marginBottom: 12, border: `1px solid ${C.inkLine}`, borderRadius: 10, overflow: "hidden" }}>
+                    <button className="lr-pmh" onClick={() => setLearnerOpenMonths((p) => ({ ...p, [monthKey]: !p[monthKey] }))}
                       style={{ width: "100%", display: "flex", justifyContent: "space-between", alignItems: "center", padding: "11px 16px", background: C.inkSoft, border: "none", cursor: "pointer" }}>
                       <span style={{ fontSize: 13, fontWeight: 700, color: C.ivory }}>{monthLabel}</span>
                       <span style={{ display: "flex", alignItems: "center", gap: 12 }}>
@@ -16978,7 +16978,7 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
                       </span>
                     </button>
                     {isOpen && (
-                      <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+                      <table className="lr-pt" style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
                         <thead>
                           <tr style={{ background: THEAD_BG }}>
                             {["Teacher", "Date · Time", "Status", "Amount"].map((h) => (
@@ -17026,20 +17026,20 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
 
         // ── Teachers view (default) ──
         return (
-          <div style={{ padding: "0 0 32px", background: PAGE_BG, minHeight: "100%" }}>
-            <div style={{ padding: "20px 20px 0", background: PAGE_BG }}>
-              <p style={{ fontSize: 13, color: C.ivoryDim, margin: "0 0 16px", textAlign: "center" }}>
+          <div className="lr-modern" style={{ padding: "0 0 32px", background: PAGE_BG, minHeight: "100%" }}>
+            <div className="lr-head" style={{ padding: "20px 20px 0", background: PAGE_BG }}>
+              <p className="lr-count" style={{ fontSize: 13, color: C.ivoryDim, margin: "0 0 16px", textAlign: "center" }}>
                 {acceptedTeachers.length !== 1 ? `${acceptedTeachers.length} active teachers` : `${acceptedTeachers.length} active teacher`}
               </p>
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", padding: "12px 0 16px" }}>
+              <div className="lr-pills" style={{ display: "flex", gap: 8, flexWrap: "wrap", padding: "12px 0 16px" }}>
                 {acceptedTeachers.map((t) => (
-                  <button key={t.id} onClick={() => setActiveLessonTeacherId(t.id)}
+                  <button key={t.id} className={`lr-pill${t.id === activeLessonTeacher.id ? " is-on" : ""}`} onClick={() => setActiveLessonTeacherId(t.id)}
                     style={{ padding: "6px 14px", borderRadius: 20, fontSize: 13, fontWeight: t.id === activeLessonTeacher.id ? 700 : 500, border: t.id === activeLessonTeacher.id ? `2px solid ${C.brass}` : "none", background: SURF, color: t.id === activeLessonTeacher.id ? C.ivory : C.ivoryDim, cursor: "pointer", boxShadow: MODERN ? HAIR_RING : "0 2px 8px rgba(0,0,0,0.10), 0 0 0 1px rgba(0,0,0,0.06)" }}>
                     {t.name.split(" ")[0]}
                   </button>
                 ))}
               </div>
-              <button onClick={() => selectTeacher(activeLessonTeacher.id)}
+              <button className="lr-trow" onClick={() => selectTeacher(activeLessonTeacher.id)}
                 style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 16px", background: SURF, borderRadius: 12, border: "none", boxShadow: MODERN ? HAIR_RING : "0 1px 6px rgba(0,0,0,0.08), 0 0 0 1px rgba(0,0,0,0.04)", marginBottom: 16, width: "100%", cursor: "pointer", textAlign: "left" }}>
                 <Avatar name={activeLessonTeacher.name} id={activeLessonTeacher.id} size={40} photoUrl={activeLessonTeacher.photoUrl} online={activeLessonTeacher.online} />
                 <div style={{ flex: 1 }}>
@@ -17049,7 +17049,7 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
                 <ChevronRight size={16} color={C.ivoryDim} />
               </button>
             </div>
-            <div style={{ margin: "0 20px 20px", background: SURF, borderRadius: MODERN ? 12 : 16, boxShadow: MODERN ? HAIR_RING : "0 2px 12px rgba(0,0,0,0.08), 0 0 0 1px rgba(0,0,0,0.06)", overflow: "hidden", minHeight: 320 }}>
+            <div className="lr-roomwrap" style={{ margin: "0 20px 20px", background: SURF, borderRadius: MODERN ? 12 : 16, boxShadow: MODERN ? HAIR_RING : "0 2px 12px rgba(0,0,0,0.08), 0 0 0 1px rgba(0,0,0,0.06)", overflow: "hidden", minHeight: 320 }}>
               <LessonRoom
                 teacher={activeLessonTeacher}
                 sessionReviews={sessionReviews}
@@ -17065,11 +17065,11 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
               />
             </div>
             {/* Bottom nav — My Planning */}
-            <div style={{ display: "flex", justifyContent: "center", gap: 40, padding: "20px 20px 12px", background: MODERN ? "transparent" : SURF, borderTop: MODERN ? "none" : `1px solid ${C.inkLine}` }}>
+            <div className="lr-bottom" style={{ display: "flex", justifyContent: "center", gap: 40, padding: "20px 20px 12px", background: MODERN ? "transparent" : SURF, borderTop: MODERN ? "none" : `1px solid ${C.inkLine}` }}>
               {[{ v: "planning", Icon: LayoutList, label: "My Planning" }].map(({ v, Icon, label }) => (
                 <button key={v} onClick={() => setLearnerRoomView(v)}
                   style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 5, background: "none", border: "none", cursor: "pointer", color: C.ivoryDim }}>
-                  <div style={{ width: 52, height: 52, borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", background: SURF, border: "2px solid transparent", boxShadow: "inset 0 1px 0 rgba(255,255,255,0.07)" }}>
+                  <div className="lr-circle" style={{ width: 52, height: 52, borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", background: SURF, border: "2px solid transparent", boxShadow: "inset 0 1px 0 rgba(255,255,255,0.07)" }}>
                     <Icon size={22} color={C.ivoryDim} />
                   </div>
                   <span style={{ fontSize: 11, fontWeight: 600 }}>{label}</span>
@@ -17338,7 +17338,7 @@ function VideoSessionTab({ sessions, teacher, zoomLink, meetLink, learnerId }) {
       ? `In ${hoursUntil !== 1 ? `${hoursUntil} hours` : `${hoursUntil} hour`}`
       : `In ${Math.round(hoursUntil / 24) !== 1 ? `${Math.round(hoursUntil / 24)} days` : `${Math.round(hoursUntil / 24)} day`}`;
     nextBanner = (
-      <div style={{ borderRadius: 12, padding: "14px 16px", background: OK_BG, border: `1px solid ${OK_LINE}` }}>
+      <div className="lr-vcard lr-vnext" style={{ borderRadius: 12, padding: "14px 16px", background: OK_BG, border: `1px solid ${OK_LINE}` }}>
         <p style={{ fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em", color: OK_C, margin: "0 0 4px" }}>Next session</p>
         <p style={{ fontSize: 15, fontWeight: 700, color: C.inkText, margin: 0 }}>{dateStr} at {sessionTimeText(nextSession.date, nextSession.time)}</p>
         <p style={{ fontSize: 12, color: OK_C, margin: "3px 0 0" }}>{countdown} · Paid ✓</p>
@@ -17346,18 +17346,18 @@ function VideoSessionTab({ sessions, teacher, zoomLink, meetLink, learnerId }) {
     );
   } else {
     nextBanner = (
-      <div style={{ borderRadius: 12, padding: "14px 16px", background: C.inkSoft, border: `1px solid ${C.inkLine}` }}>
+      <div className="lr-vcard" style={{ borderRadius: 12, padding: "14px 16px", background: C.inkSoft, border: `1px solid ${C.inkLine}` }}>
         <p style={{ fontSize: 13, color: C.ivoryDim, margin: 0 }}>No upcoming paid session — confirm and pay a session in Schedule & Payments first.</p>
       </div>
     );
   }
 
   return (
-    <div className="p-5 flex flex-col gap-4">
+    <div className="p-5 flex flex-col gap-4 lr-video">
       {nextBanner}
 
       {/* Zoom card */}
-      <div style={{ border: `1px solid ${C.inkLine}`, borderRadius: 12, padding: 16 }}>
+      <div className="lr-vcard" style={{ border: `1px solid ${C.inkLine}`, borderRadius: 12, padding: 16 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
           <div style={{ width: 32, height: 32, borderRadius: 8, background: "#2D8CFF", display: "flex", alignItems: "center", justifyContent: "center" }}>
             <Video size={16} color="#fff" />
@@ -17365,7 +17365,7 @@ function VideoSessionTab({ sessions, teacher, zoomLink, meetLink, learnerId }) {
           <p style={{ fontSize: 14, fontWeight: 600, color: C.inkText, margin: 0 }}>Zoom</p>
         </div>
         {zoomLink ? (
-          <a href={zoomLink} target="_blank" rel="noopener noreferrer" onClick={() => logJoinClick(teacher?.id, learnerId, "zoom")}
+          <a className="lr-join" href={zoomLink} target="_blank" rel="noopener noreferrer" onClick={() => logJoinClick(teacher?.id, learnerId, "zoom")}
             style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 600, color: "#2D8CFF", textDecoration: "none" }}>
             <Link2 size={13} /> Join Zoom meeting
           </a>
@@ -17377,7 +17377,7 @@ function VideoSessionTab({ sessions, teacher, zoomLink, meetLink, learnerId }) {
       </div>
 
       {/* Google Meet card */}
-      <div style={{ border: `1px solid ${C.inkLine}`, borderRadius: 12, padding: 16 }}>
+      <div className="lr-vcard" style={{ border: `1px solid ${C.inkLine}`, borderRadius: 12, padding: 16 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
           <div style={{ width: 32, height: 32, borderRadius: 8, background: "#34A853", display: "flex", alignItems: "center", justifyContent: "center" }}>
             <Video size={16} color="#fff" />
@@ -17385,7 +17385,7 @@ function VideoSessionTab({ sessions, teacher, zoomLink, meetLink, learnerId }) {
           <p style={{ fontSize: 14, fontWeight: 600, color: C.inkText, margin: 0 }}>Google Meet</p>
         </div>
         {meetLink ? (
-          <a href={meetLink} target="_blank" rel="noopener noreferrer" onClick={() => logJoinClick(teacher?.id, learnerId, "meet")}
+          <a className="lr-join" href={meetLink} target="_blank" rel="noopener noreferrer" onClick={() => logJoinClick(teacher?.id, learnerId, "meet")}
             style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 600, color: "#34A853", textDecoration: "none" }}>
             <Link2 size={13} /> Join Google Meet
           </a>
@@ -17397,7 +17397,7 @@ function VideoSessionTab({ sessions, teacher, zoomLink, meetLink, learnerId }) {
       </div>
 
       {/* LiveKit card */}
-      <div style={{ border: `1px solid ${C.inkLine}`, borderRadius: 12, padding: 16, opacity: 0.7 }}>
+      <div className="lr-vcard" style={{ border: `1px solid ${C.inkLine}`, borderRadius: 12, padding: 16, opacity: 0.7 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
           <div style={{ width: 32, height: 32, borderRadius: 8, background: C.brass, display: "flex", alignItems: "center", justifyContent: "center" }}>
             <Video size={16} color="#fff" />
@@ -17734,16 +17734,16 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
   }
 
   return (
-    <div style={{ overflow: "hidden", background: C.parchment }}>
+    <div className="lr-modern lr-room" style={{ overflow: "hidden", background: C.parchment }}>
       {/* Tab bar */}
-      <div style={{ display: "flex", borderBottom: `1px solid ${C.inkLine}`, background: SURF }}>
+      <div className="lr-tabs" style={{ display: "flex", borderBottom: `1px solid ${C.inkLine}`, background: SURF }}>
         {tabs.map(({ id, label, Icon }) => (
-          <button key={id} onClick={() => setTab(id)}
+          <button key={id} className={`lr-tab${tab === id ? " is-on" : ""}`} onClick={() => setTab(id)}
             style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: 3, padding: "10px 4px", fontSize: 11, fontWeight: tab === id ? 700 : 400, color: tab === id ? (MODERN ? C.brass : C.ivory) : C.ivoryDim, background: "none", border: "none", cursor: "pointer", borderBottom: tab === id ? `2px solid ${C.brass}` : "2px solid transparent" }}>
             <div style={{ position: "relative", display: "inline-flex" }}>
               <Icon size={15} />
               {id === "chat" && unreadCount > 0 && (
-                <span style={{ position: "absolute", top: -6, right: -6, minWidth: 14, height: 14, borderRadius: 7, background: C.brass, color: C.brassText, fontSize: 9, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center", padding: "0 3px" }}>{unreadCount}</span>
+                <span className="lr-unread" style={{ position: "absolute", top: -6, right: -6, minWidth: 14, height: 14, borderRadius: 7, background: C.brass, color: C.brassText, fontSize: 9, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center", padding: "0 3px" }}>{unreadCount}</span>
               )}
             </div>
             {label}
@@ -17772,7 +17772,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
           .filter((s) => (s.status !== "cancelled" || unpaidCancelShown(s)) && (s.status !== "no_show" || openClaim(s)) && (sessionInstant(s.date, s.time) >= new Date(Date.now() - 24 * 3600 * 1000) || confirmWindowOpen(s) || openClaim(s)))
           .sort((a, b) => parisWallToMs(a.date, a.time) - parisWallToMs(b.date, b.time));
         return (
-          <div>
+          <div className="lr-sched">
             {sessions.length === 0 && (
               <EmptyState icon={Calendar} title="No sessions yet" line={`Ask ${teacher.name.split(" ")[0]} in Chat to schedule one.`} />
             )}
@@ -17801,7 +17801,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                   </span>
                 );
                 return (
-                  <button key={s.id} onClick={() => setSelectedSessionId(isSelected ? null : s.id)}
+                  <button key={s.id} className={`lr-card${isSelected ? " is-on" : ""}`} onClick={() => setSelectedSessionId(isSelected ? null : s.id)}
                     ref={isSelected ? (el) => { if (el) try { el.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" }); } catch { /* older Safari */ } } : undefined}
                     style={{ flexShrink: 0, width: 110, height: 110, borderRadius: MODERN ? 12 : 14, border: isSelected ? `2px solid ${C.brass}` : `1px solid ${isConfirmed && !waitPay ? OK_LINE : C.inkLine}`, background: MODERN ? "#FFFFFF" : (isConfirmed && !waitPay ? okA("0.10") : warm("0.06")), display: "flex", flexDirection: "column", alignItems: "flex-start", justifyContent: "space-between", padding: 12, cursor: "pointer", boxShadow: isSelected ? `0 0 0 3px ${C.brassDim}` : "none", transition: "box-shadow 0.15s", position: "relative", opacity: unpaidGone ? 0.75 : 1 }}>
                     {ownCounter && (
@@ -17811,13 +17811,13 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                       </span>
                     )}
                     <div style={{ display: "flex", justifyContent: "space-between", width: "100%", alignItems: "center" }}>
-                      <span style={{ fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", lineHeight: 1.15, color: unpaidGone ? RED_C : isConfirmed && !waitPay ? OK_C : AMBER_D }}>
+                      <span className="lr-st" data-k={unpaidGone ? "gone" : isConfirmed && !waitPay ? "ok" : "wait"} style={{ fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", lineHeight: 1.15, color: unpaidGone ? RED_C : isConfirmed && !waitPay ? OK_C : AMBER_D }}>
                         {unpaidGone ? "Cancelled" : waitPay ? "Waiting for payment" : isConfirmed ? (s.paid ? "Booked" : "Confirmed") : s.status === "no_show" ? "No-show" : "Awaiting"}
                       </span>
-                      {s.paid && <span style={{ fontSize: 9, fontWeight: 700, color: "#fff", background: OK_C, borderRadius: 20, padding: "2px 6px" }}>Paid</span>}
+                      {s.paid && <span className="lr-paid" style={{ fontSize: 9, fontWeight: 700, color: "#fff", background: OK_C, borderRadius: 20, padding: "2px 6px" }}>Paid</span>}
                     </div>
                     <div style={{ textAlign: "left" }}>
-                      <p style={{ fontSize: 18, fontWeight: 800, color: C.inkText, margin: 0, lineHeight: 1 }}>{dt.getDate()}</p>
+                      <p className="lr-day" style={{ fontSize: 18, fontWeight: 800, color: C.inkText, margin: 0, lineHeight: 1 }}>{dt.getDate()}</p>
                       <p style={{ fontSize: 11, color: C.ivoryDim, margin: "2px 0 0" }}>{dt.toLocaleDateString(dateLocale(), { month: "short" })} · {sessionClock(s.date, s.time)}</p>
                       <p translate="no" style={{ fontSize: 9, color: C.ivoryDim, margin: "1px 0 0", whiteSpace: "nowrap" }}>{localZoneName(dt)}</p>
                     </div>
@@ -17835,7 +17835,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
               const isOwnCounter = sel.status === "student_proposed";
               const isCounter = showCounter[sel.id];
               return (
-                <div style={{ borderTop: `1px solid ${C.inkLine}`, padding: "16px 4px 8px" }}>
+                <div className="lr-detail" style={{ borderTop: `1px solid ${C.inkLine}`, padding: "16px 4px 8px" }}>
                   <p style={{ fontSize: 13, fontWeight: 700, color: C.inkText, margin: "0 0 2px" }}>
                     {dt.toLocaleDateString(dateLocale(), { weekday: "long", day: "numeric", month: "long" })} at {sessionTimeText(sel.date, sel.time)}
                   </p>
@@ -17857,11 +17857,11 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                   )}
                   {isPending && !isCounter && (
                     <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
-                      {!sessionTimePassed(sel.date, sel.time) && !(teacherPriced && tooLateToPay(sel.date, sel.time)) && <button onClick={() => approveSession(sel.id)} disabled={teacherPriced && (teacherPayReady !== true || payLoading)}
+                      {!sessionTimePassed(sel.date, sel.time) && !(teacherPriced && tooLateToPay(sel.date, sel.time)) && <button className="lr-b lr-b-pri" onClick={() => approveSession(sel.id)} disabled={teacherPriced && (teacherPayReady !== true || payLoading)}
                         style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 13px", borderRadius: 8, background: OK_C, color: "#fff", fontSize: 12, fontWeight: 600, border: "none", cursor: teacherPriced && teacherPayReady !== true ? "not-allowed" : "pointer", opacity: teacherPriced && teacherPayReady !== true ? 0.5 : 1 }}>
                         <Check size={12} /> {teacherPriced ? `Accept & pay €${teacher.teaching.price}` : "Accept"}
                       </button>}
-                      <button onClick={() => setShowCounter((prev) => ({ ...prev, [sel.id]: true }))}
+                      <button className="lr-b lr-b-sec" onClick={() => setShowCounter((prev) => ({ ...prev, [sel.id]: true }))}
                         style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 13px", borderRadius: 8, background: "none", border: `1px solid ${C.inkLine}`, color: C.ivoryDim, fontSize: 12, cursor: "pointer" }}>
                         Suggest another time
                       </button>
@@ -17879,18 +17879,18 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                         {isConfirmed ? "Suggest a new time (requires teacher re-confirmation):" : "Suggest a different time:"}
                       </p>
                       <div style={{ display: "flex", gap: 8 }}>
-                        <input type="date" min={localTodayStr()} value={counterDate[sel.id] || ""} onChange={(e) => setCounterDate((p) => ({ ...p, [sel.id]: e.target.value }))}
+                        <input className="lr-input" type="date" min={localTodayStr()} value={counterDate[sel.id] || ""} onChange={(e) => setCounterDate((p) => ({ ...p, [sel.id]: e.target.value }))}
                           style={{ flex: 1, background: C.inkSoft, border: `1px solid ${C.inkLine}`, borderRadius: 9, padding: "8px 10px", fontSize: 13, color: C.inkText, outline: "none" }} />
-                        <input type="time" value={counterTime[sel.id] || ""} onChange={(e) => setCounterTime((p) => ({ ...p, [sel.id]: e.target.value }))}
+                        <input className="lr-input" type="time" value={counterTime[sel.id] || ""} onChange={(e) => setCounterTime((p) => ({ ...p, [sel.id]: e.target.value }))}
                           style={{ flex: 1, background: C.inkSoft, border: `1px solid ${C.inkLine}`, borderRadius: 9, padding: "8px 10px", fontSize: 13, color: C.inkText, outline: "none" }} />
                       </div>
                       <p style={{ fontSize: 11, color: C.ivoryDim, margin: "-2px 0 0" }}>{tzHint()}</p>
                       <div style={{ display: "flex", gap: 8 }}>
-                        <button onClick={() => submitCounter(sel.id)} disabled={!counterDate[sel.id] || !counterTime[sel.id]}
+                        <button className="lr-b lr-b-pri" onClick={() => submitCounter(sel.id)} disabled={!counterDate[sel.id] || !counterTime[sel.id]}
                           style={{ flex: 1, padding: "8px 0", borderRadius: 9, background: C.brass, color: C.brassText, fontSize: 13, fontWeight: 600, border: "none", cursor: !counterDate[sel.id] || !counterTime[sel.id] ? "not-allowed" : "pointer", opacity: !counterDate[sel.id] || !counterTime[sel.id] ? 0.5 : 1 }}>
                           Send proposal
                         </button>
-                        <button onClick={() => setShowCounter((prev) => ({ ...prev, [sel.id]: false }))}
+                        <button className="lr-b lr-b-sec" onClick={() => setShowCounter((prev) => ({ ...prev, [sel.id]: false }))}
                           style={{ padding: "8px 14px", borderRadius: 9, background: "none", border: `1px solid ${C.inkLine}`, color: C.ivoryDim, fontSize: 13, cursor: "pointer" }}>
                           Cancel
                         </button>
@@ -17904,9 +17904,9 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                     const agenda = learnerAgenda[sel.id] || "";
                     return (
                       <div style={{ marginBottom: 12 }}>
-                        <div style={{ display: "flex", gap: 0, borderBottom: `1px solid ${C.inkLine}`, marginBottom: 10 }}>
+                        <div className="lr-subtabs" style={{ display: "flex", gap: 0, borderBottom: `1px solid ${C.inkLine}`, marginBottom: 10 }}>
                           {[["details","Details"],["agenda","Agenda"]].map(([t, label]) => (
-                            <button key={t} onClick={() => setLearnerSessionDetailTab(prev => ({ ...prev, [sel.id]: t }))}
+                            <button key={t} className={`lr-subtab${detailTab === t ? " is-on" : ""}`} onClick={() => setLearnerSessionDetailTab(prev => ({ ...prev, [sel.id]: t }))}
                               style={{ padding: "6px 16px", fontSize: 12, fontWeight: detailTab === t ? 700 : 500, color: detailTab === t ? C.brass : C.ivoryDim, background: "none", border: "none", cursor: "pointer", borderBottom: detailTab === t ? `2px solid ${C.brass}` : "2px solid transparent", marginBottom: -1 }}>
                               {label}
                             </button>
@@ -17914,7 +17914,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                         </div>
                         {detailTab === "agenda" && (
                           agenda ? (
-                            <div style={{ background: C.inkSoft, border: `1px solid ${C.inkLine}`, borderRadius: 10, padding: "10px 12px", fontSize: 13, color: C.inkText, lineHeight: 1.6, whiteSpace: "pre-wrap" }}>
+                            <div className="lr-agenda" style={{ background: C.inkSoft, border: `1px solid ${C.inkLine}`, borderRadius: 10, padding: "10px 12px", fontSize: 13, color: C.inkText, lineHeight: 1.6, whiteSpace: "pre-wrap" }}>
                               {agenda}
                             </div>
                           ) : (
@@ -17932,7 +17932,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
 
                   {isConfirmed && teacher.teaching?.open && teacher.teaching?.price && (
                     sel.paid ? (
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 14px", borderRadius: 8, background: OK_BG, color: OK_C, fontSize: 12, fontWeight: 700, marginBottom: 8 }}>
+                      <span className="lr-chip" style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 14px", borderRadius: 8, background: OK_BG, color: OK_C, fontSize: 12, fontWeight: 700, marginBottom: 8 }}>
                         <Check size={13} /> Paid
                       </span>
                     ) : pendingPayId === sel.id ? (
@@ -17940,11 +17940,11 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                       // hasn't seen the webhook's write yet. Purely a "hang on"
                       // hint — the actual tick above only ever comes from that
                       // poll picking up paid=true.
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 14px", borderRadius: 8, background: warm("0.12"), color: C.brassLabel, fontSize: 12, fontWeight: 600, marginBottom: 8 }}>
+                      <span className="lr-chip" style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 14px", borderRadius: 8, background: warm("0.12"), color: C.brassLabel, fontSize: 12, fontWeight: 600, marginBottom: 8 }}>
                         Payment processing…
                       </span>
                     ) : teacherPayReady == null ? (
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 14px", borderRadius: 8, border: `1px solid ${C.inkLine}`, color: "#717171", fontSize: 12, fontWeight: 600, marginBottom: 8, opacity: 0.7 }}>
+                      <span className="lr-chip" style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 14px", borderRadius: 8, border: `1px solid ${C.inkLine}`, color: "#717171", fontSize: 12, fontWeight: 600, marginBottom: 8, opacity: 0.7 }}>
                         Checking…
                       </span>
                     ) : !teacherPayReady ? (
@@ -17954,7 +17954,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                     ) : ((sel.paymentDueAt && new Date(sel.paymentDueAt).getTime() <= Date.now()) || tooLateToPay(sel.date, sel.time)) ? (
                       <p style={{ fontSize: 12, color: AMBER_D, lineHeight: 1.5, margin: "0 0 8px" }}>The time to pay for this lesson has passed, so it will be cancelled. Ask your teacher for a new time.</p>
                     ) : (
-                      <button onClick={() => startPay(sel.id)} disabled={payLoading}
+                      <button className="lr-b lr-b-pri" onClick={() => startPay(sel.id)} disabled={payLoading}
                         style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 14px", borderRadius: 8, background: "none", border: `1px solid ${C.brass}`, color: C.brassLabel, fontSize: 12, fontWeight: 600, cursor: payLoading ? "not-allowed" : "pointer", opacity: payLoading ? 0.6 : 1, marginBottom: 8 }}>
                         <CreditCard size={13} />
                         {payLoading ? "Redirecting…" : `Pay €${teacher.teaching.price}`}
@@ -17966,7 +17966,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                   {isConfirmed && (
                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                       {!modifyLocked(sel) ? (
-                        <button onClick={() => setShowCounter((prev) => ({ ...prev, [sel.id]: true }))}
+                        <button className="lr-b lr-b-sec" onClick={() => setShowCounter((prev) => ({ ...prev, [sel.id]: true }))}
                           style={{ fontSize: 12, color: C.brassLabel, background: "none", border: `1px solid ${C.brass}`, borderRadius: 8, padding: "6px 12px", cursor: "pointer", fontWeight: 600 }}>
                           Modify time
                         </button>
@@ -17979,7 +17979,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                           cancel-preview dialog below. Only an unpaid session
                           (no money on the line) keeps the old hard lock. */}
                       {(sel.paid || !cancelLocked(sel)) ? (
-                        <button onClick={() => handleCancelClick(sel)} disabled={cancelBusy}
+                        <button className="lr-b lr-b-del" onClick={() => handleCancelClick(sel)} disabled={cancelBusy}
                           style={{ fontSize: 12, color: RED_C, background: "none", border: `1px solid ${RED_C}`, borderRadius: 8, padding: "6px 12px", cursor: cancelBusy ? "not-allowed" : "pointer", fontWeight: 600, opacity: cancelBusy ? 0.6 : 1 }}>
                           {cancelBusy ? "Cancelling…" : "Cancel session"}
                         </button>
