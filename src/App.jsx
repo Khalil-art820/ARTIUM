@@ -15943,8 +15943,8 @@ function LearnerSignup({ onSubmit, onBack, error, authUser, initial }) {
   const resolvedInstrument = instrument === "Other" ? instrumentOther.trim() : instrument;
   const resolvedLearnerInstrument = learnerInstrument === "Other" ? learnerInstrumentOther.trim() : learnerInstrument;
 
-  const readySelf = name.trim().length > 1 && locSelf.ok && resolvedInstrument.length > 0 && motivation.trim().length > 5;
-  const readyOther = learnerName.trim().length > 1 && locOther.ok && resolvedLearnerInstrument.length > 0 && learnerGoals.trim().length > 5;
+  const readySelf = name.trim().length > 1 && locSelf.ok && locSelf.city.trim().length > 1 && resolvedInstrument.length > 0 && motivation.trim().length > 5;
+  const readyOther = learnerName.trim().length > 1 && locOther.ok && locOther.city.trim().length > 1 && resolvedLearnerInstrument.length > 0 && learnerGoals.trim().length > 5;
   const [termsOk, setTermsOk] = useState(false);
   const ready = forWhom !== "" && (isForOther ? readyOther : readySelf) && termsOk;
 
@@ -16014,11 +16014,11 @@ function LearnerSignup({ onSubmit, onBack, error, authUser, initial }) {
             <Field label="Learner's age" opt>
               <input style={inputStyle} value={learnerAge} onChange={(e) => setLearnerAge(e.target.value)} placeholder="e.g. 10" autoComplete="off" />
             </Field>
-            <Field label="City" opt>
-              <input style={inputStyle} value={locOther.city} onChange={(e) => locOther.setCity(e.target.value)} placeholder="e.g. Paris" autoComplete="off" />
-            </Field>
             <Field label="Country" req>
               <CountrySelect f={locOther} />
+            </Field>
+            <Field label="City" req>
+              <input style={inputStyle} value={locOther.city} onChange={(e) => locOther.setCity(e.target.value)} placeholder="e.g. Paris" autoComplete="off" />
             </Field>
             <Field label="Which instrument would they like to learn?" req>
               <InstrumentPicker value={learnerInstrument} onChange={setLearnerInstrument} allowOther />
@@ -16055,11 +16055,11 @@ function LearnerSignup({ onSubmit, onBack, error, authUser, initial }) {
             <Field label="Your full name" req>
               <input style={inputStyle} value={name} onChange={(e) => setName(e.target.value)} placeholder="Your full name" autoComplete="off" autoFocus />
             </Field>
-            <Field label="City" opt>
-              <input style={inputStyle} value={locSelf.city} onChange={(e) => locSelf.setCity(e.target.value)} placeholder="e.g. Paris" autoComplete="off" />
-            </Field>
             <Field label="Country" req>
               <CountrySelect f={locSelf} />
+            </Field>
+            <Field label="City" req>
+              <input style={inputStyle} value={locSelf.city} onChange={(e) => locSelf.setCity(e.target.value)} placeholder="e.g. Paris" autoComplete="off" />
             </Field>
             <Field label="Which instrument would you like to learn?" req>
               <InstrumentPicker value={instrument} onChange={setInstrument} allowOther />
