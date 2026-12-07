@@ -1268,11 +1268,15 @@ html.theme-modern .nx-face,
 html.theme-modern .tm-hm-me,
 html.theme-modern .ng-face,
 html.theme-modern .tm-initials{background:#387F54 !important;color:#FFFFFF !important}
-/* Initials avatars in the radio button's green instead. */
+/* Initials avatars: one neutral grey everywhere (owner, 2026-12-07; was the
+   radio button's green gradient). */
 html.theme-modern .nx-face,
 html.theme-modern .tm-hm-me,
 html.theme-modern .ng-face,
-html.theme-modern .tm-initials{background:linear-gradient(150deg,#41B48F 0%,#1F8B6D 55%,#13705A 100%) !important;color:#FFFFFF !important}
+html.theme-modern .mc-face,
+html.theme-modern .tm-initials{background:#F2F2F2 !important;color:#717171 !important}
+html.theme-modern .nx-face b,html.theme-modern .ng-face b,html.theme-modern .mc-face b{color:#717171 !important}
+html.theme-modern .tm-initials{font-family:'Fira Sans',system-ui,-apple-system,sans-serif !important;font-weight:600 !important}
 /* Globe recentre button: a fine edge and an all-round shadow, so its top
    half doesn't vanish into the white page. */
 html.theme-modern .nx-recenter{border:1px solid #E2DED6;box-shadow:0 2px 10px rgba(11,58,54,.14)}
@@ -1347,10 +1351,10 @@ html.theme-modern .mc-btn.is-connected{background:#FFFFFF;border-color:#C6A15B;c
 /* Why a profile can't be saved yet, held at the top while the step scrolls. */
 html.theme-modern .su-save-why{position:fixed;z-index:60;left:16px;right:16px;top:calc(12px + env(safe-area-inset-top));max-width:520px;margin:0 auto;padding:10px 13px;border-radius:10px;background:#FFFFFF;border:1px solid #C6A15B;box-shadow:0 8px 20px -10px rgba(0,0,0,.3);color:#1C1C1C;font-size:14px;font-weight:500;line-height:1.4;text-align:center}
 /* A card with no photo: the initials on light grey. */
-html.theme-modern .mc-photo b,html.theme-modern .mc-mface .nx-face b{background:#EDEDEA !important;color:#5F6B6E !important;box-shadow:none}
-html.theme-modern .mc-mface .nx-face{background:#EDEDEA !important}
+html.theme-modern .mc-photo b,html.theme-modern .mc-mface .nx-face b{background:#F2F2F2 !important;color:#717171 !important;box-shadow:none}
+html.theme-modern .mc-mface .nx-face{background:#F2F2F2 !important}
 /* The top bar's avatar when there is no photo: light grey as on the cards. */
-html.theme-modern .tm-hm-me{color:#5F6B6E !important;background:#EDEDEA !important}
+html.theme-modern .tm-hm-me{color:#717171 !important;background:#F2F2F2 !important}
 /* Messages tab, active: the paper plane as one solid shape, no crease. */
 html.theme-modern .artium-aw-tabs button[data-on="1"] .ig-direct-body{fill:currentColor;fill-opacity:1}
 html.theme-modern .artium-aw-tabs button[data-on="1"] .ig-direct-fold{display:none}
@@ -1366,8 +1370,8 @@ html.theme-modern .artium-aw-tabs.artium-aw-tabs--modern button:hover:not([data-
    (to People you may know): ~61px each on a phone. */
 html.theme-modern .nx-stage{margin-top:32px;margin-bottom:40px}
 /* People panels (globe and profile connections): initials on light grey, as on the cards. */
-html.theme-modern .nx-sheet .nx-face{background:#EDEDEA !important;color:#5F6B6E !important}
-html.theme-modern .nx-sheet .nx-face b{color:#5F6B6E !important}
+html.theme-modern .nx-sheet .nx-face{background:#F2F2F2 !important;color:#717171 !important}
+html.theme-modern .nx-sheet .nx-face b{color:#717171 !important}
 /* Bottom bar: the selected tab's icon in solid black (its line stays). */
 html.theme-modern .artium-aw-tabs.artium-aw-tabs--modern button[data-on="1"]{color:#000000}
 /* Messages, selected: a solid black plane with its crease cut out in white. */
@@ -1449,8 +1453,8 @@ html.theme-modern .nx-recenter{background:rgba(10,30,28,.72) !important;color:#F
    Sans as the city label and the +N. */
 /* Grey, as initials are everywhere else in the app (light grey ground, slate
    letters); beats the app-wide emerald initials rule. */
-html.theme-modern .ng-wrap .ng-face{background:#EDEDEA !important}
-html.theme-modern .ng-wrap .ng-face b{color:#5F6B6E !important}
+html.theme-modern .ng-wrap .ng-face{background:#F2F2F2 !important}
+html.theme-modern .ng-wrap .ng-face b{color:#717171 !important}
 html.theme-modern .ng-face b{color:#FFFFFF;font:600 10px/1 'Fira Sans',system-ui,sans-serif}
 /* Globe depth: a soft darkening toward the rim and a gentle shadow beneath,
    sized to the globe's disc by NetworkGlobe at every zoom. */
@@ -1469,10 +1473,10 @@ html.theme-modern .nx-recenter{width:52px !important;height:52px !important;back
 /* ---- Globe page header (design 21): faces + count, then outlined chips ---- */
 html.theme-modern .nx-head{display:flex;align-items:center;gap:12px;margin:4px 0 16px;font-family:-apple-system,BlinkMacSystemFont,'Inter','Segoe UI',Roboto,sans-serif}
 html.theme-modern .nx-head-faces{display:flex;flex:none}
-html.theme-modern .nx-head-face{width:34px;height:34px;border-radius:50%;border:2px solid #FFFFFF;overflow:hidden;display:grid;place-items:center;background:#EDEDEA;box-sizing:border-box}
+html.theme-modern .nx-head-face{width:34px;height:34px;border-radius:50%;border:2px solid #FFFFFF;overflow:hidden;display:grid;place-items:center;background:#F2F2F2;box-sizing:border-box}
 html.theme-modern .nx-head-face + .nx-head-face{margin-left:-11px}
 html.theme-modern .nx-head-face img{width:100%;height:100%;object-fit:cover;display:block}
-html.theme-modern .nx-head-face b{font-size:11px;font-weight:600;color:#5F6B6E}
+html.theme-modern .nx-head-face b{font-size:11px;font-weight:600;color:#717171}
 html.theme-modern .nx-head-text{display:flex;flex-direction:column;min-width:0}
 html.theme-modern .nx-head-n{font-size:17px;font-weight:600;color:#222222;letter-spacing:-.01em;line-height:1.25}
 html.theme-modern .nx-head-sub{font-size:13px;color:#717171;line-height:1.3}
@@ -1514,8 +1518,8 @@ html.theme-modern .nx-sheet.is-filter .nx-grow:hover{background:#F7F7F7 !importa
 html.theme-modern .nx-sheet.is-filter .nx-grow b{font:600 16px/1.3 inherit;font-family:inherit;color:#222222;display:flex;align-items:center;gap:4px}
 html.theme-modern .nx-sheet.is-filter .nx-grow em{font-size:14px;color:#717171 !important;margin-top:2px}
 html.theme-modern .nx-sheet.is-filter .nx-grow > svg:last-child{color:#B0B0B0;flex:none}
-html.theme-modern .nx-sheet.is-filter .nx-grow .nx-face{background:#EDEDEA !important;color:#5F6B6E !important;box-shadow:none !important}
-html.theme-modern .nx-sheet.is-filter .nx-grow .nx-face b{color:#5F6B6E !important;font-size:15px}
+html.theme-modern .nx-sheet.is-filter .nx-grow .nx-face{background:#F2F2F2 !important;color:#717171 !important;box-shadow:none !important}
+html.theme-modern .nx-sheet.is-filter .nx-grow .nx-face b{color:#717171 !important;font-size:15px}
 /* The four chips always fit across the screen: no sideways scroll; each takes
    its share of the row, sized to its label. */
 html.theme-modern .nx-chips{overflow:visible;margin:0;padding:2px 0 4px;gap:6px;flex-wrap:nowrap}
@@ -1901,9 +1905,6 @@ html.theme-modern .tm-notif-page .tm-conn-yes,html.theme-modern .tm-notif-page .
 html.theme-modern .tm-notif-page .tm-conn-yes{background:#000000 !important;color:#FFFFFF !important}
 html.theme-modern .tm-notif-page .tm-conn-no{background:#F2F2F2 !important;color:#222222 !important}
 html.theme-modern .tm-notif-list .tm-ncaught,html.theme-modern .tm-notif-page .tm-nempty{color:#717171 !important}
-/* Lessons page (both rooms): initials avatars neutral, as in Messages,
-   instead of the green gradient (owner, 2026-12-07). */
-html.theme-modern .tm-tab-lessons .tm-initials,html.theme-modern .lr-modern .tm-initials{background:#F2F2F2 !important;color:#717171 !important;font-family:'Fira Sans',system-ui,-apple-system,sans-serif !important;font-weight:600 !important}
 /* Teacher's Lessons page: room enough at the bottom that the chat's message
    box clears the bottom tab bar (it sat ~7px under it). */
 html.theme-modern .tm-tab-lessons .lr-room{padding-bottom:calc(72px + env(safe-area-inset-bottom,0px)) !important}

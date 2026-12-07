@@ -210,8 +210,8 @@ button.mp-conn-count:disabled { cursor: default; }
 .mp-conn-req { display: flex; align-items: center; gap: 8px; }
 .mp-conn-req .nx-grow { flex: 1; min-width: 0; width: auto !important; margin-right: 0; }
 .mp-conn-req .mp-row-acts { flex: none; }
-html.theme-modern .mp .nx-face { background: #EDEDEA !important; color: #5F6B6E !important; }
-html.theme-modern .mp .nx-face b { color: #5F6B6E !important; }
+html.theme-modern .mp .nx-face { background: #F2F2F2 !important; color: #717171 !important; }
+html.theme-modern .mp .nx-face b { color: #717171 !important; }
 
 /* Likes: an outlined pill under the portrait. Not yet liked, the heart is
    white (outlined); liked, the heart is solid burgundy and so is the
