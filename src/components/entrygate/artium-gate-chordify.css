@@ -927,3 +927,18 @@ html.theme-modern .cgate .cg-student button.cg-btn.cg-btn.cg-btn.cg-btn.cg-btn--
 /* "Explore artium": the same drawn wordmark as the top bar (owner,
    2026-12-02), its letters' body matched to the heading's lowercase. */
 .cgate .cg-list h2 .cg-wm-inline{height:.76em !important;width:auto;display:inline-block !important;vertical-align:-.04em !important;margin-left:.04em}
+
+/* ==== Entry page in the new design (owner approved, 2026-12-07, option A:
+   "Our partners" stays dark). The root carries .cg-v2. ==== */
+/* 1. Welcome / Join: a black pill, like every main button now. */
+html.theme-modern .cgate.cg-v2 .cg-student button.cg-btn.cg-btn.cg-btn.cg-btn,
+html.theme-modern .cgate.cg-v2 .cg-student button.cg-btn.cg-btn.cg-btn.cg-btn:hover:not(:disabled){border-radius:999px !important;background:#000000 !important}
+/* 2. The name under the photo fan: the cards' Fira Sans 600, not the serif. */
+html.theme-modern .cgate.cg-v2 .cf .cf-card.is-on .cf-cap-row.cf-cap-row.cf-cap-row .cf-person.cf-person.cf-person{
+  font-family:'Fira Sans',system-ui,-apple-system,sans-serif !important;font-weight:600 !important;font-style:normal !important;
+  font-size:clamp(16px,4.8vw,20px) !important;letter-spacing:0 !important;text-shadow:none !important;color:#000000 !important}
+/* 3. Explore: black line icons on grey tiles; grey number labels. */
+html.theme-modern .cgate.cg-v2 .cg-list .cg-row-tile{background:#F2F2F2 !important;border:0 !important;box-shadow:none !important;color:#000000 !important}
+html.theme-modern .cgate.cg-v2 .cg-tag{background:#F2F2F2 !important;color:#717171 !important}
+/* 4. Why artium: black icons. */
+html.theme-modern .cgate.cg-v2 .cg-trust-tile{color:#000000 !important}
