@@ -13881,12 +13881,6 @@ function NetworkExplorer({ students, allCons, myId, myConservatoryId, onOpenStud
               </button>
             );
           })}
-          {learnerMode && (
-            <button type="button" className={`nx-chip${filters.teach ? " is-on" : ""}`} aria-pressed={filters.teach}
-              onClick={() => setFilters((f) => ({ ...f, teach: !f.teach }))}>
-              Open to teach
-            </button>
-          )}
         </div>
         {activeCount > 0 && (
           <div className="nx-active">
