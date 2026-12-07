@@ -6858,7 +6858,7 @@ function HirerSignup({ authUser, onBack, onDone }) {
           <button onClick={step === 0 ? (anythingFilled ? () => setConfirmLeave(true) : onBack) : () => setStep(step - 1)} className="artium-aw-round" aria-label="Back">
             <BackArrow size={20} />
           </button>
-          <GateLogo word={20} />
+          {MODERN ? <span className="artium-net-word" aria-label="Artium"><ArtiumWordmark className="awm awm--bar" title="" /></span> : <GateLogo word={20} />}
         </div>
         {MODERN ? (
           <StepDots step={step} total={HIRER_STEPS.length} title={HIRER_STEPS[step]} />

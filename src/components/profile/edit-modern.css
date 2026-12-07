@@ -162,3 +162,7 @@ html.theme-modern .su-edit .su-stepper--bar .su-step-title{position:absolute !im
   clip:rect(0 0 0 0) !important;clip-path:inset(50%) !important;white-space:nowrap !important;margin:0 !important;padding:0 !important;border:0 !important}
 /* Instrument tiles in black and white: no colour in the drawings. */
 html.theme-modern .su-edit .artium-inst img{filter:grayscale(1) contrast(1.05) !important}
+/* The hirer sign-up matches: no title under its step bar either (kept for
+   screen readers). */
+html.theme-modern .cc-su .su-stepper--bar .su-step-title{position:absolute !important;width:1px !important;height:1px !important;overflow:hidden !important;
+  clip:rect(0 0 0 0) !important;clip-path:inset(50%) !important;white-space:nowrap !important;margin:0 !important;padding:0 !important;border:0 !important}
