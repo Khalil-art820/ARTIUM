@@ -92,3 +92,7 @@
 .am-btn:active{background:#F7F7F7}
 .am-panel .am-logout{height:44px;border-radius:999px;background:#F2F2F2;color:#000000;font-weight:600}
 .am-panel .am-logout:active{background:#E8E8E8}
+/* The menu's app logo in the app icon's Ocean colours (owner's pick no. 15,
+   2026-12-07): ink blue bottom-left to cyan top-right, flat, white bars. */
+.am-panel .am-mark{background:linear-gradient(45deg,#1E3A8A 0%,#06B6D4 100%) !important;
+  box-shadow:0 2px 6px -2px rgba(30,58,138,.45) !important}
