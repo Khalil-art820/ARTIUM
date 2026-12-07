@@ -945,3 +945,6 @@ html.theme-modern .cgate.cg-v2 .cg-list .cg-row-tile{background:#FFFFFF !importa
 html.theme-modern .cgate.cg-v2 .cg-tag{background:#F2F2F2 !important;color:#717171 !important}
 /* 4. Why artium: black icons. */
 html.theme-modern .cgate.cg-v2 .cg-trust-tile{color:#000000 !important}
+/* Why artium: off-white tiles (owner, 2026-12-07), a touch warmer than white
+   so the difference shows; same outline as Explore. Explore stays white. */
+html.theme-modern .cgate.cg-v2 .cg-list.cg-trust-list .cg-row-tile{background:#F8F5EF !important}
