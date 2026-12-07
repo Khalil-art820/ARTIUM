@@ -5589,16 +5589,30 @@ export default function App() {
         <BottomTabs
           light
           items={
+            // A signed-in learner gets their own bar, as inside their app:
+            // no Promote, and Lessons once a teacher has accepted them.
+            !myProfile && learnerProfile ? [
+              { k: "home", label: "Home", Icon: IconHomeArch },
+              { k: "map", label: "Teachers", Icon: MODERN ? IconHalves : Map },
+              { k: "messages", label: "Messages", Icon: MODERN ? IconDirect : MessageCircle },
+              ...(Object.values(teachRequests || {}).some((st) => st === "accepted")
+                ? [{ k: "lesson", label: "Lessons", Icon: MODERN ? IconLessonsTab : BookOpen }]
+                : []),
+            ] :
             !myProfile ? STUDENT_TABS :
             isPianistUser
               ? [...STUDENT_TABS.slice(0, 5), { k: "concerts", label: "Concerts", Icon: MODERN ? IconStage : CalendarEventIcon, attention: pianistNeedsAttention }, STUDENT_TABS[5]]
               : STUDENT_TABS
           }
           active="home"
-          dimmed={!myProfile}
+          dimmed={!myProfile && !learnerProfile}
           modern={MODERN}
-          dots={tabDots}
-          onTab={(k) => { if (k === "home") return; setScreen("app"); setAppTabPersist(k); }}
+          dots={!myProfile && learnerProfile ? { lesson: !!tabAttention.lessons } : tabDots}
+          onTab={(k) => {
+            if (k === "home") return;
+            if (!myProfile && learnerProfile) { setLearnerStartTab(k); setScreen("learnerMap"); return; }
+            setScreen("app"); setAppTabPersist(k);
+          }}
         />
       )}
       {teacherNotice && (
