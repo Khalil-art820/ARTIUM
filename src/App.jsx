@@ -16799,7 +16799,7 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
                   ? <p className="mp-quiet" style={{ marginTop: 8 }}>Not taking paid bookings yet</p> : null,
                 after: status === "accepted" ? (
                   <section className="mp-sec">
-                    <p className="mp-text"><Check size={14} strokeWidth={2.4} style={{ display: "inline-block", verticalAlign: "-2px", marginRight: 6, color: "#800020" }} />{firstName} accepted — open <button type="button" className="mp-inline" onClick={() => setAppTab("lesson")}>Lesson Room</button> to get started.</p>
+                    <p className="mp-text"><Check size={14} strokeWidth={2.4} style={{ display: "inline-block", verticalAlign: "-2px", marginRight: 6, color: "#800020" }} />{firstName} accepted — open <button type="button" className="mp-inline" onClick={() => { const id = selected.id; setSelectedId(null); setLearnerRoomView("teachers"); setActiveLessonTeacherId(id); setAppTab("lesson"); }}>Lesson Room</button> to get started.</p>
                   </section>
                 ) : status === "pending" ? (
                   <section className="mp-sec">
@@ -16893,7 +16893,7 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
             {status === "accepted" && (
               <div className="mt-6 rounded-xl p-4 text-sm" style={{ background: C.inkSoft, border: `1px solid ${C.inkLine}`, color: C.ivoryDim, display: "flex", alignItems: "center", gap: 8 }}>
                 <Check size={13} color={C.brass} />
-                <span>{selected.name.split(" ")[0]} accepted — open <button onClick={() => setAppTab("lesson")} style={{ background: "none", border: "none", padding: 0, color: C.brassLabel, fontWeight: 600, cursor: "pointer", fontSize: "inherit" }}>Lesson Room</button> to get started.</span>
+                <span>{selected.name.split(" ")[0]} accepted — open <button onClick={() => { const id = selected.id; setSelectedId(null); setLearnerRoomView("teachers"); setActiveLessonTeacherId(id); setAppTab("lesson"); }} style={{ background: "none", border: "none", padding: 0, color: C.brassLabel, fontWeight: 600, cursor: "pointer", fontSize: "inherit" }}>Lesson Room</button> to get started.</span>
               </div>
             )}
             {status === "pending" && (
