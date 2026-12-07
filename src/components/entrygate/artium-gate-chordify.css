@@ -761,13 +761,13 @@
 .cgate .cf-card:not(.is-on) .cf-cap-row:not(.is-solo)::before{width:11px}
 /* Entry gate accent in old rose: the +N, the radio and the bell,
    the "Connect." word and the join button (white text and icons). */
-html.theme-modern .cgate .tm-hm-n,.cgate .tm-hm-n{background:#A8505F !important;color:#FFFFFF}
-html.theme-modern .cgate .cg-actions button.cg-round.cg-round,html.theme-modern .cgate .cg-actions .artium-net-puck.artium-net-puck,html.theme-modern .cgate .cg-actions .artium-net-puck.artium-net-puck:not(.tm-back-plain){background:#A8505F !important;background-image:none !important;color:#FFFFFF !important;
+html.theme-modern .cgate .tm-hm-n,.cgate .tm-hm-n{background:#1375AD !important;color:#FFFFFF}
+html.theme-modern .cgate .cg-actions button.cg-round.cg-round,html.theme-modern .cgate .cg-actions .artium-net-puck.artium-net-puck,html.theme-modern .cgate .cg-actions .artium-net-puck.artium-net-puck:not(.tm-back-plain){background:#1375AD !important;background-image:none !important;color:#FFFFFF !important;
   box-shadow:0 2px 6px -2px rgba(110,40,55,.4) !important;border-color:transparent !important}
-.cgate .cg-hero h1 .cg-accent{color:#A8505F !important}
-.cgate .cg-btn{background:#A8505F !important;background-image:none !important;color:#FFFFFF !important}
-.cgate .cg-btn:hover:not(:disabled){background:#924351 !important}
-html.theme-modern .cgate .cg-hero h1 .cg-accent{background:none !important;-webkit-text-fill-color:#A8505F !important;color:#A8505F !important}
+.cgate .cg-hero h1 .cg-accent{color:#1375AD !important}
+.cgate .cg-btn{background:#1375AD !important;background-image:none !important;color:#FFFFFF !important}
+.cgate .cg-btn:hover:not(:disabled){background:#0F5F8C !important}
+html.theme-modern .cgate .cg-hero h1 .cg-accent{background:none !important;-webkit-text-fill-color:#1375AD !important;color:#1375AD !important}
 /* The card fan sits straight on the page: no purple panel behind it. */
 html.theme-modern .cgate .cg-illo.cg-illo-fan,.cgate .cg-illo.cg-illo-fan{background:none !important;box-shadow:none !important;border:0 !important}
 /* Card dots: the current one black, the others light grey. */
@@ -776,8 +776,8 @@ html.theme-modern .cgate .cg-deck-dots i.is-on,.cgate .cg-deck-dots i.is-on{back
 /* Cards: no drop shadows and no gold rim; just the photos. */
 html.theme-modern .cgate .cf-card,.cgate .cf-card,html.theme-modern .cgate .cf-card.is-on,.cgate .cf-card.is-on{box-shadow:none !important;border:0 !important;outline:0 !important}
 /* Get-the-app buttons in the join button's old rose. */
-html.theme-modern .cgate .cg-app-btn,.cgate .cg-app-btn{background:#A8505F !important;background-image:none !important;color:#FFFFFF !important;border-color:transparent !important}
-html.theme-modern .cgate .cg-app-btn:hover,.cgate .cg-app-btn:hover{background:#924351 !important}
+html.theme-modern .cgate .cg-app-btn,.cgate .cg-app-btn{background:#1375AD !important;background-image:none !important;color:#FFFFFF !important;border-color:transparent !important}
+html.theme-modern .cgate .cg-app-btn:hover,.cgate .cg-app-btn:hover{background:#0F5F8C !important}
 /* The whole entry gate on plain white; the partners card a softer black. */
 html.theme-modern .cgate,.cgate{background:#FFFFFF !important}
 html.theme-modern .cgate .cg-card.cg-partners,.cgate .cg-card.cg-partners{background:#3A3A3E !important}
@@ -791,7 +791,7 @@ html.theme-modern .cgate .cg-card.cg-partners,.cgate .cg-card.cg-partners{margin
 html.theme-modern .cgate .cg-card.cg-partners,.cgate .cg-card.cg-partners{padding-left:10px !important;padding-right:10px !important}
 .cgate .cg-partners .cg-partner-row{justify-content:space-evenly !important;gap:0 !important}
 /* The partner logo's ring in old rose. */
-html.theme-modern .cgate .cg-partner-row img,.cgate .cg-partner-row img{outline-color:#A8505F !important}
+html.theme-modern .cgate .cg-partner-row img,.cgate .cg-partner-row img{outline-color:#1375AD !important}
 /* Why Artium rows: Explore's look, not tappable, icons in the teal. */
 .cgate .cg-row.cg-row-static{cursor:default}
 .cgate .cg-row.cg-row-static:hover{background:none}
@@ -802,22 +802,22 @@ html.theme-modern .cgate .tm-hm-n.tm-hm-n,
 html.theme-modern .cgate .cg-actions button.cg-round.cg-round.cg-round,
 html.theme-modern .cgate .cg-actions .artium-net-puck.artium-net-puck.artium-net-puck,
 html.theme-modern .cgate .cg-actions .artium-net-puck.artium-net-puck.artium-net-puck:not(.tm-back-plain){
-  background:linear-gradient(165deg,#D58A97 0%,#B45E6D 42%,#A8505F 60%,#8A3B49 100%) !important;
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.55),inset 0 -2px 4px rgba(70,15,30,.28),0 2px 6px -2px rgba(110,40,55,.45) !important}
+  background:linear-gradient(45deg,#1E3A8A 0%,#1375AD 50%,#06B6D4 100%) !important;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.55),inset 0 -2px 4px rgba(10,40,90,.28),0 2px 6px -2px rgba(19,117,173,.45) !important}
 /* The join / welcome button and the word "Connect." in glossy old rose. */
 html.theme-modern .cgate button.cg-btn.cg-btn,html.theme-modern .cgate button.cg-btn.cg-btn:hover:not(:disabled){
-  background:linear-gradient(170deg,#D58A97 0%,#B45E6D 40%,#A8505F 60%,#8A3B49 100%) !important;
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.5),inset 0 -3px 6px rgba(70,15,30,.25),0 3px 10px -4px rgba(110,40,55,.5) !important}
+  background:linear-gradient(45deg,#1E3A8A 0%,#1375AD 50%,#06B6D4 100%) !important;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.5),inset 0 -3px 6px rgba(10,40,90,.25),0 3px 10px -4px rgba(19,117,173,.5) !important}
 html.theme-modern .cgate .cg-hero h1 span.cg-accent.cg-accent{
-  background:linear-gradient(170deg,#D58A97 0%,#B45E6D 38%,#A8505F 58%,#7E3341 100%) !important;
-  -webkit-background-clip:text !important;background-clip:text !important;-webkit-text-fill-color:transparent !important;color:#A8505F !important}
+  background:linear-gradient(45deg,#1E3A8A 0%,#1375AD 50%,#06B6D4 100%) !important;
+  -webkit-background-clip:text !important;background-clip:text !important;-webkit-text-fill-color:transparent !important;color:#1375AD !important}
 /* The wordmark a little closer to the menu lines. */
 html.theme-modern .cgate .cg-head .cg-brand,.cgate .cg-head .cg-brand{gap:4px !important}
 /* The join / welcome button in the Lyon Airport app icon's colours: magenta
    bottom-left to indigo top-right; its text a little bigger. */
 html.theme-modern .cgate button.cg-btn.cg-btn.cg-btn,html.theme-modern .cgate button.cg-btn.cg-btn.cg-btn:hover:not(:disabled){
-  background:linear-gradient(45deg,#AD2868 0%,#8E2E70 25%,#6C3578 50%,#4B3C7F 75%,#2B4385 100%) !important;
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 3px 10px -4px rgba(60,30,100,.55) !important}
+  background:linear-gradient(45deg,#1E3A8A 0%,#1375AD 50%,#06B6D4 100%) !important;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 3px 10px -4px rgba(19,117,173,.5) !important}
 /* "Join as a Conservatory Student or Graduate" as big as still fits on one
    line; the short "Welcome back, {name}" clearly bigger. */
 html.theme-modern .cgate .cg-student button.cg-btn.cg-btn.cg-btn{font-size:clamp(14.5px,4.3vw,19.5px);padding-left:10px;padding-right:10px}
@@ -828,8 +828,8 @@ html.theme-modern .cgate .cg-student button.cg-btn.cg-btn.cg-btn.cg-btn--welcome
 html.theme-modern .cgate .cf-cap.cf-cap-row,html.theme-modern .cgate .cf-card.is-on .cf-cap.cf-cap-row,html.theme-modern .cgate .cf-card:not(.is-on) .cf-cap.cf-cap-row{
   border-radius:0 !important;background:#000000 !important;-webkit-backdrop-filter:none !important;backdrop-filter:none !important;box-shadow:none !important}
 html.theme-modern .cgate .cg-hero h1 span.cg-accent.cg-accent.cg-accent{
-  background:linear-gradient(45deg,#AD2868 0%,#8E2E70 30%,#6C3578 55%,#4B3C7F 78%,#2B4385 100%) !important;
-  -webkit-background-clip:text !important;background-clip:text !important;-webkit-text-fill-color:transparent !important;color:#6C3578 !important}
+  background:linear-gradient(45deg,#1E3A8A 0%,#1375AD 50%,#06B6D4 100%) !important;
+  -webkit-background-clip:text !important;background-clip:text !important;-webkit-text-fill-color:transparent !important;color:#1375AD !important}
 /* "Discover. Connect. Elevate." a little smaller (90%), owner 2026-11-16. */
 html.theme-modern .cgate .cg-hero h1{font-size:clamp(27px,8.1vw,41px)}
 /* Get the Android / iPhone app: solid black (owner, 2026-11-16). */

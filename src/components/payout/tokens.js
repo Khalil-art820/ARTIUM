@@ -1,15 +1,15 @@
 // Visual tokens for the payment account flow. The layout, sizes, radii and
 // greys follow Meta's "Set up payout account" screens; the colours that were
-// Meta blue are Artium's indigo/magenta brand (the .aw-g gradient in
-// theme-modern.css and the app icon, #6C3578). Change the look here only.
+// Meta blue are Artium's Ocean brand (the app icon: ink blue #1E3A8A to
+// cyan #06B6D4, middle #1375AD). Change the look here only.
 export const PO = {
   // Brand: primary button, active progress segments, selected controls.
-  primary: "#6C3578",
-  primaryPressed: "#582A62",
-  grad: "linear-gradient(45deg, #AD2868 0%, #6C3578 50%, #2B4385 100%)",   // hero circle
+  primary: "#1375AD",
+  primaryPressed: "#0F5F8C",
+  grad: "linear-gradient(45deg, #1E3A8A 0%, #1375AD 50%, #06B6D4 100%)",   // hero circle
   // Focus ring, focused label and links.
-  link: "#2B4385",
-  tint: "#EFE7F3",            // badge fill (was Meta's light blue)
+  link: "#1E3A8A",
+  tint: "#E3F2F9",            // badge fill (was Meta's light blue)
   // Meta's greys, unchanged.
   text: "#080809",
   textSecondary: "#65686C",

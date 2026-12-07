@@ -1410,8 +1410,8 @@ html.theme-modern .artium-aw-tabs.artium-aw-tabs--modern button:not([data-on="1"
    and bell in glossy old rose, as on the entry gate. */
 html.theme-modern .artium-net-bar .artium-net-puck.artium-net-puck:not(.tm-back-plain),
 html.theme-modern .artium-net-bar .tm-hm-n.tm-hm-n{
-  background:linear-gradient(165deg,#D58A97 0%,#B45E6D 42%,#A8505F 60%,#8A3B49 100%) !important;color:#FFFFFF !important;border-color:transparent !important;
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.55),inset 0 -2px 4px rgba(70,15,30,.28),0 2px 6px -2px rgba(110,40,55,.45) !important}
+  background:linear-gradient(45deg,#1E3A8A 0%,#1375AD 50%,#06B6D4 100%) !important;color:#FFFFFF !important;border-color:transparent !important;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.55),inset 0 -2px 4px rgba(10,40,90,.28),0 2px 6px -2px rgba(19,117,173,.45) !important}
 /* The globe dimmed 15% (85%). */
 html.theme-modern .ng-wrap canvas{opacity:.85}
 /* Globe: a group bubble's place name under its faces. */
@@ -1426,10 +1426,10 @@ html.theme-modern .ng-more{min-width:23px;height:19px;padding:0 5px;font-size:10
 html.theme-modern .ng-more{background:rgba(10,30,28,.72) !important;color:#FFFFFF !important;font:600 10.5px/1.4 'Fira Sans',system-ui,sans-serif !important;
   height:auto !important;min-width:0 !important;padding:1px 7px !important;border:0 !important;box-shadow:none !important}
 /* Admin demo globe tag. */
-html.theme-modern .nx-demo-tag{position:absolute;top:6px;left:50%;transform:translateX(-50%);z-index:3;padding:3px 10px;border-radius:999px;background:#A8505F;color:#FFFFFF;font:600 11px/1.4 'Fira Sans',system-ui,sans-serif;white-space:nowrap;pointer-events:none}
+html.theme-modern .nx-demo-tag{position:absolute;top:6px;left:50%;transform:translateX(-50%);z-index:3;padding:3px 10px;border-radius:999px;background:#1375AD;color:#FFFFFF;font:600 11px/1.4 'Fira Sans',system-ui,sans-serif;white-space:nowrap;pointer-events:none}
 /* The admin's demo switch: outlined when off, filled old rose when on. */
-html.theme-modern button.nx-demo-tag{pointer-events:auto;cursor:pointer;border:1px solid #A8505F;background:#FFFFFF;color:#A8505F;top:4px}
-html.theme-modern button.nx-demo-tag.is-on{background:#A8505F;color:#FFFFFF}
+html.theme-modern button.nx-demo-tag{pointer-events:auto;cursor:pointer;border:1px solid #1375AD;background:#FFFFFF;color:#1375AD;top:4px}
+html.theme-modern button.nx-demo-tag.is-on{background:#1375AD;color:#FFFFFF}
 /* A city name standing alone at the centre of a ring of faces. */
 html.theme-modern .ng-place.ng-place-solo{margin:0;pointer-events:none}
 /* Globe markers never catch a touch: swipes reach the globe, taps are
@@ -1615,7 +1615,7 @@ html.theme-modern .artium-net-puck.tm-back-plain{display:flex !important;align-i
 html.theme-modern .artium-net-puck.tm-back-plain svg.back-arrow{width:24px;height:17.26px;stroke-width:2.17;margin:0}
 
 /* Suggestions for you: the one-line reason under the school, in old rose. */
-html.theme-modern .pk .mc-why{display:block;max-width:100%;margin-top:3px;font-size:12px;font-weight:500;line-height:1.3;color:#A8505F;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;text-align:center}
+html.theme-modern .pk .mc-why{display:block;max-width:100%;margin-top:3px;font-size:12px;font-weight:500;line-height:1.3;color:#1375AD;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;text-align:center}
 /* Demo: a hint over the globe to rotate it sideways first (goes once they
    touch the globe), and a note under the switch. */
 html.theme-modern .nx-spin-hint{position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:4;display:inline-flex;align-items:center;gap:6px;
@@ -1702,8 +1702,8 @@ html.theme-modern .artium-net-bar > .am-burger:first-child + .artium-net-word,
 html.theme-modern .artium-lp-bar > .am-burger:first-child + .artium-lp-word{margin-left:-5px}
 /* Top-bar ARTIUM wordmark: the I, U and M in the app icon's
    magenta-to-indigo gradient (owner, 2026-11-16). */
-html.theme-modern .aw-g{background:linear-gradient(45deg,#AD2868 0%,#6C3578 50%,#2B4385 100%);-webkit-background-clip:text;background-clip:text;
-  -webkit-text-fill-color:transparent;color:#6C3578}
+html.theme-modern .aw-g{background:linear-gradient(45deg,#1E3A8A 0%,#1375AD 50%,#06B6D4 100%);-webkit-background-clip:text;background-clip:text;
+  -webkit-text-fill-color:transparent;color:#1375AD}
 
 /* ---- Learner home ("Find a teacher"), drawn like the musicians' Network page ----
    Learner mode only (.nx--learner). Head row, chips, globe and the white page
