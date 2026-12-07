@@ -13788,18 +13788,13 @@ function NetworkExplorer({ students, allCons, myId, myConservatoryId, onOpenStud
   }
   const guard = (fn) => () => { if (isGuest) { onGuestClick && onGuestClick(); return; } fn(); };
 
-  // The learner's Find a teacher page leads with where: City, Conservatory,
-  // then Instrument and Level. The musicians' Network keeps its order.
-  const FILTERS = learnerMode ? [
+  // Where first: City, Conservatory, then Instrument and Level (both the
+  // learner's Find a teacher and the musicians' Network).
+  const FILTERS = [
     { key: "countries", label: "City" },
     { key: "cons", label: "Conservatory" },
     { key: "instruments", label: "Instrument" },
     { key: "levels", label: "Level" },
-  ] : [
-    { key: "instruments", label: "Instrument" },
-    { key: "countries", label: "City" },
-    { key: "levels", label: "Level" },
-    { key: "cons", label: "Conservatory" },
   ];
   // Clean line marks, white on each card's own colour (see .nx-fbadge--*).
   const FILTER_ICON = {
