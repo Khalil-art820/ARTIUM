@@ -17216,7 +17216,8 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
           // or likes: a learner has none. Same handlers as the classic block below.
           const prevTab = learnerPrevTab.current;
           const goBack = () => { const t = learnerPrevTab.current; learnerPrevTab.current = null; setAppTab(t); };
-          const saveDisabled = !editName.trim() || !locF.ok;
+          // City is required, as in the sign-up (owner, 2026-12-07).
+          const saveDisabled = !editName.trim() || !locF.ok || locF.city.trim().length < 2;
           return (
             <div className="mp">
               <div className="mp-inner">
@@ -17268,12 +17269,12 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
                     </div>
                     <label className="mp-label">FULL NAME</label>
                     <input value={editName} onChange={(e) => { setEditName(e.target.value); setSaved(false); }} className="mp-input" placeholder="Your name" />
-                    <label className="mp-label">CITY</label>
-                    <input value={locF.city} onChange={(e) => { locF.setCity(e.target.value); setSaved(false); }} className="mp-input" placeholder="City" />
                     <div onChange={() => setSaved(false)}>
                       <label className="mp-label">COUNTRY</label>
                       <CountrySelect f={locF} noEmpty={!!learner?.countryCode} style={{}} />
                     </div>
+                    <label className="mp-label">CITY<span aria-hidden="true" style={{ color: "#B3261E", marginLeft: 3 }}>*</span></label>
+                    <input value={locF.city} onChange={(e) => { locF.setCity(e.target.value); setSaved(false); }} className="mp-input" placeholder="City" required aria-required="true" />
                     {saveError && <p className="mp-cover-err" style={{ margin: "12px 0 0" }}>{saveError}</p>}
                     <div className="mp-actions" style={{ padding: "18px 0 0" }}>
                       <button type="button" className="mp-btn is-solid" disabled={saveDisabled} style={{ opacity: saveDisabled ? 0.5 : 1 }}
@@ -17385,9 +17386,9 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
                 )}
                 {saveError && <p style={{ margin: 0, fontSize: 13, color: C.burgundy }}>{saveError}</p>}
                 <div style={{ display: "flex", gap: 8 }}>
-                  <button onClick={async () => { if (await saveProfile()) setEditingProfile(false); }} disabled={!editName.trim() || !locF.ok}
+                  <button onClick={async () => { if (await saveProfile()) setEditingProfile(false); }} disabled={!editName.trim() || !locF.ok || locF.city.trim().length < 2}
                     className="rounded-xl py-3 px-6 text-sm font-semibold"
-                    style={{ background: C.brass, color: C.inkText, opacity: !editName.trim() || !locF.ok ? 0.5 : 1 }}>
+                    style={{ background: C.brass, color: C.inkText, opacity: !editName.trim() || !locF.ok || locF.city.trim().length < 2 ? 0.5 : 1 }}>
                     {saved ? "Saved ✓" : "Save changes"}
                   </button>
                   <button onClick={() => setEditingProfile(false)}
