@@ -1,0 +1,74 @@
+/* Admin (AdminScreen and every admin section) in the new design. All rules under html.theme-modern. */
+
+/* Page: white edge to edge while the admin tab is shown (shell class tm-tab-admin) */
+html.theme-modern .artium-has-tabs.tm-tab-admin{background:#FFFFFF !important}
+html.theme-modern:has(.tm-tab-admin),html.theme-modern:has(.tm-tab-admin) #root > div{background:#FFFFFF !important}
+html.theme-modern .adm{background:#FFFFFF !important;color:#222222}
+
+/* Header: left aligned */
+html.theme-modern .adm .adm-head{text-align:left !important}
+html.theme-modern .adm .adm-head h2{font-family:'Fira Sans',system-ui,sans-serif !important;font-weight:600 !important;color:#000000 !important;letter-spacing:-0.01em}
+html.theme-modern .adm svg[stroke="#0A6E6E"],html.theme-modern .adm svg[stroke="#086868"]{stroke:#000000 !important}
+html.theme-modern .adm .adm-head p{color:#717171 !important}
+html.theme-modern .adm .adm-online{background:#F2F2F2 !important;border:none !important;color:#717171 !important}
+html.theme-modern .adm .adm-online span[style*="font-weight: 600"]{color:#222222 !important}
+
+/* Section nav: outlined pills, active solid black */
+html.theme-modern .adm .adm-nav{justify-content:flex-start !important}
+html.theme-modern .adm .adm-nav button{background:#FFFFFF !important;color:#222222 !important;border:1px solid #DDDDDD !important;border-radius:999px !important;font-weight:600 !important;padding:8px 16px !important}
+html.theme-modern .adm .adm-nav button[style*="background: rgb(8, 104, 104)"]{background:#000000 !important;border-color:#000000 !important;color:#FFFFFF !important}
+
+/* Cards, nested surfaces, hairlines */
+html.theme-modern .adm [style*="rgb(232, 226, 220)"]{border-color:#EBEBEB !important}
+html.theme-modern .adm [style*="background: rgb(247, 244, 242)"]{background:#FAFAFA !important}
+html.theme-modern .adm [style*="background: rgba(110, 100, 90"]{background:#F7F7F7 !important}
+html.theme-modern .adm span[style*="background: rgba(110, 100, 90, 0.066)"],html.theme-modern .adm span[style*="background: rgba(110, 100, 90, 0.0385)"]{background:#F2F2F2 !important;border-radius:999px !important}
+html.theme-modern .adm [style*="background: rgba(8, 104, 104"]{background:#F2F2F2 !important}
+html.theme-modern .adm [style*="rgba(8, 104, 104"]{border-color:#DDDDDD !important}
+html.theme-modern .adm [style*="background: rgb(239, 230, 214)"]{background:#F2F2F2 !important}
+
+/* Text: no teal, greys per the new language */
+html.theme-modern .adm [style*="color: rgb(10, 110, 110)"]{color:#717171 !important}
+html.theme-modern .adm [style*="color: rgb(8, 104, 104)"]{color:#222222 !important}
+html.theme-modern .adm button[style*="color: rgb(10, 110, 110)"]{color:#222222 !important}
+html.theme-modern .adm [style*="color: rgb(107, 107, 107)"]{color:#717171 !important}
+
+/* Buttons: primary = black pill */
+html.theme-modern .adm button[style*="background: rgb(8, 104, 104)"],
+html.theme-modern .adm button[style*="border: 2px solid rgb(8, 104, 104)"],
+html.theme-modern .adm button[style*="background: rgb(46, 170, 110)"][style*="padding: 10px 0"]{background:#000000 !important;border:1px solid #000000 !important;color:#FFFFFF !important;border-radius:999px !important}
+/* Status toggles keep their meaningful colours (green accepted / red declined), pill-shaped */
+html.theme-modern .adm button[style*="background: rgb(46, 170, 110)"][style*="padding: 6px 12px"],
+html.theme-modern .adm button[style*="background: rgb(179, 38, 30)"][style*="padding: 6px 12px"]{border-radius:999px !important}
+/* Secondary / inactive filter pills: white with #DDDDDD border */
+html.theme-modern .adm button[style*="border: 1px solid rgb(232, 226, 220)"]{border-color:#DDDDDD !important;border-radius:999px !important;background-color:#FFFFFF}
+/* Destructive: red text on white (borders already red-tinted) */
+html.theme-modern .adm button[style*="rgba(179, 38, 30, 0.35)"]{background:#FFFFFF !important;border-color:#E3B5B1 !important;color:#B3261E !important;border-radius:999px !important}
+html.theme-modern .adm button[style*="rgb(179, 38, 30)"][style*="border: 1px solid rgb(179, 38, 30)"]{background:#FFFFFF !important;border-radius:999px !important}
+html.theme-modern .adm button[disabled]{opacity:.55}
+
+/* Inputs, selects, textareas, date pickers */
+html.theme-modern .adm input:not([type="checkbox"]):not([type="radio"]),html.theme-modern .adm select,html.theme-modern .adm textarea{background:#FFFFFF !important;border:1px solid #DDDDDD !important;border-radius:10px !important;color:#222222 !important;outline:none}
+html.theme-modern .adm input:not([type="checkbox"]):not([type="radio"]):focus,html.theme-modern .adm select:focus,html.theme-modern .adm textarea:focus{border-color:#222222 !important;box-shadow:none !important}
+html.theme-modern .adm input[type="checkbox"],html.theme-modern .adm input[type="radio"]{accent-color:#000000}
+html.theme-modern .adm a{color:#222222}
+
+/* Tables, if any */
+html.theme-modern .adm table{border-collapse:collapse}
+html.theme-modern .adm th{color:#717171;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;border-bottom:1px solid #EDEDED}
+html.theme-modern .adm td{border-bottom:1px solid #EDEDED}
+/* Active filter pills drawn with a 1px teal border (Payments, Countries,
+   Teachers & payouts): solid black like the section nav. */
+html.theme-modern .adm button[style*="border: 1px solid rgb(10, 110, 110)"],
+html.theme-modern .adm button[style*="border: 1px solid rgb(8, 104, 104)"]{background:#000000 !important;color:#FFFFFF !important;border-color:#000000 !important}
+/* Conservatory list (embedded list screen): grey count badges, neutral tiles,
+   and one border on the search field (its wrapper already draws it). */
+html.theme-modern .adm .artium-aw-badge{background:#F2F2F2 !important}
+html.theme-modern .adm .artium-aw-badge *{color:#222222 !important}
+html.theme-modern .adm .artium-aw-mono{background:#F2F2F2 !important}
+html.theme-modern .adm .artium-aw-field input{border:0 !important;box-shadow:none !important;background:transparent !important}
+html.theme-modern .adm .artium-aw-row .artium-aw-mono,html.theme-modern .adm .artium-aw-row > svg{color:#222222 !important}
+/* (the generic input rule above is more specific; match it so the search
+   field keeps a single outline, drawn by its wrapper) */
+html.theme-modern .adm .artium-aw-field input:not([type="checkbox"]):not([type="radio"]){border:0 !important;box-shadow:none !important;background:transparent !important}
+html.theme-modern .adm .artium-aw-field{border-color:#DDDDDD !important;background:#FFFFFF !important}

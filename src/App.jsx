@@ -76,6 +76,7 @@ import "./theme-modern.css";
 import "./components/profile/musician-profile.css";
 import "./components/promote/promote-modern.css";
 import "./components/concerts/concerts-modern.css";
+import "./components/admin/admin-modern.css";
 import ArtiumWord from "./components/ArtiumWord";
 import BackArrow from "./components/BackArrow";
 import ArtiumMenu, { readLang } from "./components/ArtiumMenu.jsx";
@@ -5862,7 +5863,7 @@ export default function App() {
               and a tab everybody sees for a room almost nobody can open is
               worse than a strip the two of them learn. */}
           {myProfile && !selectedStudentId && isAdmin && (
-            <div className="flex" style={{ borderBottom: MODERN ? "none" : `1px solid ${C.inkLine}`, background: MODERN ? "#054F4F" : warm("0.05") }}>
+            <div className="flex" style={{ borderBottom: MODERN ? "none" : `1px solid ${C.inkLine}`, background: MODERN ? "#111111" : warm("0.05") }}>
               {[
                 { key: "admin", label: "Admin", Icon: ShieldCheck },
               ].map(({ key, label, Icon }) => (
@@ -19027,13 +19028,13 @@ function AdminScreen({ authUser, onlineCount, listProps }) {
     if (error) { window.alert("Could not delete: " + error.message); return; }
     setRows((prev) => prev.filter((r) => !(r.kind === "free_weekly" && r.slot_date === slotDate)));
   }
-  const card = { ...PANEL, padding: "16px 16px" };
+  const card = MODERN ? { ...PANEL, borderRadius: 14, border: "1px solid #EBEBEB", padding: "16px 16px" } : { ...PANEL, padding: "16px 16px" };
   const STATUS_COLOR = { approved: OK_C, rejected: C.burgundy, pending: MODERN ? AMBER_D : C.brassLabel };
 
   return (
-    <div style={{ padding: "20px 16px 120px", background: C.ink, minHeight: "100%", fontFamily: FONT_BODY }}>
+    <div className="adm" style={{ padding: "20px 16px 120px", background: C.ink, minHeight: "100%", fontFamily: FONT_BODY }}>
       <div style={{ maxWidth: 560, margin: "0 auto", display: "flex", flexDirection: "column", gap: 14 }}>
-        <div style={{ textAlign: "center" }}>
+        <div className="adm-head" style={{ textAlign: "center" }}>
           <div style={{ display: "inline-flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
             <ShieldCheck size={20} color={C.brassLabel} />
             <h2 style={{ fontFamily: FONT_DISPLAY, fontSize: 24, fontWeight: 700, color: C.ivory, margin: 0 }}>Admin</h2>
@@ -19044,7 +19045,7 @@ function AdminScreen({ authUser, onlineCount, listProps }) {
               a visitor needs on the way in — so it lives here and nowhere
               else. The green dot is the same mark it always carried. */}
           {onlineCount != null && (
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 6, marginTop: 10, padding: "5px 12px", borderRadius: 999, background: warm("0.06"), border: `1px solid ${C.inkLine}`, fontSize: 12, color: C.ivoryDim }}>
+            <span className="adm-online" style={{ display: "inline-flex", alignItems: "center", gap: 6, marginTop: 10, padding: "5px 12px", borderRadius: 999, background: warm("0.06"), border: `1px solid ${C.inkLine}`, fontSize: 12, color: C.ivoryDim }}>
               <span style={{ width: 7, height: 7, borderRadius: "50%", background: OK_C, display: "inline-block", flexShrink: 0 }} />
               <span style={{ color: C.ivory, fontWeight: 600 }}>{onlineCount}</span> online now
             </span>
@@ -19052,7 +19053,7 @@ function AdminScreen({ authUser, onlineCount, listProps }) {
         </div>
 
         {/* Section toggle */}
-        <div style={MODERN ? { display: "flex", flexWrap: "wrap", gap: 8, justifyContent: "center" } : { display: "flex", gap: 8, justifyContent: "center" }}>
+        <div className="adm-nav" style={MODERN ? { display: "flex", flexWrap: "wrap", gap: 8, justifyContent: "center" } : { display: "flex", gap: 8, justifyContent: "center" }}>
           {[{ v: "verifications", t: "Student verifications" }, { v: "conservatories", t: "Conservatories" }, { v: "conslist", t: "Conservatory list" }, { v: "tracks", t: "Recordings" }, { v: "promotions", t: "Promotions" }, { v: "partners", t: "Partnerships" }, { v: "composers", t: "Composers & pieces" }, { v: "countries", t: "Countries" }, { v: "commission", t: "Commission" }, { v: "payouts", t: "Teachers & payouts" }, { v: "payments", t: "Payments" }, { v: "tax", t: "Tax & DAC7" }, { v: "audit", t: "Audit log" }].map(({ v, t }) => (
             <button key={v} onClick={() => setSection(v)}
               style={{ padding: "9px 18px", borderRadius: MODERN ? 10 : 999, fontSize: 13, fontWeight: 700, cursor: "pointer", background: section === v ? BRASS_GRAD : (MODERN ? "#FFFFFF" : warm("0.07")), color: section === v ? C.brassText : C.ivoryDim, border: section === v ? "none" : `1px solid ${C.inkLine}` }}>{t}</button>
