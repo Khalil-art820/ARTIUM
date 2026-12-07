@@ -13979,7 +13979,7 @@ function NetworkExplorer({ students, allCons, myId, myConservatoryId, onOpenStud
             return (
               <button key={m.id} type="button" role="listitem" ref={(el) => { cardRefs.current[m.id] = el; }}
                 className={`mc mc--teacher${m.id === selectedId ? " is-on" : ""}`} onClick={() => selectFromCarousel(m)}
-                aria-label={`${m.name}${m.instrumentLabel ? `, ${m.instrumentLabel}` : ""}${m.city ? `, ${m.city}` : ""}`}>
+                aria-label={`${m.name}${m.instrumentLabel ? `, ${m.instrumentLabel}` : ""}${m.placeName ? `, ${m.placeName}` : ""}`}>
                 <span className="mc-open">
                   <span className="mc-photo" aria-hidden="true">
                     {m.photoUrl ? <img src={m.photoUrl} alt="" loading="lazy" /> : <b className="tm-initials">{initials(m.name || "?")}</b>}
@@ -13987,7 +13987,7 @@ function NetworkExplorer({ students, allCons, myId, myConservatoryId, onOpenStud
                   <span className="mc-main">
                     <span className="mc-name"><span data-no-translate="">{m.name}{m.id === myId ? " (you)" : ""}</span>{m.verified && <NxVerified size={18} />}</span>
                     {m.year && <span className="mc-school" data-no-translate="">{m.year}</span>}
-                    {(m.city || m.country) && <span className="mc-school">{[m.city, m.country].filter(Boolean).join(", ")}</span>}
+                    {(m.placeName || m.placeCountry) && <span className="mc-school">{[m.placeName, m.placeCountry].filter(Boolean).join(", ")}</span>}
                     {inst && (
                       <span className="mc-tags">
                         <span className="mc-tag">{/piano/i.test(inst) ? <Piano size={14} strokeWidth={1.8} /> : <Music2 size={14} strokeWidth={1.8} />}{inst}</span>
