@@ -77,6 +77,7 @@ import "./components/profile/musician-profile.css";
 import "./components/promote/promote-modern.css";
 import "./components/concerts/concerts-modern.css";
 import "./components/admin/admin-modern.css";
+import "./components/profile/edit-modern.css";
 import ArtiumWord from "./components/ArtiumWord";
 import BackArrow from "./components/BackArrow";
 import ArtiumMenu, { readLang } from "./components/ArtiumMenu.jsx";
@@ -2378,16 +2379,16 @@ function AuthPrompt() {
 
   if (checkEmail) {
     return (
-      <div style={{ minHeight: "100vh", width: "100%", display: "flex", alignItems: "center", justifyContent: "center", background: AP_BG, fontFamily: FONT_JOST, padding: 24 }}>
+      <div className="ap-new" style={{ minHeight: "100vh", width: "100%", display: "flex", alignItems: "center", justifyContent: "center", background: AP_BG, fontFamily: FONT_JOST, padding: 24 }}>
         <div style={{ width: "100%", maxWidth: 400, textAlign: "center" }}>
           <AuthWordmark />
-          <p style={{ marginTop: 22, fontFamily: FONT_PLAYFAIR, fontSize: 21, color: AP_INK }}>Check your email</p>
+          <p className="ap-title" style={{ marginTop: 22, fontFamily: FONT_PLAYFAIR, fontSize: 21, color: AP_INK }}>Check your email</p>
           <p style={{ marginTop: 10, fontSize: 14, color: AP_MUTED, lineHeight: 1.6 }}>
             We sent a confirmation link to <b style={{ color: AP_INK }}>{email}</b>. Follow it, then come back here and log in.
           </p>
           <button
             onClick={() => { setCheckEmail(false); setMode("login"); setPassword(""); setConfirmPassword(""); setError(""); }}
-            style={{ marginTop: 20, background: "none", border: "none", padding: 0, color: AP_GOLD, fontWeight: 700, fontSize: 14, cursor: "pointer" }}
+            className="ap-link" style={{ marginTop: 20, background: "none", border: "none", padding: 0, color: AP_GOLD, fontWeight: 700, fontSize: 14, cursor: "pointer" }}
           >
             Back to log in
           </button>
@@ -2397,20 +2398,21 @@ function AuthPrompt() {
   }
 
   return (
-    <div style={{ minHeight: "100vh", width: "100%", display: "flex", alignItems: "center", justifyContent: "center", background: AP_BG, fontFamily: FONT_JOST, padding: 24 }}>
+    <div className="ap-new" style={{ minHeight: "100vh", width: "100%", display: "flex", alignItems: "center", justifyContent: "center", background: AP_BG, fontFamily: FONT_JOST, padding: 24 }}>
       <div style={{ width: "100%", maxWidth: 400 }}>
         <div style={{ textAlign: "center", marginBottom: 26 }}>
           <AuthWordmark />
-          <p style={{ marginTop: 12, fontFamily: FONT_PLAYFAIR, fontWeight: 500, fontSize: 21, color: AP_INK }}>
+          <p className="ap-title" style={{ marginTop: 12, fontFamily: FONT_PLAYFAIR, fontWeight: 500, fontSize: 21, color: AP_INK }}>
             {mode === "signup" ? <>Join <ArtiumWord /></> : "Welcome back"}
           </p>
           <p style={{ marginTop: 6, fontSize: 13.5, color: AP_MUTED, lineHeight: 1.5 }}>
             {mode === "signup" ? <>One account for the whole <ArtiumWord /> community.</> : <>Log in to your <ArtiumWord /> account.</>}
           </p>
         </div>
-        <div style={{ background: "#FFFFFF", border: MODERN ? "1px solid #E8E2DC" : "1px solid rgba(35,42,59,0.1)", borderRadius: MODERN ? 12 : 16, padding: "26px 24px", boxShadow: MODERN ? "0 1px 2px rgba(0,0,0,0.04), 0 8px 24px -16px rgba(0,0,0,0.14)" : "0 10px 40px rgba(35,42,59,0.08)" }}>
+        <div className="ap-card" style={{ background: "#FFFFFF", border: MODERN ? "1px solid #E8E2DC" : "1px solid rgba(35,42,59,0.1)", borderRadius: MODERN ? 12 : 16, padding: "26px 24px", boxShadow: MODERN ? "0 1px 2px rgba(0,0,0,0.04), 0 8px 24px -16px rgba(0,0,0,0.14)" : "0 10px 40px rgba(35,42,59,0.08)" }}>
           <button
             type="button"
+            className="ap-google"
             onClick={handleGoogle}
             disabled={submitting}
             style={{
@@ -2451,6 +2453,7 @@ function AuthPrompt() {
             {error && <p style={{ margin: 0, fontSize: 13, color: "#B3261E", lineHeight: 1.5 }}>{error}</p>}
             <button
               type="submit"
+              className="ap-submit"
               disabled={submitting}
               style={{
                 marginTop: 4, width: "100%", background: AP_GOLD, color: MODERN ? "#FFFFFF" : "#3A2E10", border: "none",
@@ -2467,7 +2470,7 @@ function AuthPrompt() {
           <button
             type="button"
             onClick={() => { setError(""); setMode(mode === "signup" ? "login" : "signup"); }}
-            style={{ background: "none", border: "none", padding: 0, color: AP_GOLD, fontWeight: 700, fontSize: 13.5, cursor: "pointer" }}
+            className="ap-link" style={{ background: "none", border: "none", padding: 0, color: AP_GOLD, fontWeight: 700, fontSize: 13.5, cursor: "pointer" }}
           >
             {mode === "signup" ? "Log in" : "Sign up"}
           </button>
@@ -8021,7 +8024,7 @@ function SignupFlow({ draft, update, toggleTaste, step, setStep, editing, onSubm
   }
 
   return (
-    <div className="artium-su">
+    <div className="artium-su su-edit">
       {confirmLeave && (
         <div
           className="fixed z-50 flex items-center justify-center"
@@ -8083,8 +8086,11 @@ function SignupFlow({ draft, update, toggleTaste, step, setStep, editing, onSubm
             <BackArrow size={20} />
           </button>
           {/* The gate's lockup, so the flow reads as the same product the
-              visitor just came through rather than a form it handed them to. */}
-          <GateLogo word={20} />
+              visitor just came through rather than a form it handed them to.
+              In the modern design that is the drawn wordmark of the top bars. */}
+          {MODERN
+            ? <span className="artium-net-word" aria-label="Artium"><ArtiumWordmark className="awm awm--bar" title="" /></span>
+            : <GateLogo word={20} />}
           </>)}
           {/* A way out, now that Back no longer is one.
               Quiet on purpose: it sits opposite the step ring rather than
@@ -10433,7 +10439,7 @@ function StepReview({ draft }) {
 
 function PendingReview({ onHome, onLogout }) {
   return (
-    <div className="min-h-full flex flex-col" style={{ background: C.ink, color: C.ivory }}>
+    <div className="min-h-full flex flex-col su-edit" style={{ background: C.ink, color: C.ivory }}>
       <div className="px-6 py-4 flex items-center gap-5">
         <Logo size={18} />
         {/* No way home while an application is open. Home was the bypass:
@@ -10498,7 +10504,7 @@ function ConfirmEmail({ email, onLogin, onHome, pendingReview }) {
   }
 
   return (
-    <div className="min-h-full flex flex-col" style={{ background: C.ink, color: C.ivory }}>
+    <div className="min-h-full flex flex-col su-edit" style={{ background: C.ink, color: C.ivory }}>
       <div className="px-6 py-4 flex items-center gap-5">
         <Logo size={18} />
         <HomeBtn onClick={onHome} />
@@ -15930,13 +15936,13 @@ function LearnerSignup({ onSubmit, onBack, error, authUser, initial }) {
   }
 
   return (
-    <div className="min-h-full su-reg" style={{ background: C.ink, color: C.ivory }}>
+    <div className="min-h-full su-reg su-edit" style={{ background: C.ink, color: C.ivory }}>
       <div className="max-w-2xl mx-auto px-6 pt-8">
         <div className="flex items-center gap-3">
           <button onClick={onBack} style={{ color: C.ivoryDim, background: "none", border: "none", cursor: "pointer", display: "flex", alignItems: "center", padding: 0 }}>
             <BackArrow />
           </button>
-          {MODERN ? <ArtiumLockup size={20} /> : <Logo slogan />}
+          {MODERN ? <span className="artium-net-word" aria-label="Artium"><ArtiumWordmark className="awm awm--bar" title="" /></span> : <Logo slogan />}
         </div>
         <h2 className="artium-su-title" style={{ marginTop: 22 }}>
           {isForOther ? "About the learner" : "Tell us about you"}

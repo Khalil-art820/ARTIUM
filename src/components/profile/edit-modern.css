@@ -1,0 +1,131 @@
+/* Edit profile (SignupFlow with editing=true) in the new design. Scoped to .su-edit, all rules under html.theme-modern. */
+html.theme-modern .su-edit{background:#FFFFFF !important;color:#222222;font-family:'Fira Sans',system-ui,-apple-system,sans-serif}
+
+/* Step indicator: grey outlined circles, done/active solid black */
+html.theme-modern .su-edit .su-dot{border:1.5px solid #DDDDDD;color:#717171;background:#FFFFFF}
+html.theme-modern .su-edit .su-dot.is-done{border-color:#000000;background:#000000;color:#FFFFFF}
+html.theme-modern .su-edit .su-dot.is-on{border:0;background:#000000;color:#FFFFFF;box-shadow:none}
+html.theme-modern .su-edit .su-dots-line{background:#EDEDED}
+html.theme-modern .su-edit .su-dots-line.is-done{background:#000000}
+html.theme-modern .su-edit .su-dots-line.is-next{background:linear-gradient(90deg,#000000 0,#000000 22%,#EDEDED 38%)}
+html.theme-modern .su-edit .su-step-title{font-family:'Fira Sans',system-ui,sans-serif;font-weight:600;color:#000000;letter-spacing:-.01em;text-align:center}
+
+/* Labels and secondary text */
+html.theme-modern .su-edit .fld-label{color:#222222 !important;font-weight:600 !important}
+html.theme-modern .su-edit .fld-opt{color:#717171}
+html.theme-modern .su-edit .su-link-note,html.theme-modern .su-edit .su-link-note svg{color:#717171}
+html.theme-modern .su-edit .su-link{border-color:#EBEBEB}
+
+/* Inputs */
+html.theme-modern .su-edit input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]),
+html.theme-modern .su-edit textarea,
+html.theme-modern .su-edit select{background:#FFFFFF !important;border:1px solid #DDDDDD !important;border-radius:10px !important;color:#222222 !important;box-shadow:none !important}
+html.theme-modern .su-edit input:focus,html.theme-modern .su-edit textarea:focus,html.theme-modern .su-edit select:focus{border-color:#222222 !important;outline:none !important;box-shadow:none !important}
+html.theme-modern .su-edit input::placeholder,html.theme-modern .su-edit textarea::placeholder{color:#9A9A9A}
+html.theme-modern .su-edit button:focus-visible{outline:2px solid #222222;outline-offset:2px}
+html.theme-modern .su-edit input[type=checkbox],html.theme-modern .su-edit input[type=radio],html.theme-modern .su-edit input[type=range]{accent-color:#000000}
+html.theme-modern .su-edit .su-suggest{border-color:#EBEBEB;border-radius:12px}
+html.theme-modern .su-edit .su-suggest button:hover,html.theme-modern .su-edit .su-suggest button:focus{background:#F7F7F7}
+html.theme-modern .su-edit .su-suggest em{color:#717171}
+
+/* Option chips: outlined pills, solid black when selected */
+html.theme-modern .su-edit button[data-on]{border-radius:999px !important;background:#FFFFFF !important;border:1px solid #DDDDDD !important;color:#222222 !important;font-weight:500 !important;box-shadow:none !important}
+html.theme-modern .su-edit button[data-on="1"]{background:#000000 !important;border-color:#000000 !important;color:#FFFFFF !important;font-weight:600 !important}
+@media (hover:hover){html.theme-modern .su-edit button[data-on="0"]:not(:disabled):hover{border-color:#222222 !important}}
+html.theme-modern .su-edit .su-other{border:1px dashed #DDDDDD;background:#FFFFFF;color:#222222}
+html.theme-modern .su-edit .su-other.is-on{border-style:solid;border-color:#000000;background:#000000;color:#FFFFFF}
+html.theme-modern .su-edit .su-plus{background:#FFFFFF;color:#222222;border:1px solid #DDDDDD;box-shadow:none}
+
+/* Primary: solid black pill (header Save changes, Next, last-step Save) */
+html.theme-modern .su-edit .artium-su-next-btn{background:#000000 !important;color:#FFFFFF !important;border-radius:999px !important;box-shadow:none !important;font-weight:600}
+html.theme-modern .su-edit .artium-su-next-btn:hover:not(:disabled){background:#222222 !important;box-shadow:none !important}
+html.theme-modern .su-edit .artium-su-next-btn.is-off,html.theme-modern .su-edit .artium-su-next-btn:disabled{background:#EBEBEB !important;color:#9A9A9A !important}
+html.theme-modern .su-edit .artium-su-why{border:1px solid #DDDDDD;color:#222222;border-radius:12px}
+/* Secondary: white pill, grey outline */
+html.theme-modern .su-edit .artium-su-back{background:#FFFFFF;border:1px solid #DDDDDD;color:#222222;border-radius:999px;font-weight:600}
+html.theme-modern .su-edit .artium-su-back:hover{border-color:#222222;color:#222222;background:#FFFFFF}
+html.theme-modern .su-edit .artium-su-change{border:1px solid #DDDDDD;color:#222222;border-radius:999px}
+html.theme-modern .su-edit .artium-su-change:hover{border-color:#222222;color:#222222}
+html.theme-modern .su-edit .su-save-why{border-color:#DDDDDD}
+
+/* Header buttons are inline-styled: Cancel = 1st, Save changes = 2nd inside the right-aligned wrapper */
+html.theme-modern .su-edit .max-w-3xl > .flex > div[style*="margin-left: auto"] > button{border-radius:999px !important;padding:8px 18px !important;font-size:13.5px !important;font-weight:600 !important}
+html.theme-modern .su-edit .max-w-3xl > .flex > div[style*="margin-left: auto"] > button:first-child{background:#FFFFFF !important;border:1px solid #DDDDDD !important;color:#222222 !important}
+html.theme-modern .su-edit .max-w-3xl > .flex > div[style*="margin-left: auto"] > button:first-child:hover{border-color:#222222 !important}
+html.theme-modern .su-edit .max-w-3xl > .flex > div[style*="margin-left: auto"] > button:last-child{background:#000000 !important;border:1px solid #000000 !important;color:#FFFFFF !important}
+
+/* Photo upload: secondary pill; Remove = red */
+html.theme-modern .su-edit button[type=button][style*="rgb(8, 104, 104)"]:not([data-on]){color:#222222 !important;border-color:#DDDDDD !important;border-radius:999px !important;background:#FFFFFF}
+html.theme-modern .su-edit button.ml-3.text-sm{color:#B3261E !important}
+
+/* Remaining teal inline text/borders/fills, scoped */
+html.theme-modern .su-edit [style*="color: rgb(10, 110, 110)"],
+html.theme-modern .su-edit [style*="color: rgb(8, 104, 104)"],
+html.theme-modern .su-edit [style*="color: rgb(15, 92, 82)"]{color:#222222 !important}
+html.theme-modern .su-edit a[style*="rgb(8, 104, 104)"]{color:#222222 !important;text-decoration:underline}
+html.theme-modern .su-edit [style*="border: 1px solid rgb(8, 104, 104)"],
+html.theme-modern .su-edit [style*="border: 1px solid rgba(8, 104, 104"]{border-color:#EBEBEB !important}
+html.theme-modern .su-edit [style*="background: rgba(8, 104, 104"]{background:#F7F7F7 !important}
+html.theme-modern .su-edit [style*="background: rgb(8, 104, 104)"]:not([data-on]),
+html.theme-modern .su-edit [style*="background: rgb(15, 92, 82)"]:not([data-on]){background:#000000 !important;color:#FFFFFF !important}
+html.theme-modern .su-edit svg[fill="#086868"]{fill:#222222}
+html.theme-modern .su-edit svg[stroke="#086868"]{stroke:#222222}
+
+/* Signup + learner signup + pending/confirm screens share the same look (.su-edit is on all of them) */
+html.theme-modern .su-edit{min-height:100%}
+html.theme-modern .su-reg.su-edit,html.theme-modern .su-edit.flex{background:#FFFFFF !important;color:#222222 !important}
+html.theme-modern .su-edit h2,html.theme-modern .su-edit h3,html.theme-modern .su-edit .artium-su-title,html.theme-modern .su-edit .artium-su-door-t{font-family:'Fira Sans',system-ui,sans-serif !important;font-weight:600 !important;color:#000000 !important;letter-spacing:-.01em}
+html.theme-modern .su-edit .artium-su-door,html.theme-modern .su-edit .artium-su-chosen{background:#FFFFFF;border:1px solid #EBEBEB;border-radius:16px;box-shadow:0 2px 8px rgba(0,0,0,.06)}
+html.theme-modern .su-edit .artium-su-door:hover{border-color:#222222}
+html.theme-modern .su-edit .artium-su-door-i{border:1px solid #DDDDDD;color:#222222}
+html.theme-modern .su-edit .artium-su-chosen p,html.theme-modern .su-edit .artium-su-next b{color:#222222}
+html.theme-modern .su-edit .su-doorlist{border-color:#EBEBEB}
+html.theme-modern .su-edit .su-doorlist li+li{border-top-color:#EBEBEB}
+html.theme-modern .su-edit .su-doorrow-tile{border-color:#EBEBEB}
+html.theme-modern .su-edit .su-doorrow-title{color:#000000}
+html.theme-modern .su-edit .su-doorrow-meta{color:#717171}
+html.theme-modern .su-edit .su-rejected{border-radius:16px}
+html.theme-modern .su-edit p[style*="color: rgb(107, 107, 107)"]{color:#717171 !important}
+/* Plain (non-chip) outlined choice buttons, e.g. "For me / On behalf of someone": black when selected */
+html.theme-modern .su-edit button[style*="1.5px solid"]{border-radius:999px !important;border:1px solid #DDDDDD !important;background:#FFFFFF !important;color:#222222 !important}
+html.theme-modern .su-edit button[style*="1.5px solid rgb(8, 104, 104)"],
+html.theme-modern .su-edit button[style*="rgba(74, 171, 140"]{background:#000000 !important;border-color:#000000 !important;color:#FFFFFF !important}
+/* Text-link buttons that were teal (Resend code, Change…) */
+html.theme-modern .su-edit button[style*="background: none"][style*="color: rgb(10, 110, 110)"]{color:#222222 !important;text-decoration:underline}
+/* Log out / quiet secondary on pending screens */
+html.theme-modern .su-edit.flex button[style*="border-radius: 8px"]{border-radius:999px !important;border-color:#DDDDDD !important;color:#222222 !important;background:#FFFFFF !important}
+/* Instrument tiles (with drawings): the selected one outlined in black on a
+   light grey fill, instead of teal. */
+html.theme-modern .su-edit .artium-inst.artium-inst--on{border-color:#000000 !important;background:#F2F2F2 !important;box-shadow:inset 0 0 0 1px #000000 !important}
+/* Conservatory logo tiles (step 2): neutral, not teal. */
+html.theme-modern .su-edit .artium-aw-mono{color:#222222 !important;background:#F2F2F2 !important}
+/* Any serif left inside the form (e.g. the repertoire status cards "Going
+   well / Facing challenges"): the app's Fira Sans 600. */
+html.theme-modern .su-edit .pc-status-t{font-family:'Fira Sans',system-ui,-apple-system,sans-serif !important;font-weight:600 !important;letter-spacing:0 !important}
+/* Repertoire: piece titles in Fira Sans; "Going well" as a soft green chip
+   (it keeps its meaning) instead of teal. Videos: empty slots in grey. */
+html.theme-modern .su-edit .pc-title{font-family:'Fira Sans',system-ui,-apple-system,sans-serif !important;font-weight:600 !important;letter-spacing:0 !important}
+html.theme-modern .su-edit .pc-pill--good{background:#E7F6EC !important;color:#1F7A4D !important;border-color:transparent !important}
+html.theme-modern .su-edit .vs-slot{border-color:#DDDDDD !important;color:#717171 !important;background:#FAFAFA !important}
+
+/* ---- Join / Log in / Check your email (AuthPrompt, .ap-new): the first
+   screen of every signup, in the same language as the signup steps. ---- */
+html.theme-modern .ap-new{background:#FFFFFF !important;font-family:'Fira Sans',system-ui,-apple-system,sans-serif !important}
+html.theme-modern:has(.ap-new),html.theme-modern:has(.ap-new) body,html.theme-modern:has(.ap-new) #root,html.theme-modern:has(.ap-new) #root > div{background:#FFFFFF !important}
+html.theme-modern .ap-new .ap-title{font-family:'Fira Sans',system-ui,-apple-system,sans-serif !important;font-weight:600 !important;font-size:24px !important;letter-spacing:-.01em;color:#000000 !important}
+html.theme-modern .ap-new p{color:#717171}
+html.theme-modern .ap-new .ap-title,html.theme-modern .ap-new .ap-card p{color:#000000}
+html.theme-modern .ap-new .ap-card{border:1px solid #EBEBEB !important;border-radius:16px !important;box-shadow:0 2px 4px rgba(0,0,0,.04),0 10px 24px rgba(0,0,0,.06) !important}
+html.theme-modern .ap-new .ap-google{border:1px solid #DDDDDD !important;border-radius:999px !important;color:#222222 !important;font-weight:600 !important}
+html.theme-modern .ap-new label{color:#222222 !important}
+html.theme-modern .ap-new input{background:#FFFFFF !important;border:1px solid #DDDDDD !important;border-radius:10px !important;color:#111111 !important;box-shadow:none !important}
+html.theme-modern .ap-new input:focus{border-color:#222222 !important;outline:none !important}
+html.theme-modern .ap-new .ap-submit{background:#000000 !important;color:#FFFFFF !important;border-radius:999px !important;font-weight:600 !important}
+html.theme-modern .ap-new .ap-link{color:#000000 !important;text-decoration:underline;text-underline-offset:2px}
+html.theme-modern .ap-new .ap-card p[style*="179, 38, 30"],html.theme-modern .ap-new .ap-card p[style*="B3261E"]{color:#B3261E !important}
+/* Sign-up header: the back arrow in black, not teal. */
+html.theme-modern .su-edit .artium-aw-round,html.theme-modern .su-edit .artium-aw-round svg{color:#000000 !important;stroke:currentColor}
+/* The learner sign-up (and the other .su-edit pages) on a white page edge to
+   edge: no cream band under a short form. */
+html.theme-modern .su-edit.su-reg,html.theme-modern .su-edit.flex{background:#FFFFFF !important}
+html.theme-modern:has(.su-edit),html.theme-modern:has(.su-edit) body,html.theme-modern:has(.su-edit) #root,html.theme-modern:has(.su-edit) #root > div{background:#FFFFFF !important}
