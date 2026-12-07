@@ -5767,7 +5767,10 @@ export default function App() {
           // wordmark; the right side keeps count, play and bell.
           // The menu leads the bar; your profile is on the member counter.
           const netAvatar = <ArtiumMenu onProfile={myProfile ? goToProfile : undefined} onPaymentAccount={myProfile && isApprovedTeacher ? goToPaymentAccount : undefined} onLogout={handleLogout} legalSheet={TermsSheet} />;
-          const netHeaderWith = (onBackFn) => (
+          // noBrand: no menu (hamburger) and no wordmark on the left — the
+          // payment account page keeps only its back arrow there (owner,
+          // 2026-12-07); the profile, radio and bell on the right stay.
+          const netHeaderWith = (onBackFn, { noBrand = false } = {}) => (
             <header className="artium-net-bar">
               {onBackFn && (
                 <button className={`artium-net-puck${MODERN ? " tm-back-plain" : ""}`} onClick={onBackFn} aria-label="Back">
@@ -5775,9 +5778,9 @@ export default function App() {
                   <BackArrow />
                 </button>
               )}
-              {MODERN && appTab !== "map" && netAvatar}
+              {MODERN && appTab !== "map" && !noBrand && netAvatar}
               {/* The globe page shows the back arrow only on the left. */}
-              {!(MODERN && appTab === "map") && (
+              {!(MODERN && appTab === "map") && !noBrand && (
               <span className="artium-net-word" aria-label="Artium"><ArtiumWordmark className="awm awm--bar" title="" />
               </span>
               )}
@@ -6053,15 +6056,9 @@ export default function App() {
           )}
           {appTab === "payment" && !selectedStudentId && myProfile && isApprovedTeacher && (
             <>
-              {/* Payment account: only the way back in the top bar (owner,
-                  2026-12-07) — no menu, wordmark, profile, radio or bell. */}
-              {MODERN ? (
-                <header className="artium-net-bar">
-                  <button className="artium-net-puck tm-back-plain" onClick={backFromPaymentAccount} aria-label="Back">
-                    <BackArrow />
-                  </button>
-                </header>
-              ) : netHeaderWith(backFromPaymentAccount)}
+              {/* Payment account: no menu and no wordmark (owner, 2026-12-07);
+                  the back arrow, profile, radio and bell stay. */}
+              {netHeaderWith(backFromPaymentAccount, { noBrand: MODERN })}
               <PaymentAccountPage profileId={myProfile.id} compliance={myCompliance} authEmail={authUser?.email || ""} onProfileSaved={() => setComplianceTick((n) => n + 1)}
                 onDone={backFromPaymentAccount} />
             </>
