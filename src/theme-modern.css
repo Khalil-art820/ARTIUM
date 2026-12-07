@@ -1877,3 +1877,27 @@ html.theme-modern .lr-pct{color:#000000 !important}
    edge to edge, like the other tabs in the new design. */
 html.theme-modern .artium-has-tabs.tm-tab-payment{background:#FFFFFF !important}
 html.theme-modern:has(.tm-tab-payment),html.theme-modern:has(.tm-tab-payment) body,html.theme-modern:has(.tm-tab-payment) #root,html.theme-modern:has(.tm-tab-payment) #root > div{background:#FFFFFF !important}
+
+/* ==== Notifications page in the new design (owner, 2026-12-07): Fira Sans
+   titles, outlined All / Unread pills (black when on), unread rows on a light
+   grey with an Ocean dot instead of Facebook blue, neutral icon tiles with
+   black icons (white on unread rows), black / grey pill buttons. ==== */
+html.theme-modern .tm-notif-page .tm-notif-head h1{font:600 24px/1.2 'Fira Sans',system-ui,-apple-system,sans-serif !important;color:#000000 !important;letter-spacing:-.01em !important}
+html.theme-modern .tm-notif-pills{gap:8px !important;padding:8px 16px 6px !important}
+html.theme-modern .tm-notif-pills button{height:34px !important;padding:0 16px !important;border:1px solid #DDDDDD !important;background:#FFFFFF !important;color:#222222 !important;
+  font:500 14px/1 'Fira Sans',system-ui,-apple-system,sans-serif !important}
+html.theme-modern .tm-notif-pills button.is-on{background:#000000 !important;border-color:#000000 !important;color:#FFFFFF !important;font-weight:600 !important}
+html.theme-modern .tm-notif-list .tm-nh{font:600 17px/1.2 'Fira Sans',system-ui,-apple-system,sans-serif !important;color:#000000 !important}
+html.theme-modern .tm-notif-page .tm-nrow{position:relative}
+html.theme-modern .tm-notif-page .tm-nrow.is-unread{background:#F7F7F7 !important;padding-right:34px !important}
+html.theme-modern .tm-notif-page .tm-nrow.is-unread::after{content:"";position:absolute;right:16px;top:50%;width:9px;height:9px;margin-top:-4.5px;border-radius:50%;background:#1375AD}
+html.theme-modern .tm-notif-page button.tm-nrow:hover,html.theme-modern .tm-notif-page button.tm-nrow:active{background:#F2F2F2 !important}
+html.theme-modern .tm-notif-page button.tm-nrow.is-unread:hover,html.theme-modern .tm-notif-page button.tm-nrow.is-unread:active{background:#EFEFEF !important}
+html.theme-modern .tm-notif-page .tm-ntile{background:#F2F2F2 !important;color:#000000 !important}
+html.theme-modern .tm-notif-page .tm-nrow.is-unread .tm-ntile{background:#FFFFFF !important;box-shadow:inset 0 0 0 1px #EBEBEB}
+html.theme-modern .tm-notif-page .tm-ntitle{font:600 15.5px/1.3 'Fira Sans',system-ui,-apple-system,sans-serif !important;color:#000000 !important}
+html.theme-modern .tm-notif-page .tm-nsub{font:400 13px/1.35 'Fira Sans',system-ui,-apple-system,sans-serif !important;color:#717171 !important}
+html.theme-modern .tm-notif-page .tm-conn-yes,html.theme-modern .tm-notif-page .tm-conn-no{border-radius:999px !important;font-family:'Fira Sans',system-ui,-apple-system,sans-serif !important}
+html.theme-modern .tm-notif-page .tm-conn-yes{background:#000000 !important;color:#FFFFFF !important}
+html.theme-modern .tm-notif-page .tm-conn-no{background:#F2F2F2 !important;color:#222222 !important}
+html.theme-modern .tm-notif-list .tm-ncaught,html.theme-modern .tm-notif-page .tm-nempty{color:#717171 !important}
