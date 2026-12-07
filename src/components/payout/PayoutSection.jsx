@@ -74,7 +74,7 @@ export default function PayoutSection({ profileId, compliance, authEmail, countr
 
 function EntryCard({ onStart, disabled }) {
   return (
-    <section style={{ border: `1px solid ${PO.cardBorder}`, borderRadius: 12, background: "#fff", padding: "10px 16px 18px" }}>
+    <section style={{ border: `1px solid ${PO.cardBorder}`, borderRadius: PO.cardRadius, background: "#fff", boxShadow: PO.cardShadow, padding: "10px 16px 18px" }}>
       <Hero glyph={<DocGlyph />} title="Set up your payment account" subtitle="Takes about 5 minutes. You can stop and finish later." />
       <div style={{ marginTop: 18 }}>
         <Button disabled={disabled} onClick={onStart}>Set up payout account</Button>
@@ -85,7 +85,7 @@ function EntryCard({ onStart, disabled }) {
 
 function ClosedCard({ name, names, onChange }) {
   return (
-    <section style={{ border: `1px solid ${PO.cardBorder}`, borderRadius: 12, background: "#fff", padding: "10px 16px 18px" }}>
+    <section style={{ border: `1px solid ${PO.cardBorder}`, borderRadius: PO.cardRadius, background: "#fff", boxShadow: PO.cardShadow, padding: "10px 16px 18px" }}>
       <Hero glyph={<DocGlyph />} title={`Payouts aren't available in ${name}`}
         subtitle="Artium can't pay teachers based there yet. Paid lessons are only open in countries where our payment provider, Stripe, can pay you. Teaching is off on your profile while payouts aren't available, and we'll let you know when that changes." />
       <div style={{ marginTop: 6, textAlign: "center" }}><EligibleCountries names={names} /></div>
@@ -140,7 +140,7 @@ function StatusView({ profile: p, account, compliance, countries, deps, onContin
   return (
     <div>
       <h2 style={{ margin: "0 0 4px", fontSize: 22, fontWeight: 700, color: PO.text }}>Payment account</h2>
-      <section style={{ marginTop: 12, border: `1px solid ${PO.cardBorder}`, borderRadius: 12, background: "#fff", overflow: "hidden" }}>
+      <section style={{ marginTop: 12, border: `1px solid ${PO.cardBorder}`, borderRadius: PO.cardRadius, background: "#fff", boxShadow: PO.cardShadow, overflow: "hidden" }}>
         <div style={{ background: tone.bg, padding: "10px 16px", fontSize: 14, fontWeight: 700, color: PO.text }}>{nameOf(est)}</div>
         <div style={{ padding: "14px 16px 6px" }}>
           <p role="status" style={{ margin: 0, fontSize: 15.5, fontWeight: 700, color: tone.c, display: "flex", gap: 7, alignItems: "center" }}>

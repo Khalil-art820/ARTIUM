@@ -12,18 +12,21 @@ export const PO = {
   tint: "#E3F2F9",            // badge fill (was Meta's light blue)
   // Meta's greys, unchanged.
   text: "#080809",
-  textSecondary: "#65686C",
+  textSecondary: "#717171",
   placeholder: "#737373",
-  border: "#E6E6E6",
-  borderSelect: "#D0D3D7",
-  calloutBg: "#F8F9FB",
-  secondaryBg: "#E2E5E9",
+  border: "#DDDDDD",
+  borderSelect: "#DDDDDD",
+  calloutBg: "#F7F7F7",
+  secondaryBg: "#F2F2F2",
   disabledText: "#B0B3B8",
-  progressOff: "#F2F4F7",
+  progressOff: "#EDEDED",
   radio: "#65676B",
   checkbox: "#8A8D91",
   handle: "#84878B",
-  cardBorder: "#DCDEE2",
+  cardBorder: "#EBEBEB",
+  // The app's card language (white, thin border, radius 16, soft shadow).
+  cardRadius: 16,
+  cardShadow: "0 2px 4px rgba(0,0,0,.04), 0 10px 24px rgba(0,0,0,.06)",
   // States Meta's screens never showed.
   error: "#C4251C",
   ok: "#31A24C",
@@ -33,9 +36,9 @@ export const PO = {
   redBg: "#FDECEA",
   // Sizes (css px at 375 wide).
   fieldH: 52,
-  radius: 5,
+  radius: 10,
   btnH: 44,
-  btnRadius: 10,
+  btnRadius: 999,
 };
 
 // Stripe's embedded onboarding picks these up so it looks like the rest of the flow.
@@ -43,11 +46,11 @@ export const stripeVariables = (fontFamily) => ({
   colorPrimary: PO.primary,
   colorText: PO.text,
   colorSecondaryText: PO.textSecondary,
-  colorBorder: "#E6E6E6",
+  colorBorder: "#DDDDDD",
   colorDanger: PO.error,
-  borderRadius: "5px",
-  formBorderRadius: "5px",
-  buttonBorderRadius: "10px",
+  borderRadius: "10px",
+  formBorderRadius: "10px",
+  buttonBorderRadius: "999px",
   fontFamily,
   buttonPrimaryColorBackground: PO.primary,
   buttonPrimaryColorBorder: PO.primary,

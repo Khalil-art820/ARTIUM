@@ -1873,3 +1873,7 @@ html.theme-modern .lr-form .lr-input{min-height:38px}
 /* My Rules: the fee slider and its % in black (the inline teal won otherwise). */
 html.theme-modern .lr-range{accent-color:#000000 !important}
 html.theme-modern .lr-pct{color:#000000 !important}
+/* Settings → Payment account (and its full-screen setup flow) on a white page,
+   edge to edge, like the other tabs in the new design. */
+html.theme-modern .artium-has-tabs.tm-tab-payment{background:#FFFFFF !important}
+html.theme-modern:has(.tm-tab-payment),html.theme-modern:has(.tm-tab-payment) body,html.theme-modern:has(.tm-tab-payment) #root,html.theme-modern:has(.tm-tab-payment) #root > div{background:#FFFFFF !important}
