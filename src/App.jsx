@@ -6557,7 +6557,7 @@ function Landing({ myConnCount = 0, onLogout, onApply, onBack, onPreview, onProf
             /* The pin, globe and Register tab, as one picture: the globe with
                the "Create account" pin. The whole picture is the button. */
             <span className="artium-lp-create-wrap">
-              <img className="artium-lp-create" src="/lp-create-v2.webp" alt="" width="530" height="493" />
+              <img className="artium-lp-create" src="/lp-create-v3.webp" alt="" width="530" height="493" />
               {/* The pin redrawn as vector over the picture's own: a crisp gold
                   rim and a shadow, so it reads as a button lifted off the globe. */}
               <svg className="artium-lp-create-pin" viewBox="0 0 216 268" aria-hidden="true">
