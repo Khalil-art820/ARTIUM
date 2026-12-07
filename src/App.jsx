@@ -7939,6 +7939,9 @@ function SignupFlow({ draft, update, toggleTaste, step, setStep, editing, onSubm
   const stepValid = [
     !skipAccountStep ? draft.email.trim().length > 3 && draft.password.length >= 6 && draft.password === draft.confirmPassword : null,
     draft.name.trim().length > 1 && instrumentsOf(draft).length > 0 && !!draft.countryCode
+      // The city is required (owner, 2026-12-07): it is what places the member
+      // on the globe, so it must come with coordinates from the search.
+      && !!draft.homeCity && Number.isFinite(draft.homeCity.lat) && Number.isFinite(draft.homeCity.lng)
       // A year or Diploma is required; Masters / Doctoral are optional extras.
       && (() => { const st = parseStudy(draft.years); return !!st.year || st.graduated; })(),
     // On the document route the upload is what gates the step — a conservatory
@@ -8002,8 +8005,8 @@ function SignupFlow({ draft, update, toggleTaste, step, setStep, editing, onSubm
   // What an unfinished step is missing — same order as stepValid.
   const stepHints = [
     !skipAccountStep ? "Enter your email and a password of at least 6 characters, typed the same twice." : null,
-    draft.name.trim().length > 1 && instrumentsOf(draft).length > 0 && !!(() => { const st = parseStudy(draft.years); return st.year || st.graduated; })() && !draft.countryCode
-      ? "Choose your country of residence."
+    draft.name.trim().length > 1 && instrumentsOf(draft).length > 0 && !!(() => { const st = parseStudy(draft.years); return st.year || st.graduated; })()
+      ? (!draft.countryCode ? "Choose your country of residence." : "Choose your city — it places you on the globe.")
       : "Add your name, your year of study (or Diploma), and at least one instrument.",
     !draft.applicant ? "Choose whether you have a conservatory email."
       : draft.verifyMethod === "document" ? "Upload your proof of enrolment to continue."
@@ -8854,7 +8857,7 @@ function HomeCityField({ draft, update }) {
   }, [q]);
   const pick = (h) => { update({ homeCity: { name: h.name, country: h.country, lat: h.lat, lng: h.lng }, homeCityTouched: true }); setQ(""); setHits([]); };
   return (
-    <Field label="Your city" opt>
+    <Field label="Your city" req>
       {city ? (
         <div className="flex flex-wrap gap-2">
           <Chip active onClick={() => update({ homeCity: null, homeCityTouched: true })}>{city.country ? `${city.name}, ${city.country}` : city.name} ✕</Chip>
@@ -8953,6 +8956,9 @@ function StepIntro({ draft, update }) {
       <Field label="Country of residence" req>
         <CountrySelect f={countryF} teacher noEmpty={!!draft.countryCode} />
       </Field>
+      {/* The city, right under the country (owner, 2026-12-07): required, it
+          places the member on the globe. */}
+      <HomeCityField draft={draft} update={update} />
       {/* Thirty-six instruments read as a wall of words; the drawings are what
           the eye finds first, so a cellist stops scanning at the cello. Tiles
           rather than chips for the same reason — a chip is sized for a word.
@@ -9056,7 +9062,6 @@ function StepIntro({ draft, update }) {
           <Info size={17} strokeWidth={1.8} aria-hidden="true" />All optional — add the ones you use.
         </p>
       </div>
-      <div style={{ marginTop: 26 }}><HomeCityField draft={draft} update={update} /></div>
     </div>
   );
 }
