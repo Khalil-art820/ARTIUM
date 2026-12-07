@@ -13986,7 +13986,8 @@ function NetworkExplorer({ students, allCons, myId, myConservatoryId, onOpenStud
                   </span>
                   <span className="mc-main">
                     <span className="mc-name"><span data-no-translate="">{m.name}{m.id === myId ? " (you)" : ""}</span>{m.verified && <NxVerified size={18} />}</span>
-                    {(m.year || m.city) && <span className="mc-school" data-no-translate="">{m.year || m.city}</span>}
+                    {m.year && <span className="mc-school" data-no-translate="">{m.year}</span>}
+                    {(m.city || m.country) && <span className="mc-school">{[m.city, m.country].filter(Boolean).join(", ")}</span>}
                     {inst && (
                       <span className="mc-tags">
                         <span className="mc-tag">{/piano/i.test(inst) ? <Piano size={14} strokeWidth={1.8} /> : <Music2 size={14} strokeWidth={1.8} />}{inst}</span>
