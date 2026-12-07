@@ -412,7 +412,7 @@ export default function ArtiumGateChordify({
                     <span className="cg-row-tile" style={{ color: ACCENTS[i] }}><Icon /></span>
                     <span className="cg-row-body">
                       <span className="cg-row-title">{TITLES[i]}</span>
-                      <span className="cg-row-meta"><em className="cg-tag">{String(card.id).padStart(2, "0")}</em><span>{card.text}</span></span>
+                      <span className="cg-row-meta"><span>{card.text}</span></span>
                     </span>
                     <Svg size={20}><path d="M9 5l7 7-7 7" /></Svg>
                   </button>

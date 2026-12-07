@@ -78,6 +78,7 @@ import "./components/promote/promote-modern.css";
 import "./components/concerts/concerts-modern.css";
 import "./components/admin/admin-modern.css";
 import "./components/profile/edit-modern.css";
+import "./components/landing/landing-modern.css";
 import ArtiumWord from "./components/ArtiumWord";
 import BackArrow from "./components/BackArrow";
 import ArtiumMenu, { readLang } from "./components/ArtiumMenu.jsx";
@@ -6052,7 +6053,15 @@ export default function App() {
           )}
           {appTab === "payment" && !selectedStudentId && myProfile && isApprovedTeacher && (
             <>
-              {netHeaderWith(backFromPaymentAccount)}
+              {/* Payment account: only the way back in the top bar (owner,
+                  2026-12-07) — no menu, wordmark, profile, radio or bell. */}
+              {MODERN ? (
+                <header className="artium-net-bar">
+                  <button className="artium-net-puck tm-back-plain" onClick={backFromPaymentAccount} aria-label="Back">
+                    <BackArrow />
+                  </button>
+                </header>
+              ) : netHeaderWith(backFromPaymentAccount)}
               <PaymentAccountPage profileId={myProfile.id} compliance={myCompliance} authEmail={authUser?.email || ""} onProfileSaved={() => setComplianceTick((n) => n + 1)}
                 onDone={backFromPaymentAccount} />
             </>
@@ -6553,11 +6562,11 @@ function Landing({ myConnCount = 0, onLogout, onApply, onBack, onPreview, onProf
                   rim and a shadow, so it reads as a button lifted off the globe. */}
               <svg className="artium-lp-create-pin" viewBox="0 0 216 268" aria-hidden="true">
                 <defs>
-                  <radialGradient id="lpPinFill" cx="50%" cy="35%" r="70%">
-                    <stop offset="0" stopColor="#2A8A70" /><stop offset="1" stopColor="#135A4B" />
-                  </radialGradient>
+                  <linearGradient id="lpPinFill" x1="0" y1="1" x2="1" y2="0">
+                    <stop offset="0" stopColor="#1E3A8A" /><stop offset=".5" stopColor="#1375AD" /><stop offset="1" stopColor="#06B6D4" />
+                  </linearGradient>
                   <linearGradient id="lpPinRim" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0" stopColor="#FFF1C9" /><stop offset=".45" stopColor="#E9C46F" /><stop offset="1" stopColor="#C99A3E" />
+                    <stop offset="0" stopColor="#FFFFFF" /><stop offset="1" stopColor="#FFFFFF" />
                   </linearGradient>
                 </defs>
                 <path d="M108 262C72 216 5 172 5 106A103 103 0 1 1 211 106C211 172 144 216 108 262Z" fill="url(#lpPinFill)" stroke="url(#lpPinRim)" strokeWidth="7" strokeLinejoin="round" />
@@ -6691,6 +6700,21 @@ function Landing({ myConnCount = 0, onLogout, onApply, onBack, onPreview, onProf
 // The stepper, after the owner's mockup: numbered dots joined by a hairline
 // (done in teal, the current one filled) over the step's serif title.
 function StepDots({ step, total, title }) {
+  // Modern design (owner, 2026-12-07): the payment account's segmented bar,
+  // one rounded segment per step, filled in the app's Ocean blue up to the
+  // current step, over the step's title.
+  if (MODERN) {
+    return (
+      <div className="su-stepper su-stepper--bar">
+        <div className="su-bar" role="progressbar" aria-valuemin={1} aria-valuemax={total} aria-valuenow={step + 1} aria-label={`Step ${step + 1} of ${total}`}>
+          {Array.from({ length: total }).map((_, i) => (
+            <span key={i} className={`su-seg${i <= step ? " is-on" : ""}`} />
+          ))}
+        </div>
+        <h2 className="su-step-title">{title}</h2>
+      </div>
+    );
+  }
   return (
     <div className="su-stepper">
       <div className="su-dots" aria-hidden="true">

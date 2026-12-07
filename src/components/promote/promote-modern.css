@@ -16,7 +16,8 @@ html.theme-modern .tm-tab-promote .pm-sub{margin:8px 0 0;font-size:15px;color:#7
 html.theme-modern .tm-tab-promote .pm-opt{background:#FFFFFF;border:1px solid #EBEBEB;border-radius:16px;color:#222222;
   box-shadow:0 2px 4px rgba(0,0,0,.05),0 6px 16px rgba(0,0,0,.07);transition:box-shadow .2s ease, transform .2s ease}
 html.theme-modern .tm-tab-promote .pm-opt:hover{box-shadow:0 2px 6px rgba(0,0,0,.07),0 10px 22px rgba(0,0,0,.1)}
-html.theme-modern .tm-tab-promote .pm-opt-ic{background:#000000;box-shadow:none}
+/* The artium mark in the app icon's Ocean colours (owner, 2026-12-07). */
+html.theme-modern .tm-tab-promote .pm-opt-ic{background:linear-gradient(45deg,#1E3A8A 0%,#1375AD 50%,#06B6D4 100%) !important;box-shadow:none;color:#FFFFFF}
 html.theme-modern .tm-tab-promote .pm-opt-t,html.theme-modern .tm-tab-promote .pm-opt-t.pm-opt-t-plain{font-family:'Fira Sans',system-ui,-apple-system,sans-serif;font-weight:600;color:#000000}
 html.theme-modern .tm-tab-promote .pm-opt-t.pm-opt-t-plain{font-size:calc(clamp(24px,7vw,30px)*.86);letter-spacing:-.01em;line-height:1}
 html.theme-modern .tm-tab-promote .pm-opt-d{color:#717171}

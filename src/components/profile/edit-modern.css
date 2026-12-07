@@ -129,3 +129,9 @@ html.theme-modern .su-edit .artium-aw-round,html.theme-modern .su-edit .artium-a
    edge: no cream band under a short form. */
 html.theme-modern .su-edit.su-reg,html.theme-modern .su-edit.flex{background:#FFFFFF !important}
 html.theme-modern:has(.su-edit),html.theme-modern:has(.su-edit) body,html.theme-modern:has(.su-edit) #root,html.theme-modern:has(.su-edit) #root > div{background:#FFFFFF !important}
+/* Step indicator as the payment account draws it: rounded segments, the
+   done and current ones in Ocean blue, the rest light grey. (StepDots is
+   also the hirer sign-up's stepper, so this lives outside .su-edit.) */
+html.theme-modern .su-stepper--bar .su-bar{display:flex;gap:5px;margin:2px 0 18px}
+html.theme-modern .su-stepper--bar .su-seg{flex:1;height:5px;border-radius:3px;background:#EDEDED}
+html.theme-modern .su-stepper--bar .su-seg.is-on{background:#1375AD}
