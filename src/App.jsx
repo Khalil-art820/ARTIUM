@@ -7526,9 +7526,27 @@ function PianistDiscover({ students, onOpen }) {
       </header>
 
       <div className="artium-aw-in">
-        <p className="artium-aw-eyebrow"><i />Find a Concert Pianist<i /></p>
-        <h1 className="artium-aw-h1">Book a Pianist for Your Stage</h1>
-        <p className="artium-aw-sub">Conservatory pianists, ready to perform.</p>
+        {MODERN ? (
+          // Drawn like the learner's head row: a few pianists' faces (grey
+          // circles to fill four), the title in bold and the sub-line under it.
+          <div className="nx-head">
+            <span className="nx-head-faces" aria-hidden="true">
+              {[...[...students].sort((x, y) => (y.photoUrl ? 1 : 0) - (x.photoUrl ? 1 : 0)).slice(0, 4), ...Array.from({ length: Math.max(0, 4 - students.length) }, (_, i) => ({ id: `empty-${i}`, empty: true }))].map((m) => (
+                <span key={m.id} className={`nx-head-face${m.empty ? " is-empty" : ""}`}>
+                  {m.empty ? null : m.photoUrl ? <img src={m.photoUrl} alt="" /> : <b>{initials(m.name || "?")}</b>}
+                </span>
+              ))}
+            </span>
+            <span className="nx-head-text">
+              <h1 className="nx-head-n">Book a Pianist for Your Stage</h1>
+              <span className="nx-head-sub">Conservatory pianists, ready to perform.</span>
+            </span>
+          </div>
+        ) : (<>
+          <p className="artium-aw-eyebrow"><i />Find a Concert Pianist<i /></p>
+          <h1 className="artium-aw-h1">Book a Pianist for Your Stage</h1>
+          <p className="artium-aw-sub">Conservatory pianists, ready to perform.</p>
+        </>)}
 
         <div className="artium-aw-stats">
           <div className="artium-aw-stat">
@@ -7556,6 +7574,40 @@ function PianistDiscover({ students, onOpen }) {
           <h2>Pianists</h2>
           <span>{rows.length === 1 ? `${rows.length} result` : `${rows.length} results`}</span>
         </div>
+        {MODERN ? (
+          <div className="pk">
+            {rows.length === 0 && <p className="artium-aw-empty">{students.length === 0 ? "No pianists on the network yet — the conservatories are filling in." : "No pianist matches that search."}</p>}
+            <div className="mc-list" role="list">
+              {rows.map((p) => {
+                const cons = findConservatory(p.conservatoryId);
+                const place = p.homeCity?.name
+                  ? [p.homeCity.name, p.homeCity.country || cons?.country].filter(Boolean).join(", ")
+                  : [cons?.city, cons?.country].filter(Boolean).join(", ");
+                const level = p.year || (p.years ? String(p.years) : "");
+                return (
+                  <button key={p.id} type="button" role="listitem" className="mc mc--teacher" onClick={() => onOpen(p.id)}
+                    aria-label={`${p.name}${place ? `, ${place}` : ""}`}>
+                    <span className="mc-open">
+                      <span className="mc-photo" aria-hidden="true">
+                        {p.photoUrl ? <img src={p.photoUrl} alt="" loading="lazy" /> : <b className="tm-initials">{initials(p.name || "?")}</b>}
+                      </span>
+                      <span className="mc-main">
+                        <span className="mc-name"><span data-no-translate="">{p.name}</span>{p.conservatoryVerified && <NxVerified size={18} />}</span>
+                        {level && <span className="mc-school" data-no-translate="">{level}</span>}
+                        {place && <span className="mc-school">{place}</span>}
+                        <span className="mc-tags"><span className="mc-tag"><Piano size={14} strokeWidth={1.8} />Piano</span></span>
+                        {p.bio && <span className="mc-bio" data-no-translate="">{p.bio}</span>}
+                      </span>
+                    </span>
+                    <span className="mc-actions">
+                      <span className="mc-btn">{p.concertFee ? `€${p.concertFee}` : "Fee on request"}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
         <div className="artium-aw-list">
           {rows.length === 0 && <p className="artium-aw-empty">{students.length === 0 ? "No pianists on the network yet — the conservatories are filling in." : "No pianist matches that search."}</p>}
           {rows.map((p) => {
@@ -7580,6 +7632,7 @@ function PianistDiscover({ students, onOpen }) {
             );
           })}
         </div>
+        )}
       </div>
     </div>
   );
