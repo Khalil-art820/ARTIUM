@@ -16425,6 +16425,18 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
   const [editPhotoUrl, setEditPhotoUrl] = useState(learner?.photoUrl || "");
   const [saved, setSaved] = useState(false);
   const [editingProfile, setEditingProfile] = useState(false);
+  // Fill the form from the profile each time it opens. After a reload this
+  // screen mounts before the profile has loaded, so the fields above would
+  // otherwise keep those first, empty values (name, city, country, photo).
+  React.useEffect(() => {
+    if (!editingProfile) return;
+    const loc = splitLocation(learner?.location, !!learner?.countryCode);
+    setEditName(learner?.name || "");
+    setEditPhotoUrl(learner?.photoUrl || "");
+    locF.setCity(loc.city);
+    locF.setCountry(learner?.countryCode || "");
+    // eslint-disable-next-line
+  }, [editingProfile]);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [payLoading, setPayLoading] = useState(false);
