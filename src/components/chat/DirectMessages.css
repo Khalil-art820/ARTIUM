@@ -195,3 +195,50 @@ html.theme-modern .dm-input textarea:focus, html.theme-modern .dm-input textarea
 .dm-folder { width: 92px; height: 30px; padding: 0 10px !important; border-radius: 15px; font-size: 13px; gap: 5px; }
 .dm-folder b { font-size: 12.5px; }
 .dm-folder-dot { width: 6px; height: 6px; flex: none; }
+
+/* ==== Messages in the new design (owner, 2026-12-07) ====
+   Fira Sans, grey #717171 secondary text, #EBEBEB lines, an outlined search
+   field, outlined folder pills (solid black when chosen), the Ocean dot and
+   send link, neutral grey for their bubbles (yours take the Ocean gradient,
+   painted in the JSX), black primary / outlined red-text destructive pills. */
+.dm, .dm-thread, .dm-menu-root {
+  --dm-sub: #717171; --dm-line: #EBEBEB; --dm-grey: #F2F2F2;
+  --dm-blue: #1375AD; --dm-red: #B3261E; --dm-mine: #1375AD;
+  font-family: 'Fira Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+}
+.dm-title { font-size: 24px; font-weight: 600; letter-spacing: -.01em; color: #000000; }
+.dm-search { height: 44px; background: #FFFFFF; border: 1px solid #DDDDDD; border-radius: 999px; box-sizing: border-box; color: #222222; }
+.dm-search:focus-within { border-color: #222222 !important; }
+.dm-search input::placeholder { color: #9A9A9A; }
+.dm-folder { border: 1px solid #DDDDDD !important; background: #FFFFFF !important; color: #222222; font-weight: 500; border-radius: 999px; }
+.dm-folder.is-on { background: #000000 !important; border-color: #000000 !important; color: #FFFFFF; font-weight: 600; }
+.dm-folder.is-on b { color: rgba(255,255,255,.75); }
+.dm-row { padding: 10px 16px; }
+.dm-row:hover, .dm-row:active { background: #F7F7F7; }
+.dm-row-name { font-size: 15.5px; font-weight: 500; color: #000000; }
+.dm-row.is-unread .dm-row-name { font-weight: 600; color: #000000; }
+.dm-row.is-unread .dm-row-sub { font-weight: 500; color: #222222; }
+.dm-dot { width: 9px; height: 9px; }
+.dm-face { background: #F2F2F2; color: #717171; }
+.dm-empty-t { font-weight: 600; color: #000000; }
+.dm-req-note { color: #717171; }
+
+.dm-head-face { box-shadow: 0 0 0 1px #EBEBEB; }
+.dm-intro b { font-size: 20px; font-weight: 600; color: #000000; }
+.dm-intro-btn { height: 34px; padding: 0 16px; border-radius: 999px; border: 1px solid #DDDDDD !important; background: #FFFFFF !important; color: #222222; font-weight: 600; }
+.dm-msg.is-theirs .dm-b { background: #F2F2F2; color: #000000; }
+.dm-quote-text { background: #F7F7F7; }
+.dm-input { background: #FFFFFF; border: 1px solid #DDDDDD; box-sizing: border-box; }
+.dm-input:focus-within { border-color: #222222 !important; }
+.dm-input textarea::placeholder { color: #9A9A9A; }
+.dm-send { color: #1375AD !important; }
+
+.dm-request-t { font-weight: 600; color: #000000; }
+.dm-request-btns button { height: 44px; border-radius: 999px; font-weight: 600; }
+.dm-request-btns .is-accept { background: #000000 !important; color: #FFFFFF; }
+.dm-request-btns .is-danger { background: #FFFFFF !important; border: 1px solid #DDDDDD !important; color: #B3261E; }
+
+.dm-menu-list, .dm-head-menu { border-radius: 16px; box-shadow: 0 6px 24px rgba(0,0,0,.14); border: 1px solid #EBEBEB; }
+.dm-menu-list button + button { border-top-color: #EBEBEB; }
+.dm-menu-list button:active, .dm-head-menu button:active, .dm-actions button:not(:disabled):active { background: #F7F7F7 !important; }
+.dm-actions { border-top-color: #EBEBEB; }

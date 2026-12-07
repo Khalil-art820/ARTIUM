@@ -19,11 +19,12 @@ const REACTIONS = ["❤️", "😂", "😮", "😢", "😡", "👍"];
 const EDIT_WINDOW_MS = 15 * 60 * 1000;
 const BREAK_MS = 30 * 60 * 1000;
 
-// Your bubbles take Instagram's gradient by where they sit on the screen:
-// pink-magenta at the top, purple through the middle, blue-violet at the
-// bottom, and they change colour as you scroll. Painted per bubble (rather
-// than a fixed CSS background, which iPhones ignore).
-const STOPS = [[0, [214, 46, 158]], [0.32, [160, 52, 222]], [0.62, [118, 56, 250]], [1, [79, 91, 213]]];
+// Your bubbles take the Ocean gradient by where they sit on the screen
+// (owner, 2026-12-07; was Instagram's pink to violet): Ocean blue at the top
+// to deep navy at the bottom, changing colour as you scroll. The light cyan
+// end of the brand gradient is left out so white text stays readable.
+// Painted per bubble (rather than a fixed CSS background, which iPhones ignore).
+const STOPS = [[0, [19, 117, 173]], [0.5, [24, 88, 156]], [1, [30, 58, 138]]];
 function shade(t) {
   let i = 0;
   while (i < STOPS.length - 2 && t > STOPS[i + 1][0]) i++;
@@ -79,7 +80,7 @@ const IconBack = () => <BackArrow />;
 // The verified mark beside a name: the app's scalloped emerald badge (the Connect button's colour).
 const Verified = () => (
   <svg className="dm-verified" width="19" height="19" viewBox="0 0 24 24" aria-label="Verified">
-    <path fill="#073D37" d="M12.00 2.60Q15.25 -0.12 16.70 3.86Q20.87 3.13 20.14 7.30Q24.12 8.75 21.40 12.00Q24.12 15.25 20.14 16.70Q20.87 20.87 16.70 20.14Q15.25 24.12 12.00 21.40Q8.75 24.12 7.30 20.14Q3.13 20.87 3.86 16.70Q-0.12 15.25 2.60 12.00Q-0.12 8.75 3.86 7.30Q3.13 3.13 7.30 3.86Q8.75 -0.12 12.00 2.60Z" />
+    <path fill="#1375AD" d="M12.00 2.60Q15.25 -0.12 16.70 3.86Q20.87 3.13 20.14 7.30Q24.12 8.75 21.40 12.00Q24.12 15.25 20.14 16.70Q20.87 20.87 16.70 20.14Q15.25 24.12 12.00 21.40Q8.75 24.12 7.30 20.14Q3.13 20.87 3.86 16.70Q-0.12 15.25 2.60 12.00Q-0.12 8.75 3.86 7.30Q3.13 3.13 7.30 3.86Q8.75 -0.12 12.00 2.60Z" />
     <path d="M7.7 12.2l2.9 2.9 5.8-5.9" fill="none" stroke="#FFFFFF" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
