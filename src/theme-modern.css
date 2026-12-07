@@ -1747,3 +1747,7 @@ html.theme-modern .nx-btn{height:40px;border-radius:999px;background:#000000;bor
   font:600 14px/1 -apple-system,BlinkMacSystemFont,'Inter','Segoe UI',Roboto,sans-serif}
 html.theme-modern .nx-btn:active{opacity:.85}
 html.theme-modern .nx-btn-ghost{background:#FFFFFF;border:1px solid #DDDDDD;color:#222222}
+/* Learner profile pages (a teacher's profile, my profile) in the .mp design:
+   white behind the page too, so no beige shows under a short profile. */
+html.theme-modern .artium-has-tabs.tm-learner-mp{background:#FFFFFF !important}
+html.theme-modern:has(.tm-learner-mp) #root,html.theme-modern:has(.tm-learner-mp) body{background:#FFFFFF}

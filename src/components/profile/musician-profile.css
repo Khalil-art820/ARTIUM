@@ -267,3 +267,20 @@ html.theme-modern .mp .nx-face b { color: #5F6B6E !important; }
 .mp .mp-like, .mp button.mp-like { color: #000000 !important; }
 .mp-like svg { fill: none; stroke: #000000; stroke-width: 2.4; }
 .mp-like.is-on svg { fill: #800020; stroke: #800020; }
+
+/* Learner views (teacher profile seen by a learner; the learner's own profile). */
+.mp-nolinks { text-align: center; padding: 16px 20px 0; }
+.mp-btn:disabled { cursor: default; }
+.mp-btn.is-grey:disabled { opacity: 1; }
+.mp .mp-inline { padding: 0 !important; border: 0 !important; background: none !important; color: #800020 !important; font-weight: 600; font-size: inherit !important; }
+.mp-portrait-btn { padding: 0; cursor: pointer; display: block; }
+.mp-portrait-btn:not(:has(img)) { display: block; }
+.mp-form .mp-h { margin-bottom: 14px; }
+.mp-label { display: block; margin: 16px 0 6px; font-family: var(--mp-fb); font-size: 12px; font-weight: 600; letter-spacing: .04em; color: var(--mp-sub); }
+.mp-input, .mp-form select { width: 100%; box-sizing: border-box; height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid #DCDCDC !important;
+  background: #FFFFFF !important; color: var(--mp-ink) !important; font-family: var(--mp-sans); font-size: 15px; outline: none; }
+.mp-input:focus, .mp-form select:focus { border-color: #800020 !important; }
+.mp-upload .mb-7 { margin-bottom: 4px; }
+.mp-upload button { height: 36px; padding: 0 16px !important; border-radius: 18px !important; border: 0 !important; background: #E4E6EB !important;
+  color: #050505 !important; font-family: var(--mp-fb); font-size: 14px !important; font-weight: 600 !important; }
+.mp-upload button + button { margin-left: 8px !important; }

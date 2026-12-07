@@ -14680,7 +14680,10 @@ const IconMessenger = ({ knockout }) => (
     <path d="M6.4 14.1l3.4-3.6 2.5 2.4 3.4-3.6" fill="none" stroke={knockout} strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
-function MusicianProfile({ student, conservatory, connCount, onBack, onMessage, connect, locked, onApply, owner, people, onOpenPerson }) {
+// learnerView (a learner opening a teacher): { actions, teachingNote, after } replaces
+// Connect/Message with the learner's teaching-request button, hides the
+// connection count and likes, and adds the teaching/links notes the old page had.
+function MusicianProfile({ student, conservatory, connCount, onBack, onMessage, connect, locked, onApply, owner, people, onOpenPerson, learnerView }) {
   // "N connections": on your own profile it scrolls to your list; on someone
   // else's it opens theirs (member_connections), each one tappable.
   const connRef = useRef(null);
@@ -14739,6 +14742,7 @@ function MusicianProfile({ student, conservatory, connCount, onBack, onMessage, 
   // burgundy.
   const [likes, setLikes] = useState(null);   // { n, mine }
   useEffect(() => {
+    if (learnerView) return undefined;
     let live = true;
     (async () => {
       const [{ data: n, error }, { data: mine }] = await Promise.all([
@@ -14788,7 +14792,7 @@ function MusicianProfile({ student, conservatory, connCount, onBack, onMessage, 
           <div className="mp-who">
             <h1 className="mp-name"><span data-no-translate="">{s.name}</span>{s.conservatoryVerified && <NxVerified size={20} />}</h1>
             <div className="mp-sub-row">
-              {!owner && nConn != null && (
+              {!owner && !learnerView && nConn != null && (
                 <button type="button" className="mp-conn-count" onClick={openConnections} disabled={!nConn}>
                   {nConn === 1 ? "1 connection" : `${nConn} connections`}
                 </button>
@@ -14820,6 +14824,8 @@ function MusicianProfile({ student, conservatory, connCount, onBack, onMessage, 
             <button type="button" className="mp-btn is-solid" onClick={owner.onEdit}><Pencil size={17} strokeWidth={2.2} />Edit profile</button>
             {owner.onLogout && <button type="button" className="mp-btn is-grey" onClick={owner.onLogout}>Log Out</button>}
           </div>
+        ) : learnerView ? (
+          <div className="mp-actions">{learnerView.actions}</div>
         ) : locked ? (
           <div className="mp-actions"><button type="button" className="mp-btn is-solid" onClick={onApply}>{`Sign up to message ${first}`}</button></div>
         ) : (cfg || onMessage) && (
@@ -14841,6 +14847,8 @@ function MusicianProfile({ student, conservatory, connCount, onBack, onMessage, 
             ))}
           </nav>
         )}
+
+        {learnerView && links.length === 0 && <p className="mp-quiet mp-nolinks">No links shared.</p>}
 
         {s.bio && (
           <section className="mp-sec">
@@ -14865,6 +14873,13 @@ function MusicianProfile({ student, conservatory, connCount, onBack, onMessage, 
               {t.mode !== "online" && (t.cities || []).length > 0 && <div><dt>Locations</dt><dd data-no-translate="">{t.cities.join(", ")}</dd></div>}
             </dl>
             {!owner && <SellerTypeLine id={s.id} />}
+            {learnerView?.teachingNote}
+          </section>
+        )}
+        {learnerView && !t.open && (
+          <section className="mp-sec">
+            <h2 className="mp-h">Teaching</h2>
+            <p className="mp-quiet">Not offering lessons</p>
           </section>
         )}
         {t.open && t.pitch && (
@@ -14964,6 +14979,8 @@ function MusicianProfile({ student, conservatory, connCount, onBack, onMessage, 
             <p className="mp-text" data-no-translate="">{s.composerDay}</p>
           </section>
         )}
+
+        {learnerView?.after}
 
         {owner?.onDeleteAccount && (
           <div className="mp-danger">
@@ -16530,7 +16547,7 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
   const openMyProfile = () => { if (appTab !== "profile") learnerPrevTab.current = appTab; setSelectedId(null); setAppTab("profile"); };
   const learnerAvatar = <ArtiumMenu onProfile={openMyProfile} onLogout={onLogout} legalSheet={TermsSheet} />;
   return (
-    <div className={`min-h-full flex flex-col artium-has-tabs${appTab === "map" && !selectedId ? " tm-tab-map" : ""}`} style={{ background: C.inkSoft, color: C.ivory }}>
+    <div className={`min-h-full flex flex-col artium-has-tabs${appTab === "map" && !selectedId ? " tm-tab-map" : ""}${(appTab === "map" && selectedId) || appTab === "profile" ? " tm-learner-mp" : ""}`} style={{ background: C.inkSoft, color: C.ivory }}>
       {/* Same header the conservatory side draws on its network/welcome
           screen — back puck, wordmark, passive member count, play/pause,
           avatar — reused verbatim so the learner never lands on a page that
@@ -16538,7 +16555,7 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
           that used to sit here (Logo + tab pills + controls): that strip
           was this screen's only chrome, so there is nothing left to
           duplicate now that this header covers the same ground. */}
-      {appTab !== "messages" && appTab !== "lesson" && (
+      {appTab !== "messages" && appTab !== "lesson" && !(MODERN && ((appTab === "map" && selectedId) || appTab === "profile")) && (
       <header className="artium-net-bar">
         {/* The profile tab (where editing lives) goes arrowless, matching
             the student side — the bottom bar does the walking there. */}
@@ -16761,6 +16778,37 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
             <div style={{ fontSize: 15, color: C.inkText, lineHeight: 1.6 }}>{children}</div>
           </div>
         );
+        if (MODERN) {
+          // The musicians' profile page, seen by a learner: same .mp design,
+          // the teaching request in place of Connect / Message. Its own round
+          // back (closes the profile, as the in-page arrow always did); the app
+          // bar is hidden above so there is only one arrow.
+          const firstName = selected.name.split(" ")[0];
+          const reqBtn = status === "accepted" ? (
+            <button type="button" className="mp-btn is-grey" disabled><Check size={17} strokeWidth={2.2} />Accepted</button>
+          ) : status === "pending" ? (
+            <button type="button" className="mp-btn is-grey" disabled>Request sent…</button>
+          ) : (
+            <button type="button" className="mp-btn is-solid" onClick={() => onSendRequest(selected.id)}><Send size={17} strokeWidth={2.2} />Send teaching request</button>
+          );
+          return (
+            <MusicianProfile student={selected} conservatory={selCons} onBack={() => setSelectedId(null)}
+              learnerView={{
+                actions: reqBtn,
+                teachingNote: selected.teaching?.open && payReadyIds && !isPayReady(selected.id)
+                  ? <p className="mp-quiet" style={{ marginTop: 8 }}>Not taking paid bookings yet</p> : null,
+                after: status === "accepted" ? (
+                  <section className="mp-sec">
+                    <p className="mp-text"><Check size={14} strokeWidth={2.4} style={{ display: "inline-block", verticalAlign: "-2px", marginRight: 6, color: "#800020" }} />{firstName} accepted — open <button type="button" className="mp-inline" onClick={() => setAppTab("lesson")}>Lesson Room</button> to get started.</p>
+                  </section>
+                ) : status === "pending" ? (
+                  <section className="mp-sec">
+                    <p className="mp-text lg-blink">Request sent — waiting for {firstName} to accept…</p>
+                  </section>
+                ) : null,
+              }} />
+          );
+        }
         return (
           <div style={{ maxWidth: 640, margin: "0 auto", padding: "40px 24px" }}>
             {/* This screen's own back — a different level than the header
@@ -17036,6 +17084,98 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
             <div style={{ fontSize: 15, color: C.inkText, lineHeight: 1.6 }}>{children}</div>
           </div>
         );
+        if (MODERN) {
+          // The musicians' own-profile design (.mp), without cover, connections
+          // or likes: a learner has none. Same handlers as the classic block below.
+          const prevTab = learnerPrevTab.current;
+          const goBack = () => { const t = learnerPrevTab.current; learnerPrevTab.current = null; setAppTab(t); };
+          const saveDisabled = !editName.trim() || !locF.ok;
+          return (
+            <div className="mp">
+              <div className="mp-inner">
+                <div className="mp-hero is-blank">
+                  {prevTab && <button type="button" className="mp-back" onClick={goBack} aria-label="Back"><BackArrow size={24} /></button>}
+                </div>
+                <header className="mp-id">
+                  <button type="button" className="mp-portrait mp-portrait-btn" onClick={() => setEditingProfile(true)} title="Change photo" aria-label="Change photo">
+                    {learner?.photoUrl ? <img src={learner.photoUrl} alt="" /> : <span>{initials(learner?.name || "?")}</span>}
+                  </button>
+                  <div className="mp-who">
+                    <h1 className="mp-name"><span data-no-translate="">{learner?.name}</span></h1>
+                  </div>
+                </header>
+                {(learner?.instrument || learner?.location) && (
+                  <div className="mp-details">
+                    <div className="mp-lines">
+                      {learner?.instrument && <p className="mp-meta">{learner.instrument}</p>}
+                      {learner?.location && <p className="mp-place"><span data-no-translate="">{learner.location}</span></p>}
+                    </div>
+                  </div>
+                )}
+                <div className="mp-actions">
+                  <button type="button" className="mp-btn is-solid" onClick={() => setEditingProfile(true)}><Pencil size={17} strokeWidth={2.2} />Edit</button>
+                  {onLogout && <button type="button" className="mp-btn is-grey" onClick={onLogout}>Log out</button>}
+                </div>
+
+                {learner?.bio && (
+                  <section className="mp-sec">
+                    <h2 className="mp-h">About me</h2>
+                    <p className="mp-text" data-no-translate="">{learner.bio}</p>
+                  </section>
+                )}
+
+                {(learner?.instrument || learner?.location) && (
+                  <section className="mp-sec">
+                    <dl className="mp-facts">
+                      {learner?.instrument && <div><dt>Instrument</dt><dd data-no-translate="">{learner.instrument}</dd></div>}
+                      {learner?.location && <div><dt>Location</dt><dd data-no-translate="">{learner.location}</dd></div>}
+                    </dl>
+                  </section>
+                )}
+
+                {editingProfile && (
+                  <section className="mp-sec mp-form">
+                    <h2 className="mp-h">Edit profile</h2>
+                    <div className="mp-upload">
+                      <PhotoUpload name={editName || learner?.name} photoUrl={editPhotoUrl} onChange={(url) => { setEditPhotoUrl(url); setSaved(false); }} />
+                    </div>
+                    <label className="mp-label">FULL NAME</label>
+                    <input value={editName} onChange={(e) => { setEditName(e.target.value); setSaved(false); }} className="mp-input" placeholder="Your name" />
+                    <label className="mp-label">CITY</label>
+                    <input value={locF.city} onChange={(e) => { locF.setCity(e.target.value); setSaved(false); }} className="mp-input" placeholder="City" />
+                    <div onChange={() => setSaved(false)}>
+                      <label className="mp-label">COUNTRY</label>
+                      <CountrySelect f={locF} noEmpty={!!learner?.countryCode} style={{}} />
+                    </div>
+                    {saveError && <p className="mp-cover-err" style={{ margin: "12px 0 0" }}>{saveError}</p>}
+                    <div className="mp-actions" style={{ padding: "18px 0 0" }}>
+                      <button type="button" className="mp-btn is-solid" disabled={saveDisabled} style={{ opacity: saveDisabled ? 0.5 : 1 }}
+                        onClick={async () => { if (await saveProfile()) setEditingProfile(false); }}>
+                        {saved ? "Saved ✓" : "Save changes"}
+                      </button>
+                      <button type="button" className="mp-btn is-grey" onClick={() => setEditingProfile(false)}>Cancel</button>
+                    </div>
+                  </section>
+                )}
+
+                {onDeleteAccount && (
+                  <div className="mp-danger">
+                    {!confirmDelete ? (
+                      <button type="button" onClick={() => setConfirmDelete(true)}>Delete account</button>
+                    ) : (<>
+                      <p>Are you sure?</p>
+                      <span>
+                        <button type="button" className="is-yes" disabled={deleting} onClick={async () => { setDeleting(true); await onDeleteAccount(); setDeleting(false); }}>{deleting ? "Deleting…" : "Yes, delete"}</button>
+                        <button type="button" onClick={() => setConfirmDelete(false)}>Cancel</button>
+                      </span>
+                    </>)}
+                  </div>
+                )}
+                <LegalLinks />
+              </div>
+            </div>
+          );
+        }
         return (
           <div style={{ maxWidth: 640, margin: "0 auto", padding: "40px 24px" }}>
             {/* Header */}
