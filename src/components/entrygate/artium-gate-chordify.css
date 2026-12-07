@@ -941,7 +941,7 @@ html.theme-modern .cgate.cg-v2 .cf .cf-card.is-on .cf-cap-row.cf-cap-row.cf-cap-
 /* White tiles (owner, 2026-12-07) with a hairline so they still read on the
    white page. ".cg-list" covers both Explore and Why artium (the Why list is
    built as the same kind of list). */
-html.theme-modern .cgate.cg-v2 .cg-list .cg-row-tile{background:#FFFFFF !important;border:1px solid #EBEBEB !important;box-shadow:none !important;color:#000000 !important}
+html.theme-modern .cgate.cg-v2 .cg-list .cg-row-tile{background:#FFFFFF !important;border:1px solid #D9D9D9 !important;box-shadow:none !important;color:#000000 !important}
 html.theme-modern .cgate.cg-v2 .cg-tag{background:#F2F2F2 !important;color:#717171 !important}
 /* 4. Why artium: black icons. */
 html.theme-modern .cgate.cg-v2 .cg-trust-tile{color:#000000 !important}
