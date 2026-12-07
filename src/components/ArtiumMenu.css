@@ -67,3 +67,28 @@
 /* The menu's app logo in the radio button's glossy old rose. */
 .am-panel .am-mark{background:linear-gradient(165deg,#D58A97 0%,#B45E6D 42%,#A8505F 60%,#8A3B49 100%) !important;
   box-shadow:inset 0 1px 0 rgba(255,255,255,.55),inset 0 -2px 4px rgba(70,15,30,.28),0 2px 6px -2px rgba(110,40,55,.45)}
+/* ---- The new design, as on the rest of the app: a flat white header (no
+   floating card), Fira Sans 600 black row labels, grey #717171 for what is
+   secondary, #EDEDED hairlines, grey #F2F2F2 fills, pill buttons. ---- */
+.am-panel{color:#222222}
+.am-card{margin:0 0 8px;padding:4px 16px 14px;border-radius:0;box-shadow:none}
+.am-name em{color:#717171}
+.am-panel .am-x{width:32px;height:32px;background:#F2F2F2;color:#222222}
+.am-list,.am-sec{border-color:#EDEDED}
+.am-row{color:#000000;font:600 16px/1.3 'Fira Sans',system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:14px 16px}
+.am-row svg{color:#000000}
+.am-row svg:last-child{color:#717171}
+.am-row:active{background:#F7F7F7}
+.am-body{color:#222222;font-size:15px}
+.am-faq dd{color:#717171}
+.am-sub{color:#717171;font-size:12px;letter-spacing:.06em}
+.am-choices{border-radius:12px;background:#F2F2F2}
+.am-choices button{color:#222222}
+.am-choices button + button{border-top-color:#E6E6E6}
+.am-choices button.is-on{font-weight:600;color:#000000}
+.am-link{color:#222222}
+.am-link svg{color:#717171}
+.am-btn{height:40px;border-radius:999px;background:#FFFFFF;border:1px solid #DDDDDD;color:#222222}
+.am-btn:active{background:#F7F7F7}
+.am-panel .am-logout{height:44px;border-radius:999px;background:#F2F2F2;color:#000000;font-weight:600}
+.am-panel .am-logout:active{background:#E8E8E8}
