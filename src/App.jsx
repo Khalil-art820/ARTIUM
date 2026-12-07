@@ -13788,7 +13788,14 @@ function NetworkExplorer({ students, allCons, myId, myConservatoryId, onOpenStud
   }
   const guard = (fn) => () => { if (isGuest) { onGuestClick && onGuestClick(); return; } fn(); };
 
-  const FILTERS = [
+  // The learner's Find a teacher page leads with where: City, Conservatory,
+  // then Instrument and Level. The musicians' Network keeps its order.
+  const FILTERS = learnerMode ? [
+    { key: "countries", label: "City" },
+    { key: "cons", label: "Conservatory" },
+    { key: "instruments", label: "Instrument" },
+    { key: "levels", label: "Level" },
+  ] : [
     { key: "instruments", label: "Instrument" },
     { key: "countries", label: "City" },
     { key: "levels", label: "Level" },
