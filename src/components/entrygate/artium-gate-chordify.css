@@ -938,8 +938,10 @@ html.theme-modern .cgate.cg-v2 .cf .cf-card.is-on .cf-cap-row.cf-cap-row.cf-cap-
   font-family:'Fira Sans',system-ui,-apple-system,sans-serif !important;font-weight:600 !important;font-style:normal !important;
   font-size:clamp(16px,4.8vw,20px) !important;letter-spacing:0 !important;text-shadow:none !important;color:#000000 !important}
 /* 3. Explore: black line icons on grey tiles; grey number labels. */
-/* Off-white tiles (owner, 2026-12-07), with a hairline so they still read on the white page. */
-html.theme-modern .cgate.cg-v2 .cg-list .cg-row-tile{background:#FAF8F3 !important;border:1px solid #EFEBE4 !important;box-shadow:none !important;color:#000000 !important}
+/* White tiles (owner, 2026-12-07) with a hairline so they still read on the
+   white page. ".cg-list" covers both Explore and Why artium (the Why list is
+   built as the same kind of list). */
+html.theme-modern .cgate.cg-v2 .cg-list .cg-row-tile{background:#FFFFFF !important;border:1px solid #EBEBEB !important;box-shadow:none !important;color:#000000 !important}
 html.theme-modern .cgate.cg-v2 .cg-tag{background:#F2F2F2 !important;color:#717171 !important}
 /* 4. Why artium: black icons. */
 html.theme-modern .cgate.cg-v2 .cg-trust-tile{color:#000000 !important}
