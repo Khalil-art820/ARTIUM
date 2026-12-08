@@ -2676,6 +2676,8 @@ export default function App() {
   // every other entrance wants the map. Reset to "map" after profile use
   // happens at each entrance below.
   const [learnerStartTab, setLearnerStartTab] = useState(() => (nav0?.screen === "learnerMap" && sessionStorage.getItem("artium_learner_tab")) || "map");
+  // The hirer app's tab to open on when they come back from Home (owner, 2026-12-08).
+  const [hirerStartTab, setHirerStartTab] = useState("pianists");
   // A gate-bell tap carries its destination across the screen switch.
   const [learnerEntryFocus, setLearnerEntryFocus] = useState(null);
   // A promo-verdict bell tap opens PromoteMe directly on the right
@@ -5603,6 +5605,12 @@ export default function App() {
           items={
             // A signed-in learner gets their own bar, as inside their app:
             // no Promote, and Lessons once a teacher has accepted them.
+            // A signed-in hirer gets the hirer app's own bar (owner, 2026-12-08).
+            !myProfile && !learnerProfile && authUser?.user_metadata?.role === "concert_hirer" ? [
+              { k: "pianists", label: "Pianists", Icon: Music2 },
+              { k: "bookings", label: "Bookings", Icon: BookOpen },
+              { k: "home", label: "Home", Icon: IconHomeArch },
+            ] :
             !myProfile && learnerProfile ? [
               { k: "home", label: "Home", Icon: IconHomeArch },
               { k: "map", label: "Teachers", Icon: MODERN ? IconHalves : Map },
@@ -5617,11 +5625,12 @@ export default function App() {
               : STUDENT_TABS
           }
           active="home"
-          dimmed={!myProfile && !learnerProfile}
+          dimmed={!myProfile && !learnerProfile && authUser?.user_metadata?.role !== "concert_hirer"}
           modern={MODERN}
           dots={!myProfile && learnerProfile ? { lesson: !!tabAttention.lessons } : tabDots}
           onTab={(k) => {
             if (k === "home") return;
+            if (!myProfile && !learnerProfile && authUser?.user_metadata?.role === "concert_hirer") { setHirerStartTab(k); setScreen("hirerApp"); return; }
             if (!myProfile && learnerProfile) { setLearnerStartTab(k); setScreen("learnerMap"); return; }
             setScreen("app"); setAppTabPersist(k);
           }}
@@ -5721,6 +5730,7 @@ export default function App() {
       {view === "hirerApp" && (
         <HirerApp
           authUser={authUser}
+          initialTab={hirerStartTab}
           students={students}
           onHome={goHome}
           onLogout={handleLogout}
@@ -7871,13 +7881,13 @@ function ConcertInquiryForm({ pianist, hirerMeta, onSubmit, onCancel, submitting
  * bottom bar, reusing BottomTabs rather than the app-wide one so a hirer
  * session never has to thread its screen through App()'s own routing.
  */
-function HirerApp({ authUser, students, onHome }) {
+function HirerApp({ authUser, students, onHome, initialTab }) {
   const meta = authUser?.user_metadata || {};
   const hirerName = meta.hirer_name || "";
   const hirerEmail = authUser?.email || "";
   const myId = authUser?.id;
 
-  const [tab, setTab] = useState("pianists");
+  const [tab, setTab] = useState(initialTab === "bookings" ? "bookings" : "pianists");
   const [selectedPianistId, setSelectedPianistId] = useState(null);
   const [composing, setComposing] = useState(false);
   const [activeInquiryId, setActiveInquiryId] = useState(null);
