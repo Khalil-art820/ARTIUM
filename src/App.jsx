@@ -7999,6 +7999,8 @@ function SignupFlow({ draft, update, toggleTaste, step, setStep, editing, onSubm
       // The city is required (owner, 2026-12-07): it is what places the member
       // on the globe, so it must come with coordinates from the search.
       && !!draft.homeCity && Number.isFinite(draft.homeCity.lat) && Number.isFinite(draft.homeCity.lng)
+      // …and it has to be in the country of residence (owner, 2026-12-08).
+      && !homeCityMismatch(draft)
       // A year or Diploma is required; Masters / Doctoral are optional extras.
       && (() => { const st = parseStudy(draft.years); return !!st.year || st.graduated; })(),
     // On the document route the upload is what gates the step — a conservatory
@@ -8483,29 +8485,28 @@ function CountrySelect({ f, style, noEmpty, teacher }) {
    otherwise (search down, unknown place); it is refused only when the search
    finds that exact name in another country and not in this one. */
 const _cityNorm = (x) => String(x || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
-async function photonPlaces(term, cc, signal) {
+async function photonPlaces(term, cc, signal, langOverride) {
   const ui = currentLanguage();
-  const lang = ["de", "fr"].includes(ui) ? ui : "en";
+  const lang = langOverride || (["de", "fr"].includes(ui) ? ui : "en");
   const tags = ["place:city", "place:town", "place:village"].map((t) => `&osm_tag=${encodeURIComponent(t)}`).join("");
   const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(term)}&limit=8&lang=${lang}${cc ? `&countrycode=${cc}` : ""}${tags}`, { signal });
   const d = await r.json();
   return (d.features || []).map((f) => {
     const p = f.properties || {};
-    return { name: p.name || "", cc: String(p.countrycode || "").toUpperCase(), sub: [p.county, p.state].filter((x) => x && x !== p.name).filter((x, i, a) => a.indexOf(x) === i).join(", ") };
+    const [lng, lat] = f.geometry?.coordinates || [];
+    return { name: p.name || "", cc: String(p.countrycode || "").toUpperCase(), country: p.country || "", lat, lng,
+      sub: [p.county, p.state].filter((x) => x && x !== p.name).filter((x, i, a) => a.indexOf(x) === i).join(", ") };
   }).filter((x) => x.name);
 }
-function ResidenceCityField({ f, onBad }) {
+// The country select for a location field whose city must sit inside it: a
+// country the person picks empties the city (it belonged to the old one).
+// Only their own change does this, never a form filling itself in.
+const countryResetsCity = (f) => ({ ...f, setCountry: (v) => { if (v !== f.country && f.city) f.setCity(""); f.setCountry(v); } });
+function ResidenceCityField({ f, onBad, inputClassName, onEdit }) {
   const [hits, setHits] = useState([]);
   const [bad, setBad] = useState(false);
   const picked = useRef(f.city.trim());
-  const prevCountry = useRef(f.country);
   const flag = (v) => { setBad(v); onBad && onBad(v); };
-  // A new country empties the city: the old one belonged to the old country.
-  useEffect(() => {
-    if (prevCountry.current && prevCountry.current !== f.country && f.city) { picked.current = ""; f.setCity(""); }
-    prevCountry.current = f.country;
-    // eslint-disable-next-line
-  }, [f.country]);
   useEffect(() => {
     const term = f.city.trim();
     const cc = f.country;
@@ -8529,9 +8530,9 @@ function ResidenceCityField({ f, onBad }) {
   }, [f.city, f.country]);
   return (
     <>
-      <SuggestInput value={f.city} onChange={(v) => f.setCity(v)} suggestions={hits}
-        onPick={(h) => { picked.current = h.name; f.setCity(h.name); setHits([]); flag(false); }}
-        placeholder={f.country ? "Start typing, e.g. Paris" : "Choose the country first"} disabled={!f.country} />
+      <SuggestInput value={f.city} onChange={(v) => { f.setCity(v); onEdit && onEdit(); }} suggestions={hits}
+        onPick={(h) => { picked.current = h.name; f.setCity(h.name); setHits([]); flag(false); onEdit && onEdit(); }}
+        placeholder={f.country ? "Start typing, e.g. Paris" : "Choose the country first"} disabled={!f.country} inputClassName={inputClassName} />
       {bad
         ? <p role="alert" style={{ margin: "8px 2px 0", fontSize: 13, lineHeight: 1.5, color: "#B3261E" }}>This city isn't in the country of residence above. Pick one from the list.</p>
         : <p className="su-link-note" style={{ marginTop: 8 }}><Info size={17} strokeWidth={1.8} aria-hidden="true" />Must be a city in the country of residence above.</p>}
@@ -8964,24 +8965,27 @@ function HomeCityField({ draft, update }) {
   const [q, setQ] = useState("");
   const [hits, setHits] = useState([]);
   const city = draft.homeCity;
+  const cc = draft.countryCode || "";
+  // Only the country of residence's cities, towns and villages (owner,
+  // 2026-12-08), as in the learner sign-up; names in English as before, since
+  // they show on the member's card to everyone.
   useEffect(() => {
     const term = q.trim();
-    if (term.length < 2) { setHits([]); return; }
+    if (!cc || term.length < 2) { setHits([]); return; }
     const ctrl = new AbortController();
     const timer = setTimeout(async () => {
       try {
-        const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(term)}&limit=8&lang=en&osm_tag=place:city&osm_tag=place:town`, { signal: ctrl.signal });
-        const d = await r.json();
         const seen = new Set();
-        setHits((d.features || []).map((f) => {
-          const p = f.properties || {}; const [lng, lat] = f.geometry?.coordinates || [];
-          return { key: `${p.name}|${p.state || ""}|${p.country || ""}`, label: p.name, sub: [p.state, p.country].filter(Boolean).join(", "), name: p.name, country: p.country || "", lat, lng };
-        }).filter((x) => x.name && Number.isFinite(x.lat) && Number.isFinite(x.lng) && (seen.has(x.key) ? false : seen.add(x.key))));
+        setHits((await photonPlaces(term, cc, ctrl.signal, "en"))
+          .filter((h) => h.cc === cc && Number.isFinite(h.lat) && Number.isFinite(h.lng))
+          .map((h) => ({ key: `${h.name}|${h.sub}`, label: h.name, sub: h.sub, name: h.name, country: h.country, cc: h.cc, lat: h.lat, lng: h.lng }))
+          .filter((x) => (seen.has(x.key) ? false : seen.add(x.key))));
       } catch { /* offline or aborted */ }
     }, 250);
     return () => { clearTimeout(timer); ctrl.abort(); };
-  }, [q]);
-  const pick = (h) => { update({ homeCity: { name: h.name, country: h.country, lat: h.lat, lng: h.lng }, homeCityTouched: true }); setQ(""); setHits([]); };
+  }, [q, cc]);
+  const pick = (h) => { update({ homeCity: { name: h.name, country: h.country, cc: h.cc, lat: h.lat, lng: h.lng }, homeCityTouched: true }); setQ(""); setHits([]); };
+  const mismatch = homeCityMismatch(draft);
   return (
     <Field label="Your city" req>
       {city ? (
@@ -8989,13 +8993,26 @@ function HomeCityField({ draft, update }) {
           <Chip active onClick={() => update({ homeCity: null, homeCityTouched: true })}>{city.country ? `${city.name}, ${city.country}` : city.name} ✕</Chip>
         </div>
       ) : (
-        <SuggestInput value={q} onChange={setQ} placeholder="Start typing, e.g. Paris" suggestions={hits} onPick={pick} />
+        <SuggestInput value={q} onChange={setQ} placeholder={cc ? "Start typing, e.g. Paris" : "Choose the country first"} disabled={!cc} suggestions={hits} onPick={pick} />
       )}
-      <p className="su-link-note" style={{ marginTop: 8 }}>
+      {mismatch
+        ? <p role="alert" style={{ margin: "8px 2px 0", fontSize: 13, lineHeight: 1.5, color: "#B3261E" }}>This city isn't in the country of residence above. Pick one from the list.</p>
+        : <p className="su-link-note" style={{ marginTop: 8 }}><Info size={17} strokeWidth={1.8} aria-hidden="true" />Must be a city in the country of residence above.</p>}
+      <p className="su-link-note" style={{ marginTop: 6 }}>
         <Info size={17} strokeWidth={1.8} aria-hidden="true" />Places you on the globe and shows on your card.
       </p>
     </Field>
   );
+}
+// A saved city that belongs to another country than the country of residence:
+// from the code stored at the pick, else read from its country name. Unknown
+// counts as a match (nothing to go on).
+function homeCityMismatch(d) {
+  const hc = d && d.homeCity;
+  const cc = d && d.countryCode;
+  if (!hc || !cc) return false;
+  const iso = hc.cc || guessCountryIso(_countryRows, { homeCity: hc });
+  return !!iso && iso !== cc;
 }
 
 function StepIntro({ draft, update }) {
@@ -9023,7 +9040,9 @@ function StepIntro({ draft, update }) {
     // eslint-disable-next-line
   }, [cRows]);
   const countryF = { list: cRows, failed: cFailed, loading: !cRows && !cFailed, country: draft.countryCode || "",
-    setCountry: (v) => update({ countryCode: v }), retry: () => setCAttempt((n) => n + 1) };
+    // A new country empties the city (owner, 2026-12-08): it belonged to the old one.
+    setCountry: (v) => update(v !== (draft.countryCode || "") && draft.homeCity ? { countryCode: v, homeCity: null, homeCityTouched: true } : { countryCode: v }),
+    retry: () => setCAttempt((n) => n + 1) };
   const picked = instrumentsOf(draft);
   const full = picked.length >= MAX_INSTRUMENTS;
   // The chips are a view of draft.years, not a second copy of it. Parsing on
@@ -9365,12 +9384,12 @@ const DOOR_LABEL = {
 /* A text field with a short list of suggestions under it while it has focus.
  * Free text is still allowed — a suggestion only fills the field. Items take
  * mousedown so the tap lands before the field's blur closes the list. */
-function SuggestInput({ value, onChange, suggestions, onPick, placeholder, disabled }) {
+function SuggestInput({ value, onChange, suggestions, onPick, placeholder, disabled, inputClassName }) {
   const [focused, setFocused] = useState(false);
   const open = focused && !disabled && suggestions.length > 0;
   return (
     <span style={{ position: "relative", display: "block" }}>
-      <input style={inputStyle} value={value} placeholder={placeholder} disabled={disabled} autoComplete="off"
+      <input className={inputClassName} style={inputClassName ? undefined : inputStyle} value={value} placeholder={placeholder} disabled={disabled} autoComplete="off"
         onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
         // Typing again after a pick reopens the list (the field never lost
         // focus, so onFocus would not fire).
@@ -16169,7 +16188,7 @@ function LearnerSignup({ onSubmit, onBack, error, authUser, initial }) {
               <input style={inputStyle} value={learnerAge} onChange={(e) => setLearnerAge(e.target.value)} placeholder="e.g. 10" autoComplete="off" />
             </Field>
             <Field label="Country of residence" req>
-              <CountrySelect f={locOther} />
+              <CountrySelect f={countryResetsCity(locOther)} />
             </Field>
             <Field label="City" req>
               <ResidenceCityField f={locOther} onBad={setCityBadOther} />
@@ -16210,7 +16229,7 @@ function LearnerSignup({ onSubmit, onBack, error, authUser, initial }) {
               <input style={inputStyle} value={name} onChange={(e) => setName(e.target.value)} placeholder="Your full name" autoComplete="off" autoFocus />
             </Field>
             <Field label="Country of residence" req>
-              <CountrySelect f={locSelf} />
+              <CountrySelect f={countryResetsCity(locSelf)} />
             </Field>
             <Field label="City" req>
               <ResidenceCityField f={locSelf} onBad={setCityBadSelf} />
@@ -16691,6 +16710,7 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
     country: learner?.countryCode || "", preselect: false, edit: true,
   });
   const [saveError, setSaveError] = useState("");
+  const [cityBadEdit, setCityBadEdit] = useState(false);
   const [editPhotoUrl, setEditPhotoUrl] = useState(learner?.photoUrl || "");
   const [saved, setSaved] = useState(false);
   const [editingProfile, setEditingProfile] = useState(false);
@@ -17371,7 +17391,7 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
           const prevTab = learnerPrevTab.current;
           const goBack = () => { const t = learnerPrevTab.current; learnerPrevTab.current = null; setAppTab(t); };
           // City is required, as in the sign-up (owner, 2026-12-07).
-          const saveDisabled = !editName.trim() || !locF.ok || locF.city.trim().length < 2;
+          const saveDisabled = !editName.trim() || !locF.ok || locF.city.trim().length < 2 || cityBadEdit;
           return (
             <div className="mp">
               <div className="mp-inner">
@@ -17424,11 +17444,12 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
                     <label className="mp-label">FULL NAME</label>
                     <input value={editName} onChange={(e) => { setEditName(e.target.value); setSaved(false); }} className="mp-input" placeholder="Your name" />
                     <div onChange={() => setSaved(false)}>
-                      <label className="mp-label">COUNTRY</label>
-                      <CountrySelect f={locF} noEmpty={!!learner?.countryCode} style={{}} />
+                      <label className="mp-label">COUNTRY OF RESIDENCE</label>
+                      <CountrySelect f={countryResetsCity(locF)} noEmpty={!!learner?.countryCode} style={{}} />
                     </div>
                     <label className="mp-label">CITY<span aria-hidden="true" style={{ color: "#B3261E", marginLeft: 3 }}>*</span></label>
-                    <input value={locF.city} onChange={(e) => { locF.setCity(e.target.value); setSaved(false); }} className="mp-input" placeholder="City" required aria-required="true" />
+                    {/* Suggestions from the country of residence, as in the sign-up (owner, 2026-12-08). */}
+                    <ResidenceCityField f={locF} onBad={setCityBadEdit} inputClassName="mp-input" onEdit={() => setSaved(false)} />
                     {saveError && <p className="mp-cover-err" style={{ margin: "12px 0 0" }}>{saveError}</p>}
                     <div className="mp-actions" style={{ padding: "18px 0 0" }}>
                       <button type="button" className="mp-btn is-solid" disabled={saveDisabled} style={{ opacity: saveDisabled ? 0.5 : 1 }}

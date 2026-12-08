@@ -185,3 +185,8 @@ html.theme-modern .su-edit .su-doorrow > svg{color:#000000}
    disabled it is the app's grey instead of beige. */
 html.theme-modern .su-edit button[style*="background: rgb(8, 104, 104)"]:not([data-on]){border-radius:999px !important}
 html.theme-modern .su-edit button[style*="rgb(236, 231, 226)"]{background:#F2F2F2 !important;color:#9A9A9A !important;border-radius:999px !important;opacity:1 !important}
+/* The city suggestions in the learner's Edit profile (.mp), as in the forms. */
+html.theme-modern .mp .su-suggest{border-color:#EBEBEB;border-radius:12px}
+html.theme-modern .mp .su-suggest button:hover,html.theme-modern .mp .su-suggest button:focus{background:#F7F7F7}
+html.theme-modern .mp .su-suggest em{color:#717171}
+html.theme-modern .mp .su-link-note,html.theme-modern .mp .su-link-note svg{color:#717171}
