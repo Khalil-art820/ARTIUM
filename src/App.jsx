@@ -16024,24 +16024,45 @@ function LearnerSignup({ onSubmit, onBack, error, authUser, initial }) {
     <div className="min-h-full su-reg su-edit" style={{ background: C.ink, color: C.ivory }}>
       <div className="max-w-2xl mx-auto px-6 pt-8">
         <div className="flex items-center gap-3">
-          <button onClick={onBack} style={{ color: C.ivoryDim, background: "none", border: "none", cursor: "pointer", display: "flex", alignItems: "center", padding: 0 }}>
+          <button onClick={onBack} aria-label="Back" style={{ color: MODERN ? "#000000" : C.ivoryDim, background: "none", border: "none", cursor: "pointer", display: "flex", alignItems: "center", padding: 0 }}>
             <BackArrow />
           </button>
-          {MODERN ? <span className="artium-net-word" aria-label="Artium"><ArtiumWordmark className="awm awm--bar" title="" /></span> : <Logo slogan />}
+          {/* New design (owner, 2026-12-08): only the back arrow, no wordmark. */}
+          {!MODERN && <Logo slogan />}
         </div>
-        <h2 className="artium-su-title" style={{ marginTop: 22 }}>
+        {/* New design: no title or intro on screen (the title stays for screen readers). */}
+        <h2 className={`artium-su-title${MODERN ? " sr-only" : ""}`} style={{ marginTop: 22 }}>
           {isForOther ? "About the learner" : "Tell us about you"}
         </h2>
-        <p className="mt-2" style={{ color: C.ivoryDim, fontSize: 15, lineHeight: 1.6 }}>
-          {isForOther
-            ? "Tell us about the person you're registering. This helps us find the right teacher for them."
-            : "We'll show conservatory musicians who give lessons near you."}
-        </p>
+        {!MODERN && (
+          <p className="mt-2" style={{ color: C.ivoryDim, fontSize: 15, lineHeight: 1.6 }}>
+            {isForOther
+              ? "Tell us about the person you're registering. This helps us find the right teacher for them."
+              : "We'll show conservatory musicians who give lessons near you."}
+          </p>
+        )}
       </div>
 
       <div className="max-w-2xl mx-auto px-6 py-10">
         <>
             <Field label="Who is this registration for?" req>
+              {/* New design: each pill as wide as its words (outlined, black
+                  when chosen); they wrap onto two lines on a narrow phone
+                  rather than stretching "For me" to half the width. */}
+              {MODERN ? (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                  {[
+                    { value: "self", label: "For me" },
+                    { value: "other", label: "On behalf of someone (e.g. my child)" },
+                  ].map((opt) => (
+                    <button key={opt.value} type="button" onClick={() => setForWhom(opt.value)}
+                      data-on={forWhom === opt.value ? "1" : "0"} aria-pressed={forWhom === opt.value}
+                      style={{ flex: "none", maxWidth: "100%", minHeight: 40, padding: "9px 18px", fontSize: 14, lineHeight: 1.3, textAlign: "left", cursor: "pointer", fontFamily: "'Fira Sans', system-ui, -apple-system, sans-serif" }}>
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              ) : (
               <div style={{ display: "flex", gap: 10 }}>
                 {[
                   { value: "self", label: "For me" },
@@ -16059,6 +16080,7 @@ function LearnerSignup({ onSubmit, onBack, error, authUser, initial }) {
                   </button>
                 ))}
               </div>
+              )}
             </Field>
         </>
         {forWhom === "" ? null : isForOther ? (
