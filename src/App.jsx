@@ -9778,8 +9778,10 @@ function StepConservatory({ draft, update, editing }) {
           0,0 in the Gulf of Guinea. */}
       {/* A still picture of the network rather than the live 3D globe: the
           step is a form, and the picture only has to say "a world of musicians". */}
+      {/* v3: the same picture in the Ocean blues (owner, 2026-12-08); the
+          classic theme keeps the teal v2. */}
       <div className="artium-su-globe artium-su-globe--img">
-        <img src="/su-globe-v2.webp" alt="" width="481" height="481" />
+        <img src={MODERN ? "/su-globe-v3.webp" : "/su-globe-v2.webp"} alt="" width="481" height="481" />
       </div>
 
       {/* Editing a profile is not re-applying to a conservatory.
