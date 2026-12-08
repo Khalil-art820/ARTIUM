@@ -8161,17 +8161,19 @@ function SignupFlow({ draft, update, toggleTaste, step, setStep, editing, onSubm
           ) : (<>
           <button
             onClick={goBack}
-            className="artium-aw-round"
+            className={MODERN ? undefined : "artium-aw-round"}
             aria-label={onDoorsBack ? "Back to the choices" : step === 0 ? "Leave sign-up" : "Back a step"}
+            style={MODERN ? { color: "#000000", background: "none", border: "none", cursor: "pointer", display: "flex", alignItems: "center", padding: 0 } : undefined}
           >
-            <BackArrow size={20} />
+            {/* New design (owner, 2026-12-08): the plain arrow of the learner
+                sign-up, no circle. */}
+            {MODERN ? <BackArrow /> : <BackArrow size={20} />}
           </button>
           {/* The gate's lockup, so the flow reads as the same product the
               visitor just came through rather than a form it handed them to.
-              In the modern design that is the drawn wordmark of the top bars. */}
-          {MODERN
-            ? <span className="artium-net-word" aria-label="Artium"><ArtiumWordmark className="awm awm--bar" title="" /></span>
-            : <GateLogo word={20} />}
+              The new design drops it: only the back arrow, as in the learner
+              sign-up. */}
+          {!MODERN && <GateLogo word={20} />}
           </>)}
           {/* A way out, now that Back no longer is one.
               Quiet on purpose: it sits opposite the step ring rather than
@@ -8182,7 +8184,9 @@ function SignupFlow({ draft, update, toggleTaste, step, setStep, editing, onSubm
             <button
               onClick={() => setConfirmLeave(true)}
               title="Your answers are saved — you can pick this up later"
-              style={{ marginLeft: "auto", fontSize: 12.5, fontWeight: 600, color: C.ivoryDim, background: warm("0.07"), border: `1px solid ${C.inkLine}`, borderRadius: MODERN ? 10 : 999, padding: "7px 15px", cursor: "pointer", whiteSpace: "nowrap" }}
+              style={MODERN
+                ? { marginLeft: "auto", fontSize: 13, fontWeight: 600, color: "#222222", background: "#FFFFFF", border: "1px solid #DDDDDD", borderRadius: 999, padding: "7px 16px", cursor: "pointer", whiteSpace: "nowrap" }
+                : { marginLeft: "auto", fontSize: 12.5, fontWeight: 600, color: C.ivoryDim, background: warm("0.07"), border: `1px solid ${C.inkLine}`, borderRadius: 999, padding: "7px 15px", cursor: "pointer", whiteSpace: "nowrap" }}
             >
               Leave
             </button>

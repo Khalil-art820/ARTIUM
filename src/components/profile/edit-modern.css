@@ -170,3 +170,18 @@ html.theme-modern .cc-su .su-stepper--bar .su-step-title{position:absolute !impo
    shared initials grey instead of black (owner, 2026-12-08). Beats the
    teal-to-black rule above, which matched the Avatar's inline background. */
 html.theme-modern .su-edit .tm-initials.tm-initials[style]{background:#F2F2F2 !important;color:#717171 !important}
+
+/* ==== Musician sign-up matched to the learner's (owner, 2026-12-08) ==== */
+/* The form lines up with the back arrow and the step bar (the bare card kept
+   a 20px inset with no card around it). */
+html.theme-modern .su-edit .artium-su-card.artium-su-card--bare{padding-left:0 !important;padding-right:0 !important}
+/* The three verification choices as the entry page's Explore list: white
+   tiles with a grey edge, black drawings, no 01 / 02 / 03. */
+html.theme-modern .su-edit .su-doorrow-tile{background:#FFFFFF !important;border:1px solid #D9D9D9 !important}
+html.theme-modern .su-edit .su-doorrow-tile svg{fill:#000000}
+html.theme-modern .su-edit .su-doorrow-meta em{display:none}
+html.theme-modern .su-edit .su-doorrow > svg{color:#000000}
+/* PrimaryBtn inside the sign-up (Send verification code, Verify…): a pill;
+   disabled it is the app's grey instead of beige. */
+html.theme-modern .su-edit button[style*="background: rgb(8, 104, 104)"]:not([data-on]){border-radius:999px !important}
+html.theme-modern .su-edit button[style*="rgb(236, 231, 226)"]{background:#F2F2F2 !important;color:#9A9A9A !important;border-radius:999px !important;opacity:1 !important}
