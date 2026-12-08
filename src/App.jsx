@@ -481,12 +481,16 @@ function SpotlightCalendar({ slotState, selected, onSelect }) {
   for (let d = 1; d <= daysInMonth; d++) cells.push(d);
   const iso = (d) => `${first.getFullYear()}-${String(first.getMonth() + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
   const STATE_STYLE = {
-    open:    { bg: brassA("0.10"), color: C.ivory, border: `1px solid ${brassA("0.45")}`, cursor: "pointer" },
+    // New design (owner, 2026-12-08): open days white with a grey outline and
+    // black figures, the chosen day solid black, taken days grey; Pending /
+    // Yours / Not selected keep their status colours.
+    open:    MODERN ? { bg: "#FFFFFF", color: "#000000", border: "1px solid #DDDDDD", cursor: "pointer" } : { bg: brassA("0.10"), color: C.ivory, border: `1px solid ${brassA("0.45")}`, cursor: "pointer" },
     mineWon: { bg: okA("0.16"), color: OK_C, border: `1px solid ${okA("0.4")}`, cursor: "not-allowed" },
     minePending: { bg: MODERN ? "rgba(232,134,46,0.14)" : brassA("0.16"), color: MODERN ? AMBER_D : "#B3812A", border: MODERN ? "1px solid rgba(232,134,46,0.5)" : `1px solid ${brassA("0.5")}`, cursor: "not-allowed" },
     lost:    { bg: "rgba(179,38,30,0.07)", color: "rgba(179,38,30,0.55)", border: "1px solid rgba(179,38,30,0.2)", cursor: "not-allowed" },
-    taken:   { bg: warm("0.06"), color: "#9A9A9A", border: `1px solid ${warm("0.25")}`, cursor: "not-allowed" },
+    taken:   MODERN ? { bg: "#F7F7F7", color: "#9A9A9A", border: "1px solid #EBEBEB", cursor: "not-allowed" } : { bg: warm("0.06"), color: "#9A9A9A", border: `1px solid ${warm("0.25")}`, cursor: "not-allowed" },
   };
+  const ACCENT = MODERN ? "#222222" : C.brass;
   const TITLES = {
     open: "Open — tap to pick this Saturday",
     mineWon: "Yours — you're booked for this Saturday",
@@ -498,18 +502,18 @@ function SpotlightCalendar({ slotState, selected, onSelect }) {
     <div style={{ marginTop: 8, border: `1px solid ${warm("0.30")}`, borderRadius: 14, background: "#FFFFFF", padding: "12px 12px 10px" }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
         <button onClick={() => setMonthOffset((m) => Math.max(0, m - 1))} disabled={monthOffset === 0}
-          style={{ width: 26, height: 26, display: "flex", alignItems: "center", justifyContent: "center", background: "none", border: "none", cursor: monthOffset === 0 ? "default" : "pointer", color: monthOffset === 0 ? "#D8D2C6" : C.brass, padding: 0 }}>
+          style={{ width: 26, height: 26, display: "flex", alignItems: "center", justifyContent: "center", background: "none", border: "none", cursor: monthOffset === 0 ? "default" : "pointer", color: monthOffset === 0 ? "#D8D2C6" : ACCENT, padding: 0 }}>
           <ChevronLeft size={16} />
         </button>
         <span style={{ fontSize: 13.5, fontWeight: 700, color: C.ivory }}>{monthLabel}</span>
         <button onClick={() => setMonthOffset((m) => Math.min(2, m + 1))} disabled={monthOffset === 2}
-          style={{ width: 26, height: 26, display: "flex", alignItems: "center", justifyContent: "center", background: "none", border: "none", cursor: monthOffset === 2 ? "default" : "pointer", color: monthOffset === 2 ? "#D8D2C6" : C.brass, padding: 0 }}>
+          style={{ width: 26, height: 26, display: "flex", alignItems: "center", justifyContent: "center", background: "none", border: "none", cursor: monthOffset === 2 ? "default" : "pointer", color: monthOffset === 2 ? "#D8D2C6" : ACCENT, padding: 0 }}>
           <ChevronRight size={16} />
         </button>
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: 4 }}>
         {["M", "T", "W", "T", "F", "S", "S"].map((d, i) => (
-          <span key={i} style={{ textAlign: "center", fontSize: 10, fontWeight: 700, color: i === 5 ? C.brass : "#9A9A9A", letterSpacing: "0.04em", paddingBottom: 2 }}>{d}</span>
+          <span key={i} style={{ textAlign: "center", fontSize: 10, fontWeight: 700, color: i === 5 ? ACCENT : "#9A9A9A", letterSpacing: "0.04em", paddingBottom: 2 }}>{d}</span>
         ))}
         {cells.map((d, i) => {
           if (d === null) return <span key={`e${i}`} />;
@@ -525,9 +529,9 @@ function SpotlightCalendar({ slotState, selected, onSelect }) {
                 aspectRatio: "1", minWidth: 0, display: "flex", alignItems: "center", justifyContent: "center",
                 fontSize: 12, fontWeight: st ? 700 : 400, fontFamily: "inherit",
                 borderRadius: 10, padding: 0,
-                background: isSel ? C.brass : st ? st.bg : "none",
-                color: isSel ? "#FFFFFF" : st ? st.color : "#B9B4A8",
-                border: isSel ? `1px solid ${C.brass}` : st ? st.border : "1px solid transparent",
+                background: isSel ? (MODERN ? "#000000" : C.brass) : st ? st.bg : "none",
+                color: isSel ? "#FFFFFF" : st ? st.color : (MODERN ? "#C4C4C4" : "#B9B4A8"),
+                border: isSel ? `1px solid ${MODERN ? "#000000" : C.brass}` : st ? st.border : "1px solid transparent",
                 cursor: st ? st.cursor : "default",
               }}>
               {d}
@@ -18404,7 +18408,14 @@ function ArtiumSoundCard({ myProfile, authUser }) {
   return (
     <div className="pm-card" style={card}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
-        <Logo size={17} markSize={26} />
+        {/* New design: the same Ocean wave mark and wordmark as the entry card
+            (owner, 2026-12-08); the classic theme keeps its logo. */}
+        {MODERN ? (
+          <span className="pm-opt-head">
+            <span className="pm-opt-ic" aria-hidden="true"><WaveGlyph size={22} /></span>
+            <span className="pm-opt-t"><ArtiumWord /></span>
+          </span>
+        ) : <Logo size={17} markSize={26} />}
       </div>
       <p style={{ fontSize: 15, fontWeight: 700, color: C.ivory, margin: "10px 0 4px" }}>Be the sound of <ArtiumWord /></p>
       <p style={{ fontSize: 13, color: C.ivoryDim, margin: 0, lineHeight: 1.5 }}>

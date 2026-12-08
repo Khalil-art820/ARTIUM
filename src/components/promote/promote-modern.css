@@ -86,3 +86,9 @@ html.theme-modern .tm-tab-promote .pm-card div[style*="border-radius: 999px"] bu
 html.theme-modern .tm-tab-promote .pm-card .artium-audio-range{background:#DDDDDD !important}
 html.theme-modern .tm-tab-promote .pm-card .artium-audio-range::-webkit-slider-thumb{background:#000000 !important}
 html.theme-modern .tm-tab-promote .pm-card .artium-audio-range::-moz-range-thumb{background:#000000 !important}
+
+/* Disabled PrimaryBtn (Submit for review before a file is chosen): the app's
+   grey pill instead of beige (owner, 2026-12-08). */
+html.theme-modern .tm-tab-promote .pm-card button[style*="rgb(236, 231, 226)"]{background:#F2F2F2 !important;color:#9A9A9A !important;border-radius:999px !important;opacity:1 !important}
+/* "What you get" ticks in black instead of green. */
+html.theme-modern .tm-tab-promote .pm-card li > svg{stroke:#222222 !important}
