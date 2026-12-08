@@ -166,3 +166,7 @@ html.theme-modern .su-edit .artium-inst img{filter:grayscale(1) contrast(1.05) !
    screen readers). */
 html.theme-modern .cc-su .su-stepper--bar .su-step-title{position:absolute !important;width:1px !important;height:1px !important;overflow:hidden !important;
   clip:rect(0 0 0 0) !important;clip-path:inset(50%) !important;white-space:nowrap !important;margin:0 !important;padding:0 !important;border:0 !important}
+/* The photo circle before a photo is chosen (sign-ups, Edit profile): the
+   shared initials grey instead of black (owner, 2026-12-08). Beats the
+   teal-to-black rule above, which matched the Avatar's inline background. */
+html.theme-modern .su-edit .tm-initials.tm-initials[style]{background:#F2F2F2 !important;color:#717171 !important}
