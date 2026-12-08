@@ -6859,11 +6859,13 @@ function HirerSignup({ authUser, onBack, onDone }) {
         >
           <div
             className="rounded-2xl p-7 max-w-sm w-full mx-4 lg-fade"
-            style={{ background: C.inkSoft, border: `1px solid ${C.inkLine}`, color: C.ivory }}
+            style={MODERN
+              ? { background: "#FFFFFF", border: "1px solid #EBEBEB", borderRadius: 16, boxShadow: "0 2px 4px rgba(0,0,0,.08), 0 12px 28px rgba(0,0,0,.16)", color: "#222222" }
+              : { background: C.inkSoft, border: `1px solid ${C.inkLine}`, color: C.ivory }}
             onClick={(e) => e.stopPropagation()}
           >
-            <h3 style={{ margin: 0, fontFamily: FONT_DISPLAY, fontSize: 21, fontWeight: 600 }}>Are you sure you want to leave?</h3>
-            <p className="text-sm" style={{ margin: "8px 0 0", color: C.ivoryDim, lineHeight: 1.6 }}>
+            <h3 style={{ margin: 0, fontFamily: MODERN ? "'Fira Sans', system-ui, -apple-system, sans-serif" : FONT_DISPLAY, fontSize: MODERN ? 20 : 21, fontWeight: 600, color: MODERN ? "#000000" : undefined }}>Are you sure you want to leave?</h3>
+            <p className="text-sm" style={{ margin: "8px 0 0", color: MODERN ? "#717171" : C.ivoryDim, lineHeight: 1.6 }}>
               What you've filled in here isn't saved yet — leaving now means starting the form again.
             </p>
             <div style={{ display: "flex", gap: 9, marginTop: 18 }}>
@@ -6871,13 +6873,17 @@ function HirerSignup({ authUser, onBack, onDone }) {
                   the one the eye lands on. Leaving is a choice, not a default. */}
               <button
                 onClick={() => setConfirmLeave(false)}
-                style={{ flex: 1, padding: "10px 14px", borderRadius: MODERN ? 10 : 999, border: "none", background: BRASS_GRAD, color: C.brassText, fontFamily: FONT_BODY, fontSize: 13.5, fontWeight: 700, cursor: "pointer" }}
+                style={MODERN
+                  ? { flex: 1, padding: "11px 14px", borderRadius: 999, border: "none", background: "#000000", color: "#FFFFFF", fontFamily: FONT_BODY, fontSize: 14, fontWeight: 600, cursor: "pointer" }
+                  : { flex: 1, padding: "10px 14px", borderRadius: 999, border: "none", background: BRASS_GRAD, color: C.brassText, fontFamily: FONT_BODY, fontSize: 13.5, fontWeight: 700, cursor: "pointer" }}
               >
                 Keep filling it in
               </button>
               <button
                 onClick={() => { setConfirmLeave(false); onBack(); }}
-                style={{ flex: "0 0 auto", padding: "10px 16px", borderRadius: MODERN ? 10 : 999, border: `1px solid ${C.inkLine}`, background: warm("0.05"), color: C.ivoryDim, fontFamily: FONT_BODY, fontSize: 13.5, fontWeight: 600, cursor: "pointer" }}
+                style={MODERN
+                  ? { flex: "0 0 auto", padding: "11px 18px", borderRadius: 999, border: "1px solid #DDDDDD", background: "#FFFFFF", color: "#222222", fontFamily: FONT_BODY, fontSize: 14, fontWeight: 600, cursor: "pointer" }
+                  : { flex: "0 0 auto", padding: "10px 16px", borderRadius: 999, border: `1px solid ${C.inkLine}`, background: warm("0.05"), color: C.ivoryDim, fontFamily: FONT_BODY, fontSize: 13.5, fontWeight: 600, cursor: "pointer" }}
               >
                 Leave
               </button>
@@ -6887,10 +6893,14 @@ function HirerSignup({ authUser, onBack, onDone }) {
       )}
       <div className="max-w-3xl mx-auto px-6" style={{ paddingTop: "calc(20px + env(safe-area-inset-top, 0px))" }}>
         <div className="flex items-center gap-3">
-          <button onClick={step === 0 ? (anythingFilled ? () => setConfirmLeave(true) : onBack) : () => setStep(step - 1)} className="artium-aw-round" aria-label="Back">
-            <BackArrow size={20} />
+          {/* New design (owner, 2026-12-08): the plain back arrow of the other
+              sign-ups, no circle and no wordmark. */}
+          <button onClick={step === 0 ? (anythingFilled ? () => setConfirmLeave(true) : onBack) : () => setStep(step - 1)}
+            className={MODERN ? undefined : "artium-aw-round"} aria-label="Back"
+            style={MODERN ? { color: "#000000", background: "none", border: "none", cursor: "pointer", display: "flex", alignItems: "center", padding: 0 } : undefined}>
+            {MODERN ? <BackArrow /> : <BackArrow size={20} />}
           </button>
-          {MODERN ? <span className="artium-net-word" aria-label="Artium"><ArtiumWordmark className="awm awm--bar" title="" /></span> : <GateLogo word={20} />}
+          {!MODERN && <GateLogo word={20} />}
         </div>
         {MODERN ? (
           <StepDots step={step} total={HIRER_STEPS.length} title={HIRER_STEPS[step]} />

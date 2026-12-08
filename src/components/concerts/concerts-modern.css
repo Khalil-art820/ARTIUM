@@ -160,3 +160,6 @@ html.theme-modern .cc-su .su-link-note,html.theme-modern .cc-su .su-link-note sv
 html.theme-modern .cc-su .su-suggest{border-color:#EBEBEB;border-radius:12px}
 html.theme-modern .cc-su .su-suggest button:hover,html.theme-modern .cc-su .su-suggest button:focus{background:#F7F7F7}
 html.theme-modern .cc-su .su-suggest em{color:#717171}
+/* Hirer sign-up in the new design (owner, 2026-12-08): the form lines up with
+   the back arrow and the step bar, as in the other sign-ups. */
+html.theme-modern .cc-su .artium-su-card.artium-su-card--bare{padding-left:0 !important;padding-right:0 !important}
