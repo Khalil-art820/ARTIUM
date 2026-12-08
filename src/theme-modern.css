@@ -1908,3 +1908,40 @@ html.theme-modern .tm-notif-list .tm-ncaught,html.theme-modern .tm-notif-page .t
 /* Teacher's Lessons page: room enough at the bottom that the chat's message
    box clears the bottom tab bar (it sat ~7px under it). */
 html.theme-modern .tm-tab-lessons .lr-room{padding-bottom:calc(72px + env(safe-area-inset-bottom,0px)) !important}
+
+/* ==== Terms, Privacy, Safety, Legal notice in the new design (owner,
+   2026-12-08): no teal. Fira Sans black titles, grey #717171 secondary
+   text, #EBEBEB rules, outlined #DDDDDD pills that turn solid black when
+   chosen, a plain black back arrow, black primary pills. ==== */
+html.theme-modern .terms-head,html.theme-modern .terms-tabs{border-bottom-color:#EBEBEB}
+html.theme-modern .terms-head h2{font-family:'Fira Sans',system-ui,-apple-system,sans-serif;font-weight:600;font-size:clamp(19px,5.4vw,22px);letter-spacing:-.01em;color:#000000}
+html.theme-modern .terms-head .terms-back{background:none;color:#000000;width:36px;height:36px;margin-left:-6px}
+html.theme-modern .terms-head .terms-back:hover{background:#F2F2F2}
+html.theme-modern .terms-lang{border-color:#DDDDDD}
+html.theme-modern .terms-head .terms-lang button{background:#FFFFFF;color:#222222;font-weight:600}
+html.theme-modern .terms-head .terms-lang button.is-on{background:#000000;color:#FFFFFF}
+html.theme-modern .terms-tabs{gap:8px;padding:10px 16px}
+html.theme-modern .terms-tabs button{height:34px;padding:0 14px;border-color:#DDDDDD;color:#222222;font-weight:500;font-size:13px}
+html.theme-modern .terms-tabs button:hover{border-color:#222222}
+html.theme-modern .terms-tabs button.is-on{background:#000000;border-color:#000000;color:#FFFFFF;font-weight:600}
+html.theme-modern .terms-body{color:#222222}
+html.theme-modern .terms-body h3{font-weight:600;color:#000000}
+html.theme-modern .terms-meta,html.theme-modern .terms-hint{color:#717171}
+html.theme-modern .terms-note{background:#F7F7F7;color:#717171;border-radius:10px}
+html.theme-modern .terms-accept{background:#FFFFFF;border-top-color:#EBEBEB}
+html.theme-modern .terms-progress span{border-color:#DDDDDD;color:#717171}
+html.theme-modern .terms-progress span.is-read{border-color:#000000;color:#000000}
+html.theme-modern .terms-next,html.theme-modern .terms-agree{border-radius:999px;background:#000000;color:#FFFFFF;font-weight:600}
+html.theme-modern .terms-agree:disabled{background:#F2F2F2;color:#9A9A9A}
+/* The tick box and links where the documents are accepted (sign-ups). */
+html.theme-modern .terms-check{color:#222222}
+html.theme-modern .terms-check input{accent-color:#000000}
+html.theme-modern .terms-check button:not(.terms-box){color:#000000}
+html.theme-modern .terms-check .terms-box{color:#FFFFFF}
+html.theme-modern .terms-check .terms-box{border-color:#717171}
+html.theme-modern .terms-check .terms-box.is-on{background:#000000;border-color:#000000}
+html.theme-modern .legal-links{color:#717171}
+html.theme-modern .legal-links button,html.theme-modern .legal-links a{color:#717171}
+/* The pill style matched the label span inside each pill too (a doubled
+   outline): only the outer span is the pill. */
+html.theme-modern .terms-progress span span{height:auto;padding:0;border:0;background:none;color:inherit;font:inherit}
