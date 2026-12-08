@@ -6764,8 +6764,27 @@ function HirerSignup({ authUser, onBack, onDone }) {
   const [step, setStep] = useState(0);
   const [d, setD] = useState({
     name: "", org: "",
-    occasion: "", city: "", date: "", format: "", budget: "", notes: "",
+    occasion: "", country: "", city: "", date: "", format: "", budget: "", notes: "",
   });
+  // The engagement's country and its city (owner, 2026-12-08), as the other
+  // sign-ups: suggestions from that country only, a new country empties the
+  // city, a city the search finds only elsewhere is refused. Every country is
+  // listed — an engagement can be anywhere a pianist will travel to.
+  const [cList, setCList] = useState(_countryRows);
+  const [cFailed, setCFailed] = useState(false);
+  const [cAttempt, setCAttempt] = useState(0);
+  const [cityBad, setCityBad] = useState(false);
+  useEffect(() => {
+    let live = true;
+    setCFailed(false);
+    loadCountries().then((rows) => {
+      if (!live) return;
+      setCList(rows);
+      const r = browserRegion();
+      if (r && rows.some((c) => c.iso2 === r)) setD((v) => (v.country ? v : { ...v, country: r }));
+    }).catch(() => { if (live) setCFailed(true); });
+    return () => { live = false; };
+  }, [cAttempt]);
   const [submitting, setSubmitting] = useState(false);
   const [err, setErr] = useState("");
   const [done, setDone] = useState(false);
@@ -6774,11 +6793,20 @@ function HirerSignup({ authUser, onBack, onDone }) {
   // crashed on its very first render and the concert door never opened.
   const [confirmLeave, setConfirmLeave] = useState(false);
   const up = (patch) => setD((v) => ({ ...v, ...patch }));
-  const anythingFilled = Object.values(d).some((v) => String(v).trim() !== "");
+  const anythingFilled = Object.entries(d).some(([k, v]) => k !== "country" && String(v).trim() !== "");
+  const placeF = {
+    list: cList, failed: cFailed, loading: !cList && !cFailed, retry: () => setCAttempt((n) => n + 1),
+    country: d.country, city: d.city,
+    setCountry: (v) => up(v !== d.country && d.city ? { country: v, city: "" } : { country: v }),
+    setCity: (v) => up({ city: v }),
+  };
+  const countryRow = (cList || []).find((c) => c.iso2 === d.country) || null;
+  const countryName = countryRow ? countryLabel(countryRow, "en") : "";            // stored
+  const countryShown = countryRow ? countryLabel(countryRow, currentLanguage()) : ""; // on the review
 
   const canNext = [
     d.name.trim().length > 1 && !!d.org,
-    !!d.occasion && d.city.trim().length > 1 && !!d.format && !!d.budget,
+    !!d.occasion && !!d.country && d.city.trim().length > 1 && !cityBad && !!d.format && !!d.budget,
     true,
   ][step];
 
@@ -6792,7 +6820,7 @@ function HirerSignup({ authUser, onBack, onDone }) {
     const { error } = await supabase.auth.updateUser({
       data: {
         role: "concert_hirer", hirer_name: d.name.trim(), org_type: d.org,
-        occasion: d.occasion, city: d.city.trim(), date: d.date.trim(),
+        occasion: d.occasion, city: d.city.trim(), country: d.country, country_name: countryName, date: d.date.trim(),
         format: d.format, budget: d.budget, notes: d.notes.trim(),
       },
     });
@@ -6901,9 +6929,13 @@ function HirerSignup({ authUser, onBack, onDone }) {
                 ))}
               </div>
             </Field>
+            <Field label="Country" req>
+              <CountrySelect f={placeF} all />
+            </Field>
             <div className="grid sm:grid-cols-2 gap-4">
               <Field label="City" req>
-                <input style={inputStyle} value={d.city} onChange={(e) => up({ city: e.target.value })} placeholder="e.g. Vienna" />
+                <ResidenceCityField f={placeF} onBad={setCityBad}
+                  hint="Must be a city in the country above." badHint="This city isn't in the country above. Pick one from the list." />
               </Field>
               <Field label="Date (or roughly when)" opt>
                 <input style={inputStyle} value={d.date} onChange={(e) => up({ date: e.target.value })} placeholder="e.g. 14 May 2027 — or 'flexible'" />
@@ -6934,7 +6966,7 @@ function HirerSignup({ authUser, onBack, onDone }) {
               {[
                 ["Account", authUser?.email || ""],
                 ["Hiring as", `${d.name} — ${d.org}`],
-                ["Engagement", `${d.occasion} · ${d.city}${d.date ? " · " + d.date : ""}`],
+                ["Engagement", `${d.occasion} · ${d.city}${countryShown ? ", " + countryShown : ""}${d.date ? " · " + d.date : ""}`],
                 ["Format", d.format],
                 ["Budget", d.budget],
                 d.notes ? ["Notes", d.notes] : null,
@@ -8449,12 +8481,12 @@ function useLocationField({ city: city0 = "", country: country0 = "", rest: rest
 // country stays listed so an existing profile still shows it.
 // teacher: the teacher side of the same list, filtered on
 // teacher_registration_enabled instead of the learner flag.
-function CountrySelect({ f, style, noEmpty, teacher }) {
+function CountrySelect({ f, style, noEmpty, teacher, all }) {
   const lang = currentLanguage();
   const opts = React.useMemo(() => (f.list || [])
-    .filter((c) => (teacher ? c.teacher_registration_enabled : c.learner_registration_enabled) !== false || c.iso2 === f.country)
+    .filter((c) => all || (teacher ? c.teacher_registration_enabled : c.learner_registration_enabled) !== false || c.iso2 === f.country)
     .map((c) => ({ iso2: c.iso2, label: countryLabel(c, lang) }))
-    .sort((a, b) => a.label.localeCompare(b.label, lang)), [f.list, f.country, lang, teacher]);
+    .sort((a, b) => a.label.localeCompare(b.label, lang)), [f.list, f.country, lang, teacher, all]);
   if (f.failed) {
     return (
       <p style={{ margin: "2px 2px 0", fontSize: 13, lineHeight: 1.5, color: C.ivoryDim }}>
@@ -8502,7 +8534,7 @@ async function photonPlaces(term, cc, signal, langOverride) {
 // country the person picks empties the city (it belonged to the old one).
 // Only their own change does this, never a form filling itself in.
 const countryResetsCity = (f) => ({ ...f, setCountry: (v) => { if (v !== f.country && f.city) f.setCity(""); f.setCountry(v); } });
-function ResidenceCityField({ f, onBad, inputClassName, onEdit }) {
+function ResidenceCityField({ f, onBad, inputClassName, onEdit, hint = "Must be a city in the country of residence above.", badHint = "This city isn't in the country of residence above. Pick one from the list." }) {
   const [hits, setHits] = useState([]);
   const [bad, setBad] = useState(false);
   const picked = useRef(f.city.trim());
@@ -8534,8 +8566,8 @@ function ResidenceCityField({ f, onBad, inputClassName, onEdit }) {
         onPick={(h) => { picked.current = h.name; f.setCity(h.name); setHits([]); flag(false); onEdit && onEdit(); }}
         placeholder={f.country ? "Start typing, e.g. Paris" : "Choose the country first"} disabled={!f.country} inputClassName={inputClassName} />
       {bad
-        ? <p role="alert" style={{ margin: "8px 2px 0", fontSize: 13, lineHeight: 1.5, color: "#B3261E" }}>This city isn't in the country of residence above. Pick one from the list.</p>
-        : <p className="su-link-note" style={{ marginTop: 8 }}><Info size={17} strokeWidth={1.8} aria-hidden="true" />Must be a city in the country of residence above.</p>}
+        ? <p role="alert" style={{ margin: "8px 2px 0", fontSize: 13, lineHeight: 1.5, color: "#B3261E" }}>{badHint}</p>
+        : <p className="su-link-note" style={{ marginTop: 8 }}><Info size={17} strokeWidth={1.8} aria-hidden="true" />{hint}</p>}
     </>
   );
 }

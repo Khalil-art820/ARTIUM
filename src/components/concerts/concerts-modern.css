@@ -155,3 +155,8 @@ html.theme-modern .cc-disc .pk .artium-aw-empty{margin:0 0 10px}
 html.theme-modern .tm-tab-concerts{padding-bottom:calc(64px + env(safe-area-inset-bottom,0px)) !important}
 /* The conversation's message box as a pill, like Messages. */
 html.theme-modern .cc-compose input{border-radius:999px !important;padding-left:16px !important}
+/* Hirer sign-up: the engagement's city note and suggestions, as in the other sign-ups. */
+html.theme-modern .cc-su .su-link-note,html.theme-modern .cc-su .su-link-note svg{color:#717171}
+html.theme-modern .cc-su .su-suggest{border-color:#EBEBEB;border-radius:12px}
+html.theme-modern .cc-su .su-suggest button:hover,html.theme-modern .cc-su .su-suggest button:focus{background:#F7F7F7}
+html.theme-modern .cc-su .su-suggest em{color:#717171}
