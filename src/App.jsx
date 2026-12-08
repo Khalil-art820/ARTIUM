@@ -8474,6 +8474,71 @@ function CountrySelect({ f, style, noEmpty, teacher }) {
   );
 }
 
+/* ---- Learner sign-up: the city, inside the country of residence (owner, 2026-12-08) ----
+   Suggestions come from Photon (OpenStreetMap), the search the musician
+   sign-up's city field already uses, filtered on the chosen country
+   (countrycode), so only that country's cities, towns and villages are
+   offered. The box waits for a country and empties when the country changes.
+   A typed city is accepted when it is in the country, or when nothing says
+   otherwise (search down, unknown place); it is refused only when the search
+   finds that exact name in another country and not in this one. */
+const _cityNorm = (x) => String(x || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+async function photonPlaces(term, cc, signal) {
+  const ui = currentLanguage();
+  const lang = ["de", "fr"].includes(ui) ? ui : "en";
+  const tags = ["place:city", "place:town", "place:village"].map((t) => `&osm_tag=${encodeURIComponent(t)}`).join("");
+  const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(term)}&limit=8&lang=${lang}${cc ? `&countrycode=${cc}` : ""}${tags}`, { signal });
+  const d = await r.json();
+  return (d.features || []).map((f) => {
+    const p = f.properties || {};
+    return { name: p.name || "", cc: String(p.countrycode || "").toUpperCase(), sub: [p.county, p.state].filter((x) => x && x !== p.name).filter((x, i, a) => a.indexOf(x) === i).join(", ") };
+  }).filter((x) => x.name);
+}
+function ResidenceCityField({ f, onBad }) {
+  const [hits, setHits] = useState([]);
+  const [bad, setBad] = useState(false);
+  const picked = useRef(f.city.trim());
+  const prevCountry = useRef(f.country);
+  const flag = (v) => { setBad(v); onBad && onBad(v); };
+  // A new country empties the city: the old one belonged to the old country.
+  useEffect(() => {
+    if (prevCountry.current && prevCountry.current !== f.country && f.city) { picked.current = ""; f.setCity(""); }
+    prevCountry.current = f.country;
+    // eslint-disable-next-line
+  }, [f.country]);
+  useEffect(() => {
+    const term = f.city.trim();
+    const cc = f.country;
+    if (!cc || term.length < 2) { setHits([]); flag(false); return; }
+    if (term === picked.current) { setHits([]); flag(false); return; }
+    const ctrl = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const seen = new Set();
+        const local = (await photonPlaces(term, cc, ctrl.signal)).filter((h) => h.cc === cc)
+          .filter((h) => { const k = `${h.name}|${h.sub}`; if (seen.has(k)) return false; seen.add(k); return true; });
+        setHits(local.map((h) => ({ key: `${h.name}|${h.sub}`, label: h.name, sub: h.sub, name: h.name })));
+        const n = _cityNorm(term);
+        if (term.length < 3 || local.some((h) => _cityNorm(h.name).startsWith(n))) { flag(false); return; }
+        const world = await photonPlaces(term, "", ctrl.signal);
+        flag(world.some((h) => h.cc && h.cc !== cc && _cityNorm(h.name) === n));
+      } catch { /* offline or aborted: no verdict */ }
+    }, 300);
+    return () => { clearTimeout(timer); ctrl.abort(); };
+    // eslint-disable-next-line
+  }, [f.city, f.country]);
+  return (
+    <>
+      <SuggestInput value={f.city} onChange={(v) => f.setCity(v)} suggestions={hits}
+        onPick={(h) => { picked.current = h.name; f.setCity(h.name); setHits([]); flag(false); }}
+        placeholder={f.country ? "Start typing, e.g. Paris" : "Choose the country first"} disabled={!f.country} />
+      {bad
+        ? <p role="alert" style={{ margin: "8px 2px 0", fontSize: 13, lineHeight: 1.5, color: "#B3261E" }}>This city isn't in the country of residence above. Pick one from the list.</p>
+        : <p className="su-link-note" style={{ marginTop: 8 }}><Info size={17} strokeWidth={1.8} aria-hidden="true" />Must be a city in the country of residence above.</p>}
+    </>
+  );
+}
+
 /* ---- Teachers: where they work from (international onboarding, stage 2) ----
    Residence, professional establishment and tax residence (ISO2) land in
    teacher_compliance; the phone lands in profile_private. Only role 'student'
@@ -16006,8 +16071,12 @@ function LearnerSignup({ onSubmit, onBack, error, authUser, initial }) {
   const resolvedInstrument = instrument === "Other" ? instrumentOther.trim() : instrument;
   const resolvedLearnerInstrument = learnerInstrument === "Other" ? learnerInstrumentOther.trim() : learnerInstrument;
 
-  const readySelf = name.trim().length > 1 && locSelf.ok && locSelf.city.trim().length > 1 && resolvedInstrument.length > 0 && motivation.trim().length > 5;
-  const readyOther = learnerName.trim().length > 1 && locOther.ok && locOther.city.trim().length > 1 && resolvedLearnerInstrument.length > 0 && learnerGoals.trim().length > 5;
+  // The city has to be in the country of residence (ResidenceCityField says
+  // when the search finds it elsewhere and not there).
+  const [cityBadSelf, setCityBadSelf] = useState(false);
+  const [cityBadOther, setCityBadOther] = useState(false);
+  const readySelf = name.trim().length > 1 && locSelf.ok && locSelf.city.trim().length > 1 && !cityBadSelf && resolvedInstrument.length > 0 && motivation.trim().length > 5;
+  const readyOther = learnerName.trim().length > 1 && locOther.ok && locOther.city.trim().length > 1 && !cityBadOther && resolvedLearnerInstrument.length > 0 && learnerGoals.trim().length > 5;
   const [termsOk, setTermsOk] = useState(false);
   const ready = forWhom !== "" && (isForOther ? readyOther : readySelf) && termsOk;
 
@@ -16099,11 +16168,11 @@ function LearnerSignup({ onSubmit, onBack, error, authUser, initial }) {
             <Field label="Learner's age" opt>
               <input style={inputStyle} value={learnerAge} onChange={(e) => setLearnerAge(e.target.value)} placeholder="e.g. 10" autoComplete="off" />
             </Field>
-            <Field label="Country" req>
+            <Field label="Country of residence" req>
               <CountrySelect f={locOther} />
             </Field>
             <Field label="City" req>
-              <input style={inputStyle} value={locOther.city} onChange={(e) => locOther.setCity(e.target.value)} placeholder="e.g. Paris" autoComplete="off" />
+              <ResidenceCityField f={locOther} onBad={setCityBadOther} />
             </Field>
             <Field label="Which instrument would they like to learn?" req>
               <InstrumentPicker value={learnerInstrument} onChange={setLearnerInstrument} allowOther />
@@ -16140,11 +16209,11 @@ function LearnerSignup({ onSubmit, onBack, error, authUser, initial }) {
             <Field label="Your full name" req>
               <input style={inputStyle} value={name} onChange={(e) => setName(e.target.value)} placeholder="Your full name" autoComplete="off" autoFocus />
             </Field>
-            <Field label="Country" req>
+            <Field label="Country of residence" req>
               <CountrySelect f={locSelf} />
             </Field>
             <Field label="City" req>
-              <input style={inputStyle} value={locSelf.city} onChange={(e) => locSelf.setCity(e.target.value)} placeholder="e.g. Paris" autoComplete="off" />
+              <ResidenceCityField f={locSelf} onBad={setCityBadSelf} />
             </Field>
             <Field label="Which instrument would you like to learn?" req>
               <InstrumentPicker value={instrument} onChange={setInstrument} allowOther />
