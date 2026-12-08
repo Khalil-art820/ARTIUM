@@ -3181,6 +3181,9 @@ export default function App() {
   const pianistNeedsAttention = pianistAttentionCount > 0;
 
   const tabAttention = useTabAttention({ authUser, myProfile, learnerProfile, students });
+  // The Bookings dot on the Home bar for a hirer (owner, 2026-12-08); polls
+  // only while they are on Home — inside their app, HirerApp has its own.
+  const hirerHome = useHirerAttention(view === "entry" && !myProfile && !learnerProfile && authUser?.user_metadata?.role === "concert_hirer", authUser?.id);
   // Four random members with a photo for the gate's 3D deck — drawn once per
   // visit (re-drawn only when the roster itself changes), so the deck doesn't
   // reshuffle under the viewer on every render.
@@ -5608,7 +5611,7 @@ export default function App() {
             // A signed-in hirer gets the hirer app's own bar (owner, 2026-12-08).
             !myProfile && !learnerProfile && authUser?.user_metadata?.role === "concert_hirer" ? [
               { k: "pianists", label: "Pianists", Icon: Music2 },
-              { k: "bookings", label: "Bookings", Icon: BookOpen },
+              { k: "bookings", label: "Bookings", Icon: BookOpen, attention: hirerHome.needsAttention },
               { k: "home", label: "Home", Icon: IconHomeArch },
             ] :
             !myProfile && learnerProfile ? [
@@ -7881,35 +7884,22 @@ function ConcertInquiryForm({ pianist, hirerMeta, onSubmit, onCancel, submitting
  * bottom bar, reusing BottomTabs rather than the app-wide one so a hirer
  * session never has to thread its screen through App()'s own routing.
  */
-function HirerApp({ authUser, students, onHome, initialTab }) {
-  const meta = authUser?.user_metadata || {};
-  const hirerName = meta.hirer_name || "";
-  const hirerEmail = authUser?.email || "";
-  const myId = authUser?.id;
-
-  const [tab, setTab] = useState(initialTab === "bookings" ? "bookings" : "pianists");
-  const [selectedPianistId, setSelectedPianistId] = useState(null);
-  const [composing, setComposing] = useState(false);
-  const [activeInquiryId, setActiveInquiryId] = useState(null);
+// A hirer's bookings and whether one is waiting on them — an agreed booking
+// they have not signed, or a proposed offer the pianist sent and they have
+// not answered. Polls every 15 s while `on`. Used by the hirer app and by the
+// Home bar's Bookings dot (owner, 2026-12-08).
+function useHirerAttention(on, myId) {
   const [inquiries, setInquiries] = useState([]);
   const [offerAttention, setOfferAttention] = useState({});
-  const [submitting, setSubmitting] = useState(false);
-
-  const pianists = React.useMemo(
-    () => students.filter((s) => instrumentsOf(s).includes("Piano") && s.concertOpen !== false),
-    [students]
-  );
-  const selectedPianist = students.find((s) => s.id === selectedPianistId);
-
-  const refreshInquiries = React.useCallback(() => {
+  const refresh = React.useCallback(() => {
     listInquiries("hirer").then(({ data }) => { if (data) setInquiries(data); });
   }, []);
   useEffect(() => {
-    refreshInquiries();
-    const id = setInterval(refreshInquiries, 15000);
+    if (!on) return;
+    refresh();
+    const id = setInterval(refresh, 15000);
     return () => clearInterval(id);
-  }, [refreshInquiries]);
-
+  }, [on, refresh]);
   // A proposed offer the pianist sent, not yet answered. Cheap enough to
   // check on every poll: this only runs for threads actually in negotiation.
   useEffect(() => {
@@ -7928,8 +7918,31 @@ function HirerApp({ authUser, students, onHome, initialTab }) {
       });
     return () => { live = false; };
   }, [inquiries, myId]);
+  const needsAttention = on && inquiries.some((q) => (q.status === "agreed" && !q.hirerSignedAt) || offerAttention[q.id]);
+  return { inquiries, refresh, needsAttention };
+}
 
-  const needsAttention = inquiries.some((q) => (q.status === "agreed" && !q.hirerSignedAt) || offerAttention[q.id]);
+function HirerApp({ authUser, students, onHome, initialTab }) {
+  const meta = authUser?.user_metadata || {};
+  const hirerName = meta.hirer_name || "";
+  const hirerEmail = authUser?.email || "";
+  const myId = authUser?.id;
+
+  const [tab, setTab] = useState(initialTab === "bookings" ? "bookings" : "pianists");
+  const [selectedPianistId, setSelectedPianistId] = useState(null);
+  const [composing, setComposing] = useState(false);
+  const [activeInquiryId, setActiveInquiryId] = useState(null);
+  // Bookings, polled, and whether one is waiting on the hirer (the Bookings
+  // dot): shared with the Home bar, see useHirerAttention.
+  const { inquiries, refresh: refreshInquiries, needsAttention } = useHirerAttention(true, myId);
+  const [submitting, setSubmitting] = useState(false);
+
+  const pianists = React.useMemo(
+    () => students.filter((s) => instrumentsOf(s).includes("Piano") && s.concertOpen !== false),
+    [students]
+  );
+  const selectedPianist = students.find((s) => s.id === selectedPianistId);
+
 
   async function submitInquiry(f) {
     if (!selectedPianist) return;
