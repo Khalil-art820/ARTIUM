@@ -1298,9 +1298,11 @@ function shuffleOnce(list) {
 function ArtiumRadio({ open, controllerRef, onPlayingChange, onClose, modern }) {
   // One palette for every colour and font below. "classic" is today's exact
   // gold/ivory look; "modern" is the trial gate's teal language.
+  // New design (owner, 2026-12-10): no teal — black controls and progress,
+  // grey washes, #EBEBEB lines, #717171 secondary text.
   const P = modern
-    ? { accent: "#086868", ink: "#1C1C1C", dim: "#6B6B6B", line: "#E8E2DC", font: "'Fira Sans', system-ui, sans-serif",
-        washRgb: "8,104,104", lineRgb: "200,192,184", shadowRgb: "0,0,0" }
+    ? { accent: "#000000", ink: "#222222", dim: "#717171", line: "#EBEBEB", font: "'Fira Sans', system-ui, sans-serif",
+        washRgb: "0,0,0", lineRgb: "221,221,221", shadowRgb: "0,0,0" }
     : { accent: C.brass, ink: C.ivory, dim: C.ivoryDim, line: C.inkLine, font: FONT_BODY,
         washRgb: "201,150,46", lineRgb: "176,146,98", shadowRgb: "150,115,55" };
   const audioRef = useRef(null);
@@ -1502,9 +1504,8 @@ function ArtiumRadio({ open, controllerRef, onPlayingChange, onClose, modern }) 
     <div
       style={{
         position: "fixed", top: 72, right: 16, width: minimized ? "auto" : 340, maxWidth: "calc(100vw - 32px)", zIndex: 500,
-        background: modern ? "rgba(255,255,255,0.2)" : "#FFFFFF", border: `1px solid ${P.line}`, borderRadius: minimized ? 999 : 20,
-        ...(modern ? { backdropFilter: "blur(14px) saturate(1.4)", WebkitBackdropFilter: "blur(14px) saturate(1.4)" } : null),
-        boxShadow: `0 20px 40px -22px rgba(${P.shadowRgb},0.38), inset 0 1px 0 #fff`, padding: minimized ? 6 : 0,
+        background: "#FFFFFF", border: `1px solid ${P.line}`, borderRadius: minimized ? 999 : (modern ? 16 : 20),
+        boxShadow: modern ? "0 2px 4px rgba(0,0,0,.08), 0 12px 28px rgba(0,0,0,.16)" : `0 20px 40px -22px rgba(${P.shadowRgb},0.38), inset 0 1px 0 #fff`, padding: minimized ? 6 : 0,
         overflow: "hidden", display: "flex", flexDirection: "column", maxHeight: minimized ? "none" : "calc(100vh - 140px)",
         opacity: open ? 1 : 0,
         visibility: open ? "visible" : "hidden",
@@ -1539,10 +1540,10 @@ function ArtiumRadio({ open, controllerRef, onPlayingChange, onClose, modern }) 
       ) : (<>
       {/* Header */}
       <div style={{ padding: "12px 16px", borderBottom: `1px solid ${P.line}`, display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
-        <span style={{ width: 30, height: 30, borderRadius: 9, background: `rgba(${P.washRgb},0.14)`, color: P.accent, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+        <span style={{ width: 30, height: 30, borderRadius: 9, background: modern ? "#F2F2F2" : `rgba(${P.washRgb},0.14)`, color: P.accent, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
           <Music2 size={15} strokeWidth={2} />
         </span>
-        <p style={{ flex: 1, minWidth: 0, margin: 0, fontSize: 17, fontWeight: 700, color: P.ink, fontFamily: P.font }}><ArtiumWord /> Radio</p>
+        <p style={{ flex: 1, minWidth: 0, margin: 0, fontSize: 17, fontWeight: modern ? 600 : 700, color: modern ? "#000000" : P.ink, fontFamily: P.font }}><ArtiumWord /> Radio</p>
         <button onClick={onClose} title="Hide the playlist — music keeps playing"
           style={{ display: "flex", alignItems: "center", justifyContent: "center", background: "#FFFFFF", border: `1px solid rgba(${P.lineRgb},0.45)`, borderRadius: 999, padding: "3px 14px", cursor: "pointer", color: P.accent, fontSize: 16, fontWeight: 700, lineHeight: 1, boxShadow: `0 3px 6px -3px rgba(${P.shadowRgb},.25)` }}>
           –
@@ -1588,7 +1589,7 @@ function ArtiumRadio({ open, controllerRef, onPlayingChange, onClose, modern }) 
                 onPointerMove={(e) => { if (e.buttons & 1) seekFromPointer(e.clientX); }}
                 style={{ flex: 1, minWidth: 0, height: 18, display: "flex", alignItems: "center", cursor: "pointer", touchAction: "none", position: "relative" }}
               >
-                <div style={{ width: "100%", height: 4, borderRadius: 2, background: `rgba(${P.lineRgb},0.28)`, overflow: "hidden" }}>
+                <div style={{ width: "100%", height: 4, borderRadius: 2, background: modern ? "#DDDDDD" : `rgba(${P.lineRgb},0.28)`, overflow: "hidden" }}>
                   <div ref={fillRef} style={{ width: "100%", height: "100%", borderRadius: 2, background: P.accent, transform: "scaleX(0)", transformOrigin: "left center", willChange: "transform" }} />
                 </div>
                 <div ref={thumbRef} style={{ position: "absolute", left: "0%", top: "50%", transform: "translate(-50%, -50%)", width: 14, height: 14, borderRadius: "50%", background: P.accent, border: "2px solid #FFFFFF", boxShadow: "0 1px 3px rgba(0,0,0,0.25)", pointerEvents: "none", willChange: "left" }} />
@@ -1600,7 +1601,7 @@ function ArtiumRadio({ open, controllerRef, onPlayingChange, onClose, modern }) 
           {/* Toolbar: shuffle chip + catalogue summary (no downloads, ever) */}
           <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 16px", borderBottom: `1px solid ${P.line}`, flexShrink: 0 }}>
             <button onClick={reshuffle} title="Shuffle the programme" disabled={!tracks || tracks.length < 2}
-              style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 40, height: 26, borderRadius: 999, border: `1px solid rgba(${P.washRgb},0.45)`, background: `rgba(${P.washRgb},0.08)`, color: P.accent, cursor: "pointer", padding: 0 }}>
+              style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 40, height: 26, borderRadius: 999, border: modern ? "1px solid #DDDDDD" : `1px solid rgba(${P.washRgb},0.45)`, background: modern ? "#FFFFFF" : `rgba(${P.washRgb},0.08)`, color: P.accent, cursor: "pointer", padding: 0 }}>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M16 3h5v5" /><path d="M4 20 21 3" /><path d="M21 16v5h-5" /><path d="m15 15 6 6" /><path d="m4 4 5 5" /></svg>
             </button>
             <span style={{ marginLeft: "auto", fontSize: 11, color: P.dim, fontFamily: P.font }}>{totalLabel}</span>
@@ -1612,9 +1613,9 @@ function ArtiumRadio({ open, controllerRef, onPlayingChange, onClose, modern }) 
               const isCur = i === index;
               return (
                 <button key={t.id} onClick={() => playAt(i)}
-                  style={{ width: "100%", display: "flex", alignItems: "center", gap: 10, padding: "9px 16px 9px 12px", background: isCur ? `rgba(${P.washRgb},0.08)` : "transparent", border: "none", borderLeft: isCur ? `3px solid ${P.accent}` : "3px solid transparent", borderBottom: `1px solid ${P.line}`, cursor: "pointer", textAlign: "left" }}>
+                  style={{ width: "100%", display: "flex", alignItems: "center", gap: 10, padding: "9px 16px 9px 12px", background: isCur ? (modern ? "#F7F7F7" : `rgba(${P.washRgb},0.08)`) : "transparent", border: "none", borderLeft: isCur ? `3px solid ${P.accent}` : "3px solid transparent", borderBottom: `1px solid ${P.line}`, cursor: "pointer", textAlign: "left" }}>
                   <span style={{ width: 20, flexShrink: 0, fontSize: 11, fontVariantNumeric: "tabular-nums", color: P.dim, fontFamily: P.font }}>{String(i + 1).padStart(2, "0")}</span>
-                  <span style={{ width: 30, height: 30, borderRadius: 8, overflow: "hidden", flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", background: isCur ? `rgba(${P.washRgb},0.16)` : "transparent", color: P.accent }}>
+                  <span style={{ width: 30, height: 30, borderRadius: 8, overflow: "hidden", flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", background: isCur ? (modern ? "#EBEBEB" : `rgba(${P.washRgb},0.16)`) : "transparent", color: P.accent }}>
                     {isCur ? EqGlyph : <img src={photoOf(t)} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />}
                   </span>
                   <span style={{ flex: 1, minWidth: 0, fontFamily: P.font }}>
