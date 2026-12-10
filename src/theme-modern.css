@@ -1420,14 +1420,14 @@ html.theme-modern .artium-net-bar .tm-hm-n.tm-hm-n{
 html.theme-modern .ng-wrap canvas{opacity:.85}
 /* Globe: a group bubble's place name under its faces. */
 html.theme-modern .ng-marker{display:flex;flex-direction:column;align-items:center}
-html.theme-modern .ng-place{margin-top:3px;padding:1px 7px;border-radius:999px;background:rgba(10,22,40,.72);color:#FFFFFF;font:600 10.5px/1.4 'Fira Sans',system-ui,sans-serif;white-space:nowrap;pointer-events:none}
+html.theme-modern .ng-place{margin-top:3px;padding:1px 7px;border-radius:999px;background:rgba(20,24,28,.78);color:#FFFFFF;font:600 10.5px/1.4 'Fira Sans',system-ui,sans-serif;white-space:nowrap;pointer-events:none}
 /* Smaller globe faces: tighter overlap in a group, smaller initials and +N. */
 html.theme-modern .ng-group .ng-face + .ng-face{margin-left:-9px}
 html.theme-modern .ng-face b{font-size:10px}
 html.theme-modern .ng-more{min-width:23px;height:19px;padding:0 5px;font-size:10.5px;margin-left:-7px}
 /* The +N counter in the city label's design: dark see-through pill, white
    Fira Sans 600. */
-html.theme-modern .ng-more{background:rgba(10,22,40,.72) !important;color:#FFFFFF !important;font:600 10.5px/1.4 'Fira Sans',system-ui,sans-serif !important;
+html.theme-modern .ng-more{background:rgba(20,24,28,.78) !important;color:#FFFFFF !important;font:600 10.5px/1.4 'Fira Sans',system-ui,sans-serif !important;
   height:auto !important;min-width:0 !important;padding:1px 7px !important;border:0 !important;box-shadow:none !important}
 /* Admin demo globe tag. */
 html.theme-modern .nx-demo-tag{position:absolute;top:6px;left:50%;transform:translateX(-50%);z-index:3;padding:3px 10px;border-radius:999px;background:#1375AD;color:#FFFFFF;font:600 11px/1.4 'Fira Sans',system-ui,sans-serif;white-space:nowrap;pointer-events:none}
@@ -1448,7 +1448,7 @@ html.theme-modern .ng-marker .ng-group{position:relative;display:block}
 html.theme-modern .ng-marker .ng-group > .ng-more{position:absolute;left:100%;top:50%;transform:translateY(-50%);margin-left:-6px}
 /* The globe's recentre button in the city label's design: dark see-through
    disc, white mark, no border. */
-html.theme-modern .nx-recenter{background:rgba(10,22,40,.72) !important;color:#FFFFFF !important;border:0 !important;box-shadow:none !important;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
+html.theme-modern .nx-recenter{background:rgba(20,24,28,.78) !important;color:#FFFFFF !important;border:0 !important;box-shadow:none !important;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
 /* A face without a photo: the same dark see-through ground and white Fira
    Sans as the city label and the +N. */
 /* Grey, as initials are everywhere else in the app (light grey ground, slate
@@ -1950,6 +1950,9 @@ html.theme-modern .terms-progress span span{height:auto;padding:0;border:0;backg
    "People you may know …" headings in black; the globe's loading disc and the
    faces' glow on it in the Ocean blues (the globe itself: v7 textures). */
 html.theme-modern .pk-title{color:#000000 !important}
-html.theme-modern .nx-globe-skel span{background:radial-gradient(circle at 38% 32%,#2D6AA8,#14407A 60%,#0B2A52)}
-@keyframes ngGlow{from{filter:drop-shadow(0 0 3px rgba(130,200,245,.55))}to{filter:drop-shadow(0 0 9px rgba(130,200,245,.95))}}
-@media (prefers-reduced-motion:reduce){html.theme-modern .ng-marker .ng-face,html.theme-modern .ng-marker .ng-group{filter:drop-shadow(0 0 6px rgba(130,200,245,.8))}}
+/* Mix B globe (owner, 2026-12-10): charcoal and light grey, Ocean accents. */
+html.theme-modern .nx-globe-skel span{background:radial-gradient(circle at 38% 32%,#4A5058,#2E343A 60%,#1C2126)}
+@keyframes ngGlow{from{filter:drop-shadow(0 0 3px rgba(19,117,173,.45))}to{filter:drop-shadow(0 0 8px rgba(19,117,173,.75))}}
+@media (prefers-reduced-motion:reduce){html.theme-modern .ng-marker .ng-face,html.theme-modern .ng-marker .ng-group{filter:drop-shadow(0 0 6px rgba(19,117,173,.65))}}
+/* Continent names: dark with a white halo, readable on the light land and the charcoal sea's edge. */
+html.theme-modern .ng-continent{color:#222222 !important;text-shadow:0 0 3px rgba(255,255,255,.95),0 0 8px rgba(255,255,255,.8) !important}
