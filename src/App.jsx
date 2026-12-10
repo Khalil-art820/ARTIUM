@@ -6572,7 +6572,7 @@ function Landing({ myConnCount = 0, onLogout, onApply, onBack, onPreview, onProf
             /* The pin, globe and Register tab, as one picture: the globe with
                the "Create account" pin. The whole picture is the button. */
             <span className="artium-lp-create-wrap">
-              <img className="artium-lp-create" src="/lp-create-v3.webp" alt="" width="530" height="493" />
+              <img className="artium-lp-create" src="/lp-create-v4.webp" alt="" width="530" height="493" />
               {/* The pin redrawn as vector over the picture's own: a crisp gold
                   rim and a shadow, so it reads as a button lifted off the globe. */}
               <svg className="artium-lp-create-pin" viewBox="0 0 216 268" aria-hidden="true">
@@ -9928,10 +9928,10 @@ function StepConservatory({ draft, update, editing }) {
           0,0 in the Gulf of Guinea. */}
       {/* A still picture of the network rather than the live 3D globe: the
           step is a form, and the picture only has to say "a world of musicians". */}
-      {/* v3: the same picture in the Ocean blues (owner, 2026-12-08); the
-          classic theme keeps the teal v2. */}
+      {/* v4: redrawn from the network globe's Mix B map so all globes match
+          (owner, 2026-12-10); the classic theme keeps the teal v2. */}
       <div className="artium-su-globe artium-su-globe--img">
-        <img src={MODERN ? "/su-globe-v3.webp" : "/su-globe-v2.webp"} alt="" width="481" height="481" />
+        <img src={MODERN ? "/su-globe-v4.webp" : "/su-globe-v2.webp"} alt="" width="481" height="481" />
       </div>
 
       {/* Editing a profile is not re-applying to a conservatory.
