@@ -46,3 +46,25 @@ html.theme-modern .artium-lp--light .artium-lp-step:nth-child(n) .artium-lp-num{
   font-family:'Fira Sans',system-ui,-apple-system,sans-serif;font-weight:600;
   background:#F2F2F2 !important;border:none;color:#000000 !important}
 html.theme-modern .artium-lp--light .artium-lp-step:nth-child(n) .artium-lp-step-i{color:#717171 !important}
+
+/* ==== Proposal (owner, 2026-12-10): the page in the entry page's language ====
+   No ornamental rules; titles left-aligned like every other page; the steps
+   as the entry page's "Explore artium" list — rows split by hairlines, a
+   white tile with a grey edge holding the black icon, title over grey text. */
+html.theme-modern .artium-lp--light .artium-gx-rule{display:none}
+html.theme-modern .artium-lp--light .artium-lp-h1{align-self:stretch;text-align:left;font-size:clamp(28px,8vw,38px);margin-bottom:18px}
+html.theme-modern .artium-lp--light div:has(> .artium-lp-h2){align-self:stretch;text-align:left;margin-bottom:10px}
+html.theme-modern .artium-lp--light .artium-lp-h2,html.theme-modern .artium-lp--light .artium-lp-eyebrow{text-align:left}
+html.theme-modern .artium-lp--light .artium-lp-h2{font-size:clamp(24px,6.6vw,30px)}
+html.theme-modern .artium-lp--light .artium-lp-steps{gap:0}
+html.theme-modern .artium-lp--light .artium-lp-step,
+html.theme-modern .artium-lp--light .artium-lp-step:hover,
+html.theme-modern .artium-lp--light .artium-lp-step:active{
+  border:0;border-bottom:1px solid #EBEBEB;border-radius:0;box-shadow:none;background:#FFFFFF;padding:16px 0;gap:14px;align-items:center}
+html.theme-modern .artium-lp--light .artium-lp-step:last-child{border-bottom:0}
+html.theme-modern .artium-lp--light .artium-lp-step:nth-child(n) .artium-lp-num{display:none}
+html.theme-modern .artium-lp--light .artium-lp-step:nth-child(n) .artium-lp-step-i{
+  order:-1;width:60px;height:60px;flex:none;display:grid;place-items:center;border-radius:10px;
+  background:#FFFFFF;border:1px solid #D9D9D9;color:#000000 !important}
+html.theme-modern .artium-lp--light .artium-lp-step-i svg{width:32px;height:32px;stroke-width:1.6}
+html.theme-modern .artium-lp--light .artium-lp-step-t{font-size:17px}
