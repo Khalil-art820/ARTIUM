@@ -18,14 +18,15 @@ import * as THREE from "three";
  * own visibility test, so a face never floats through the sphere.
  */
 
-const EARTH_URL = "/earth-night-artium-v6.jpg";      // v6: grey coastlines
+const EARTH_URL = "/earth-night-artium-v7.jpg";      // v7: the Ocean blues (owner, 2026-12-10); v6: teal, grey coastlines
 const LIGHTS_URL = "/earth-lights-artium-v6.jpg";
-const EARTH_HD_URL = "/earth-night-artium-hd-v6.jpg";     // 8192 x 4096
+const EARTH_HD_URL = "/earth-night-artium-hd-v7.jpg";     // 8192 x 4096
 const LIGHTS_HD_URL = "/earth-lights-artium-hd-v6.jpg";   // 8192 x 4096
 // Regional HD tiles (scripts/globe-hd-tiles.py): 15 x 15 degree squares at
 // 2048 px, about 6x the 8K map, laid over the globe where you zoom past what
 // the 8K map can show sharply. Only land squares exist; the list is index.json.
 const TILE_BASE = "/globe-tiles/v4/";   // grey lines, desert levelled to the 8K map (v2: white, v1: gold)
+const TILE_NIGHT_BASE = "/globe-tiles/v5/";   // v4's night tiles in the Ocean blues; lights and index stay in v4
 const TILE_ALT = 0.55;     // below this altitude the tiles take over
 const TILE_MAX = 8;        // at most this many in memory (each ~40 MB on the GPU)
 const MINT = "#42C9B8";
@@ -203,7 +204,7 @@ function faceHTML(m, size, ring) {
     ? `<img src="${esc(m.photoUrl)}" alt="" draggable="false" style="width:100%;height:100%;object-fit:cover;display:block" onerror="this.remove()">`
     : "";
   const initials = esc((m.name || "?").split(" ").map((p) => p[0]).slice(0, 2).join("").toUpperCase());
-  return `<span class="ng-face" style="width:${size}px;height:${size}px;box-shadow:0 0 0 2px #fff,0 0 0 ${ring}px rgba(120,235,220,.85),0 0 ${ring * 4}px ${ring}px rgba(120,235,220,.55),0 4px 10px rgba(0,0,0,.45)">
+  return `<span class="ng-face" style="width:${size}px;height:${size}px;box-shadow:0 0 0 2px #fff,0 0 0 ${ring}px rgba(130,200,245,.85),0 0 ${ring * 4}px ${ring}px rgba(130,200,245,.55),0 4px 10px rgba(0,0,0,.45)">
     <b>${initials}</b>${inner}</span>`;
 }
 
@@ -237,7 +238,7 @@ export default function NetworkGlobe({ members, links = [], conservatories, focu
     lights.colorSpace = THREE.SRGBColorSpace;
     return new THREE.MeshPhongMaterial({
       color: new THREE.Color("#FFFFFF"), emissive: new THREE.Color("#FFFFFF"), emissiveMap: lights, emissiveIntensity: 1.3,
-      shininess: 8, specular: new THREE.Color("#0E3B37"),
+      shininess: 8, specular: new THREE.Color("#0E2A4A"),
     });
   }, []);
   React.useEffect(() => () => { material.emissiveMap?.dispose(); material.dispose(); }, [material]);
@@ -403,7 +404,7 @@ export default function NetworkGlobe({ members, links = [], conservatories, focu
       geo.setIndex(idx);
       const mat = new THREE.MeshPhongMaterial({
         color: new THREE.Color("#FFFFFF"), emissive: new THREE.Color("#FFFFFF"), emissiveIntensity: 1.3,
-        shininess: 8, specular: new THREE.Color("#0E3B37"), transparent: true, opacity: 0, side: THREE.DoubleSide,
+        shininess: 8, specular: new THREE.Color("#0E2A4A"), transparent: true, opacity: 0, side: THREE.DoubleSide,
         polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
       });
       const mesh = new THREE.Mesh(geo, mat);
@@ -417,7 +418,7 @@ export default function NetworkGlobe({ members, links = [], conservatories, focu
       const prep = (tex) => { tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = aniso; return tex; };
       let n = 0;
       const done = () => { if (++n === 2 && map.get(name) === t) { mat.opacity = 1; mat.transparent = false; mat.needsUpdate = true; } };
-      loader.load(`${TILE_BASE}${name}-night.jpg`, (tex) => { mat.map = prep(tex); mat.needsUpdate = true; done(); });
+      loader.load(`${TILE_NIGHT_BASE}${name}-night.jpg`, (tex) => { mat.map = prep(tex); mat.needsUpdate = true; done(); });
       loader.load(`${TILE_BASE}${name}-lights.jpg`, (tex) => { mat.emissiveMap = prep(tex); mat.needsUpdate = true; done(); });
     }
     // Free the least recently seen beyond the cap.
@@ -596,11 +597,11 @@ export default function NetworkGlobe({ members, links = [], conservatories, focu
           pointLng="lng"
           pointAltitude={0.006}
           pointRadius={(d) => (d.on ? 0.6 : 0.34)}
-          pointColor={(d) => (d.on ? "rgba(170,255,240,1)" : "rgba(90,220,200,0.8)")}
+          pointColor={(d) => (d.on ? "rgba(185,225,255,1)" : "rgba(95,175,230,0.8)")}
           pointsMerge
           pointsTransitionDuration={0}
           arcsData={arcLayers}
-          arcColor={(d) => (d.dots ? ["rgba(225,255,250,1)", "rgba(255,226,160,1)"] : ["rgba(120,235,220,0.45)", "rgba(222,190,125,0.45)"])}
+          arcColor={(d) => (d.dots ? ["rgba(225,240,255,1)", "rgba(255,226,160,1)"] : ["rgba(130,200,245,0.45)", "rgba(222,190,125,0.45)"])}
           arcStroke={(d) => (d.dots ? 0.9 : 0.45) * arcScale}
           arcAltitudeAutoScale={0.38}
           arcDashLength={(d) => (d.dots ? 0.009 : 1)}
@@ -613,7 +614,7 @@ export default function NetworkGlobe({ members, links = [], conservatories, focu
           ringLng="lng"
           // Bright at the face's centre and fading as it spreads, so each line
           // seems to spring out of (and land into) the middle of the face.
-          ringColor={() => (t) => `rgba(170,250,238,${Math.pow(Math.max(0, 1 - t), 1.6)})`}
+          ringColor={() => (t) => `rgba(175,215,250,${Math.pow(Math.max(0, 1 - t), 1.6)})`}
           // In screen terms: from the face's centre out to about 22px past its
           // edge, at every zoom (degrees = px x altitude / PX_PER_DEG).
           ringMaxRadius={degFor(36, altitude)}
