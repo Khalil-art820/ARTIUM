@@ -6626,8 +6626,6 @@ function Landing({ myConnCount = 0, onLogout, onApply, onBack, onPreview, onProf
                       <path d="M139 70h16M147 62v16" />
                     </g>
                   )}
-                  {/* the thin rule under the icon, for joiners only (removed under the hand, owner 2026-12-11) */}
-                  {!myProfile && <path d="M100 119H140" stroke="rgba(255,255,255,.5)" strokeWidth="1.1" />}
                   {/* WELCOME BACK / CREATE ACCOUNT in a stronger bold pure white
                       (owner, 2026-12-11): the heaviest loaded weight plus a fine
                       white outline */}
