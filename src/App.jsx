@@ -6571,44 +6571,53 @@ function Landing({ myConnCount = 0, onLogout, onApply, onBack, onPreview, onProf
           {MODERN ? (
             /* The pin, globe and Register tab, as one picture: the globe with
                the "Create account" pin. The whole picture is the button. */
-            <span className="artium-lp-create-wrap">
-              <img className="artium-lp-create" src="/lp-create-v4.webp" alt="" width="530" height="493" />
-              {/* The pin redrawn as vector over the picture's own: a crisp gold
-                  rim and a shadow, so it reads as a button lifted off the globe. */}
-              <svg className="artium-lp-create-pin" viewBox="0 0 216 268" aria-hidden="true">
+            <span className="artium-lp-create-wrap artium-lp-photo">
+              {/* The owner's globe picture (2026-12-11): black sea, silver land,
+                  a gold orbit and a black pin with a gold rim. The pin's inside
+                  is left blank in the picture and its words are drawn here, so
+                  joiners read CREATE ACCOUNT and members WELCOME BACK. */}
+              <img className="artium-lp-create" src="/lp-globe-v5.webp" alt="" width="1030" height="762" />
+              {/* The pin, as in the owner's picture (black body, gold rim, a
+                  glow at the tip), set in the middle of the globe. */}
+              <svg className="artium-lp-pin" viewBox="0 0 256 330" aria-hidden="true">
                 <defs>
-                  <linearGradient id="lpPinFill" x1="0" y1="1" x2="1" y2="0">
-                    <stop offset="0" stopColor="#1E3A8A" /><stop offset=".5" stopColor="#1375AD" /><stop offset="1" stopColor="#06B6D4" />
+                  <linearGradient id="lpPinBody" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0" stopColor="#1F1F1F" /><stop offset=".55" stopColor="#0B0B0B" /><stop offset="1" stopColor="#050505" />
                   </linearGradient>
-                  <linearGradient id="lpPinRim" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0" stopColor="#FFFFFF" /><stop offset="1" stopColor="#FFFFFF" />
+                  <linearGradient id="lpPinGold" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0" stopColor="#F7E2B4" /><stop offset=".45" stopColor="#C9963E" /><stop offset="1" stopColor="#F1D39C" />
                   </linearGradient>
+                  <radialGradient id="lpPinTip" cx=".5" cy=".5" r=".5">
+                    <stop offset="0" stopColor="#FFF4DC" stopOpacity="1" /><stop offset=".25" stopColor="#F3C77A" stopOpacity=".85" /><stop offset="1" stopColor="#E9B45C" stopOpacity="0" />
+                  </radialGradient>
+                  <filter id="lpPinGlow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="5" /></filter>
                 </defs>
-                <path d="M108 262C72 216 5 172 5 106A103 103 0 1 1 211 106C211 172 144 216 108 262Z" fill="url(#lpPinFill)" stroke="url(#lpPinRim)" strokeWidth="7" strokeLinejoin="round" />
-                {/* Joiners: a person (round head over a closed body) with a "+";
-                    members: a waving hand over WELCOME BACK. */}
+                <path d="M128 324C100 284 8 214 8 124A120 120 0 1 1 248 124C248 214 156 284 128 324Z" fill="none" stroke="#E7BE78" strokeOpacity=".55" strokeWidth="9" filter="url(#lpPinGlow)" />
+                <path d="M128 324C100 284 8 214 8 124A120 120 0 1 1 248 124C248 214 156 284 128 324Z" fill="url(#lpPinBody)" stroke="url(#lpPinGold)" strokeWidth="6" strokeLinejoin="round" />
+                <circle cx="128" cy="324" r="26" fill="url(#lpPinTip)" />
+                <g transform="translate(8 8)">
                 {myProfile ? (
-                  // Members: a hand waving hello, tilted mid-wave, with two
-                  // little motion strokes beside it.
-                  <g fill="none" stroke="#FFFFFF" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round"
-                    transform="translate(80 29) scale(2.4) rotate(-14 11.7 12)">
-                    <path d="M18 11V6a2 2 0 0 0-4 0" />
-                    <path d="M14 10V4a2 2 0 0 0-4 0v2" />
-                    <path d="M10 10.5V6a2 2 0 0 0-4 0v8" />
-                    <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-6-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
-                    <path d="M1.6 6.2c.5-1.5 1.5-2.6 2.9-3.3M.4 9.4C.9 6.4 2.4 4 4.8 2.4" strokeWidth="1.5" />
+                  // Members: the lyre of the owner's picture.
+                  <g fill="none" stroke="#F2F2F2" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M101 99C89 91 86 72 92 56C95 48 93 42 86 41" />
+                    <path d="M139 99C151 91 154 72 148 56C145 48 147 42 154 41" />
+                    <path d="M101 99Q120 107 139 99" />
+                    <path d="M93 54H147" />
+                    <path d="M110 54V100M117 54V102M123 54V102M130 54V100" strokeWidth="1.6" />
                   </g>
                 ) : (
-                  <g fill="none" stroke="#FFFFFF" strokeWidth="4.4" strokeLinecap="round" strokeLinejoin="round">
-                    <circle cx="100" cy="46" r="13" />
-                    <path d="M76 88c0-14 10.7-24 24-24s24 10 24 24z" />
-                    <path d="M132 76h18M141 67v18" />
+                  // Joiners: a person with a "+".
+                  <g fill="none" stroke="#F2F2F2" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="114" cy="57" r="12" />
+                    <path d="M93 97c0-12.7 9.4-21 21-21s21 8.3 21 21" />
+                    <path d="M139 70h16M147 62v16" />
                   </g>
                 )}
-                {/* Members already in: the pin greets them instead of asking them to join. */}
-                <text x="108" y="128" textAnchor="middle" fill="#FFFFFF" fontFamily="'Fira Sans', system-ui, sans-serif" fontWeight="700" fontSize="24" letterSpacing="1.5">{myProfile ? "WELCOME" : "CREATE"}</text>
-                <text x="108" y="156" textAnchor="middle" fill="#FFFFFF" fontFamily="'Fira Sans', system-ui, sans-serif" fontWeight="700" fontSize="24" letterSpacing="1.5">{myProfile ? "BACK" : "ACCOUNT"}</text>
-                <path d="M92 190h30M112 180l10 10-10 10" fill="none" stroke="#FFFFFF" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+                <path d="M100 128H140" stroke="rgba(255,255,255,.5)" strokeWidth="1.1" />
+                <text x="120" y="166" textAnchor="middle" fill="#F2F2F2" fontFamily="'Fira Sans', system-ui, sans-serif" fontWeight="600" fontSize="21" letterSpacing="2.4">{myProfile ? "WELCOME" : "CREATE"}</text>
+                <text x="120" y="194" textAnchor="middle" fill="#F2F2F2" fontFamily="'Fira Sans', system-ui, sans-serif" fontWeight="600" fontSize="21" letterSpacing="2.4">{myProfile ? "BACK" : "ACCOUNT"}</text>
+                <path d="M106 236H134M126 228L134 236L126 244" fill="none" stroke="#F2F2F2" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+                </g>
               </svg>
             </span>
           ) : (

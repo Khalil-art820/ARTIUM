@@ -47,24 +47,46 @@ html.theme-modern .artium-lp--light .artium-lp-step:nth-child(n) .artium-lp-num{
   background:#F2F2F2 !important;border:none;color:#000000 !important}
 html.theme-modern .artium-lp--light .artium-lp-step:nth-child(n) .artium-lp-step-i{color:#717171 !important}
 
-/* ==== Proposal (owner, 2026-12-10): the page in the entry page's language ====
-   No ornamental rules; titles left-aligned like every other page; the steps
-   as the entry page's "Explore artium" list — rows split by hairlines, a
-   white tile with a grey edge holding the black icon, title over grey text. */
+/* ==== The globe page from the owner's picture (2026-12-11) ====
+   The new design's basics (white page, Fira Sans black titles, grey #717171
+   text, white #EBEBEB cards with the soft shadow), laid out as the picture:
+   the black-and-silver globe with its gold orbit and black pin, centred
+   titles, "HOW IT WORKS" in spaced caps between two hairlines, and the steps
+   as cards with the icon in a grey circle (no numbers). */
 html.theme-modern .artium-lp--light .artium-gx-rule{display:none}
-html.theme-modern .artium-lp--light .artium-lp-h1{align-self:stretch;text-align:left;font-size:clamp(28px,8vw,38px);margin-bottom:18px}
-html.theme-modern .artium-lp--light div:has(> .artium-lp-h2){align-self:stretch;text-align:left;margin-bottom:10px}
-html.theme-modern .artium-lp--light .artium-lp-h2,html.theme-modern .artium-lp--light .artium-lp-eyebrow{text-align:left}
-html.theme-modern .artium-lp--light .artium-lp-h2{font-size:clamp(24px,6.6vw,30px)}
-html.theme-modern .artium-lp--light .artium-lp-steps{gap:0}
+html.theme-modern .artium-lp--light .artium-lp-h1{text-align:center;font-size:clamp(28px,8vw,40px);margin-bottom:4px}
+/* the globe: as wide as the screen on a phone (its orbit reaches the edges), at most 560px */
+html.theme-modern .artium-lp-photo{position:relative;display:block;width:min(560px,calc(100% + 48px));max-width:none;margin:0;align-self:center;flex:none;transition:transform .2s ease}
+html.theme-modern .artium-lp-photo .artium-lp-create{width:100%;height:auto;margin:0;display:block}
+html.theme-modern .artium-explore:active .artium-lp-photo{transform:scale(.98)}
+html.theme-modern .artium-explore:active .artium-lp-photo .artium-lp-create{transform:none}
+/* the pin, in the middle of the globe (globe centre 515,353 of the 1030x762 picture) */
+html.theme-modern .artium-lp-pin{position:absolute;left:35%;top:20.25%;width:30%;height:52.27%;overflow:visible;pointer-events:none;
+  filter:drop-shadow(0 10px 14px rgba(0,0,0,.35)) drop-shadow(0 2px 4px rgba(0,0,0,.25))}
+/* "How it works" */
+html.theme-modern .artium-lp--light div:has(> .artium-lp-h2){align-self:stretch;text-align:center;margin:10px 0 22px}
+html.theme-modern .artium-lp--light .artium-lp-eyebrow{display:flex;align-items:center;justify-content:center;gap:16px;margin:0 0 12px;
+  font:500 12.5px/1 'Fira Sans',system-ui,-apple-system,sans-serif;letter-spacing:.32em;text-transform:uppercase;color:#717171}
+html.theme-modern .artium-lp--light .artium-lp-eyebrow::before,
+html.theme-modern .artium-lp--light .artium-lp-eyebrow::after{content:"";flex:0 1 72px;height:1px;background:#DDDDDD}
+html.theme-modern .artium-lp--light .artium-lp-h2{text-align:center;font-size:clamp(28px,8vw,40px)}
+/* the steps: cards, the icon in a grey circle on the left */
+html.theme-modern .artium-lp--light .artium-lp-steps{display:flex;flex-direction:row;gap:12px;align-self:center;
+  width:100vw;max-width:none;margin:0;padding:6px 20px 18px;box-sizing:border-box;overflow-x:auto;scroll-snap-type:x mandatory;
+  scroll-padding:0 20px;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+html.theme-modern .artium-lp--light .artium-lp-steps::-webkit-scrollbar{display:none}
+html.theme-modern .artium-lp--light .artium-lp-steps > .artium-lp-step{flex:0 0 min(300px,80vw);scroll-snap-align:start}
+@media (min-width:1040px){html.theme-modern .artium-lp--light .artium-lp-steps{display:grid;grid-template-columns:repeat(3,1fr);width:min(1080px,calc(100vw - 48px));padding:6px 0 18px;overflow:visible}
+  html.theme-modern .artium-lp--light .artium-lp-steps > .artium-lp-step{flex:none}}
 html.theme-modern .artium-lp--light .artium-lp-step,
 html.theme-modern .artium-lp--light .artium-lp-step:hover,
 html.theme-modern .artium-lp--light .artium-lp-step:active{
-  border:0;border-bottom:1px solid #EBEBEB;border-radius:0;box-shadow:none;background:#FFFFFF;padding:16px 0;gap:14px;align-items:center}
-html.theme-modern .artium-lp--light .artium-lp-step:last-child{border-bottom:0}
+  display:flex;align-items:center;gap:16px;padding:18px 18px;background:#FFFFFF;border:1px solid #EBEBEB;border-radius:16px;
+  box-shadow:0 2px 4px rgba(0,0,0,.04),0 8px 20px rgba(0,0,0,.06);transform:none}
 html.theme-modern .artium-lp--light .artium-lp-step:nth-child(n) .artium-lp-num{display:none}
 html.theme-modern .artium-lp--light .artium-lp-step:nth-child(n) .artium-lp-step-i{
-  order:-1;width:60px;height:60px;flex:none;display:grid;place-items:center;border-radius:10px;
-  background:#FFFFFF;border:1px solid #D9D9D9;color:#000000 !important}
-html.theme-modern .artium-lp--light .artium-lp-step-i svg{width:32px;height:32px;stroke-width:1.6}
-html.theme-modern .artium-lp--light .artium-lp-step-t{font-size:17px}
+  order:-1;width:56px;height:56px;flex:none;display:grid;place-items:center;border-radius:50%;
+  background:#F2F2F2;border:0;color:#000000 !important}
+html.theme-modern .artium-lp--light .artium-lp-step-i svg{width:28px;height:28px;stroke-width:1.6}
+html.theme-modern .artium-lp--light .artium-lp-step-t{font-size:17px;margin:0}
+html.theme-modern .artium-lp--light .artium-lp-step-d{margin-top:4px}
