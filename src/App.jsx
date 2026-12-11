@@ -6572,9 +6572,10 @@ function Landing({ myConnCount = 0, onLogout, onApply, onBack, onPreview, onProf
             /* The pin, globe and Register tab, as one picture: the globe with
                the "Create account" pin. The whole picture is the button. */
             <span className="artium-lp-create-wrap artium-lp-photo">
-              {/* The globe of the owner's picture (2026-12-11), redrawn sharp from
-                  the real map in its style: black glossy sea, silver land, a faint
-                  grid; no orbit, no city lights, and the shadow drawn by the page. */}
+              {/* The owner's globe picture (2026-12-11): black sea, silver land, a
+                  faint grid. The gold orbit, gold lines and city lights are taken
+                  out, the picture is see-through around the globe, and the shadow
+                  under it is drawn by the page so it stays smooth. */}
               <img className="artium-lp-create" src="/lp-globe-v6.webp" alt="" width="1030" height="762" />
               {/* A white hole the button sits in, cut a little into the globe: it
                   does not turn, so while the button spins the globe behind it stays
