@@ -948,3 +948,7 @@ html.theme-modern .cgate.cg-v2 .cg-trust-tile{color:#000000 !important}
 /* "Join as a Conservatory Student or Graduate" ran 7px past its pill on a
    375px phone (owner, 2026-12-08): a slightly smaller step on narrow screens. */
 html.theme-modern .cgate.cg-v2 .cg-student button.cg-btn.cg-btn.cg-btn.cg-btn:not(.cg-btn--welcome){font-size:clamp(14px,4vw,19.5px)}
+/* Needs-your-attention dot on an Explore row's tile (a musician's lessons
+   taken / concert bookings, 2026-12-11): the bottom bar's red dot. */
+.cgate .cg-row-tile{position:relative}
+.cgate .cg-row-tile > .cg-row-dot{position:absolute;top:-4px;right:-4px;width:10px!important;height:10px!important;border-radius:50%;background:#FF3B30;box-shadow:0 0 0 2px #FFFFFF}

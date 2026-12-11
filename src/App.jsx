@@ -2508,6 +2508,52 @@ function musicianAsLearner(p) {
     musician: true,
   };
 }
+// What a musician's own bell needs for the lessons they take and the concerts
+// they book (owner, 2026-12-11): the teachers' names, the way into their lesson
+// room, and their bookings waiting on a reply. Provided by App, read by every
+// NotificationBell; null for anyone who is not a musician.
+const MusicianSideContext = React.createContext(null);
+
+// Whether a lesson a musician TAKES needs them: a teacher's proposal to answer,
+// a confirmed lesson to pay, or an unread message from one of their teachers.
+// Narrower than the learner check in useTabAttention, which counts every unread
+// message: a musician also gets messages from the rest of the network.
+function useMusicianLearnerAttention(myId, students) {
+  const [on, setOn] = useState(false);
+  const [tick, setTick] = useState(0);
+  React.useEffect(() => {
+    const bump = () => setTick((n) => n + 1);
+    window.addEventListener("artium-attention-refresh", bump);
+    return () => window.removeEventListener("artium-attention-refresh", bump);
+  }, []);
+  React.useEffect(() => {
+    if (!myId) { setOn(false); return; }
+    let live = true;
+    async function load() {
+      try {
+        const [{ data: sess }, { data: reqs }] = await Promise.all([
+          supabase.from("lesson_sessions").select("teacher_id, session_date, session_time, status, paid").eq("learner_id", myId),
+          supabase.from("teach_requests").select("teacher_id").eq("learner_id", myId).eq("status", "accepted"),
+        ]);
+        const charges = (tid) => { const t = students.find((x) => x.id === tid); return !!(t?.teaching?.open && t?.teaching?.price); };
+        const action = (sess || []).some((r) => !sessionTimePassed(r.session_date, r.session_time) && (
+          r.status === "teacher_proposed" || (r.status === "confirmed" && !r.paid && charges(r.teacher_id))));
+        let unread = false;
+        const teacherIds = (reqs || []).map((r) => r.teacher_id).filter(Boolean);
+        if (!action && teacherIds.length) {
+          const { data: um } = await supabase.from("direct_messages").select("sender_id")
+            .eq("recipient_id", myId).in("sender_id", teacherIds).is("read_at", null).limit(1);
+          unread = !!(um && um.length);
+        }
+        if (live) setOn(action || unread);
+      } catch { /* keep the last answer */ }
+    }
+    load();
+    const t = setInterval(load, 15000);
+    return () => { live = false; clearInterval(t); };
+  }, [myId, tick, students.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  return on;
+}
 function useTabAttention({ authUser, myProfile, learnerProfile, students }) {
   const [state, setState] = useState({ messages: false, lessons: false, promote: false });
   const [tick, setTick] = useState(0);
@@ -3206,9 +3252,10 @@ export default function App() {
   const pianistNeedsAttention = pianistAttentionCount > 0;
 
   const tabAttention = useTabAttention({ authUser, myProfile, learnerProfile, students });
-  // The learner side of a musician's account (lessons they take), for the
-  // learner app's Lessons dot; their own teaching keeps tabAttention above.
-  const musicianLearnerAttention = useTabAttention({ authUser, myProfile: null, learnerProfile: myProfile && learnerProfile?.musician ? learnerProfile : null, students });
+  // A musician's other two sides (owner, 2026-12-11): the lessons they take
+  // and the concerts they book. Their own teaching keeps tabAttention above.
+  const musicianLearnerDot = useMusicianLearnerAttention(myProfile ? authUser?.id : null, students);
+  const musicianHire = useHirerAttention(!!myProfile, authUser?.id);
   // The Bookings dot on the Home bar for a hirer (owner, 2026-12-08); polls
   // only while they are on Home — inside their app, HirerApp has its own.
   const hirerHome = useHirerAttention(view === "entry" && !myProfile && !learnerProfile && authUser?.user_metadata?.role === "concert_hirer", authUser?.id);
@@ -3232,7 +3279,9 @@ export default function App() {
     for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
     return pool.slice(0, 4).map((st) => ({ name: st.name, meta: [st.instrument, findConservatory(st.conservatoryId)?.city].filter(Boolean).join(" · "), photoUrl: st.photoUrl }));
   }, [photoStudentIds]);
-  const tabDots = { ...tabAttention, concerts: pianistNeedsAttention };
+  // Home lights for a musician when a lesson they take or a concert they book
+  // needs them: both are opened from the home page's Explore rows.
+  const tabDots = { ...tabAttention, concerts: pianistNeedsAttention, home: !!myProfile && (musicianLearnerDot || musicianHire.needsAttention) };
   React.useEffect(() => {
     if (screen === "app" && appTab === "promote" && authUser?.id) markPromoteVerdictsSeen(authUser.id);
   }, [screen, appTab, authUser?.id]);
@@ -3880,6 +3929,18 @@ export default function App() {
     },
   };
 
+  // Before the early returns below: it is a hook.
+  const musicianSide = React.useMemo(() => (myProfile ? {
+    teachers: students.filter((s) => s.id !== myProfile.id),
+    onGoToTeacherRoom: (teacherId, sessionId, detail) => {
+      setLearnerProfile(musicianAsLearner(myProfile));
+      setLearnerStartTab("map");
+      setLearnerEntryFocus({ teacherId, sessionId: sessionId || null, detail: detail || null, at: Date.now() });
+      setScreen("learnerMap");
+    },
+    hire: { count: musicianHire.attentionCount, onGo: () => { setHirerStartTab("bookings"); setScreen("hirerApp"); } },
+  } : null), [myProfile, students, musicianHire.attentionCount]); // eslint-disable-line react-hooks/exhaustive-deps
+
   if (!unlocked) return <AccessGate onUnlock={() => { localStorage.setItem(ACCESS_KEY, "1"); setUnlocked(true); }} />;
 
   // One signup for the whole app: nothing past the access gate is reachable
@@ -3918,6 +3979,7 @@ export default function App() {
     // fraction, and a phone's safe area / rubber-band scroll both reveal
     // whatever is underneath, so it still needs to be filled with the same
     // tone as the screens themselves.
+    <MusicianSideContext.Provider value={musicianSide}>
     <div style={{ fontFamily: FONT_BODY, background: C.ink, minHeight: "100%", width: "100%" }}>
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=DM+Serif+Display&family=Fraunces:opsz,wght@9..144,500&display=swap');
@@ -5593,7 +5655,7 @@ export default function App() {
         />
       )}
 
-      {view === "entry" && <EntryGate onLearner={chooseLearner} onStudent={() => chooseStudent("otp")} onPianist={choosePianist} onLogin={startLogin} onComposers={() => setScreen("composers")} learnerProfile={learnerProfile} learnerLoggedOut={learnerLoggedOut} studentLoggedIn={!!myProfile} welcomeName={myProfile && authProfile?.approved ? String(myProfile.name || "").trim().split(/\s+/)[0] : null} musicOn={musicPlaying} onMusicToggle={toggleMusic} memberCount={Object.values(studentsByCons).flat().length} avatarPhotoUrl={accountPhotoUrl} avatarName={accountName} avatarNode={(myProfile || learnerProfile) ? (
+      {view === "entry" && <EntryGate exploreDots={myProfile ? { onLearner: musicianLearnerDot, onPianist: musicianHire.needsAttention } : null} onLearner={chooseLearner} onStudent={() => chooseStudent("otp")} onPianist={choosePianist} onLogin={startLogin} onComposers={() => setScreen("composers")} learnerProfile={learnerProfile} learnerLoggedOut={learnerLoggedOut} studentLoggedIn={!!myProfile} welcomeName={myProfile && authProfile?.approved ? String(myProfile.name || "").trim().split(/\s+/)[0] : null} musicOn={musicPlaying} onMusicToggle={toggleMusic} memberCount={Object.values(studentsByCons).flat().length} avatarPhotoUrl={accountPhotoUrl} avatarName={accountName} avatarNode={(myProfile || learnerProfile) ? (
         <Avatar
           name={(myProfile || learnerProfile).name}
           id="me"
@@ -5687,7 +5749,7 @@ export default function App() {
       {view === "learnerSignup" && <LearnerSignup onSubmit={submitLearner} onBack={backToEntry} authUser={authUser} error={authError} initial={learnerRetry && learnerRetry._uid === authUser?.id ? learnerRetry : null} />}
       {view === "learnerMap" && (
         <LearnerScreen
-          lessonDot={myProfile ? musicianLearnerAttention.lessons : tabAttention.lessons}
+          lessonDot={myProfile ? musicianLearnerDot : tabAttention.lessons}
           initialTab={learnerStartTab}
           entryFocus={learnerEntryFocus}
           authUser={authUser}
@@ -6219,6 +6281,7 @@ export default function App() {
         />
       )}
     </div>
+    </MusicianSideContext.Provider>
   );
 }
 
@@ -7985,8 +8048,9 @@ function useHirerAttention(on, myId) {
       });
     return () => { live = false; };
   }, [inquiries, myId]);
-  const needsAttention = on && inquiries.some((q) => (q.status === "agreed" && !q.hirerSignedAt) || offerAttention[q.id]);
-  return { inquiries, refresh, needsAttention };
+  const attentionCount = on ? inquiries.filter((q) => (q.status === "agreed" && !q.hirerSignedAt) || offerAttention[q.id]).length : 0;
+  const needsAttention = attentionCount > 0;
+  return { inquiries, refresh, needsAttention, attentionCount };
 }
 
 function HirerApp({ authUser, students, onHome, initialTab, nameOverride }) {
@@ -12146,6 +12210,13 @@ function NotifShell({ onClose, onMarkAll, panelStyle, header, children }) {
 
 function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGoToAdmin, networkFeeds, puck, hireCount = 0, hireIds = [], onGoToConcerts, onGoToComposers, onGoToNews, onGoToPromote, onGoToSession, onGoToPayment }) {
   const [open, setOpen] = React.useState(false);
+  // A musician's other sides (owner, 2026-12-11): the lessons they take (the
+  // learner's own feed, under its own storage names) and their concert
+  // bookings waiting on a reply.
+  const side = React.useContext(MusicianSideContext);
+  const sideOn = !!(networkFeeds && myProfile && side);
+  const learnerSide = useLearnerBellFeed({ authUser, teachers: side?.teachers || [], onGoToTeacherRoom: side?.onGoToTeacherRoom, enabled: sideOn, separateKeys: true, onNavigate: () => setOpen(false) });
+  const hireSideCount = sideOn ? (side.hire?.count || 0) : 0;
   const [viewingLearner, setViewingLearner] = React.useState(null);
   const [pending, setPending] = React.useState([]); // filled by the DB loader below
   const [promoPending, setPromoPending] = React.useState([]);
@@ -12336,6 +12407,9 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
 
   function acknowledgeAll(includePromos = true) {
     if (!networkFeeds) return;
+    // The lessons-taken rows keep the learner bell's rule: only "Mark all as
+    // read" (or the row itself) clears them, never just closing the panel.
+    if (includePromos !== false) learnerSide.acknowledgeAll();
     // Rows carry the DB row's uuid; learnerId stays only as a defensive
     // fallback for any row missing an id.
     const teachIds = pending.map((r) => r.id ?? r.learnerId);
@@ -12503,7 +12577,7 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
   const newTeachOff = showTeachOff ? 1 : 0;
   const newNoShowCount = noShowRows.filter((r) => !ackNoShowKeys.includes(r.key)).length;
   const feedTotal = unreadPay.length + newNoShowCount + newTeachOff + newConfirmCount + newTeachLift + newPayoutNote + newConnReq + newConnAcc.length + newCounterCount + newTeachCount + newHireCount + composerBadgeCount + newsBadgeCount + newPromoDecisions.length + newTrackDecisions.length;
-  const totalCount = (networkFeeds ? feedTotal : pending.length + promoPending.length) + partnerNew.length;
+  const totalCount = (networkFeeds ? feedTotal + learnerSide.count + hireSideCount : pending.length + promoPending.length) + partnerNew.length;
 
   // A ~40px tinted tile, its icon, a title over a status line, and a
   // right-aligned count in the tile's own colour — the mock's row, not the
@@ -12615,6 +12689,23 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
               </span>
             </button>
           ))}
+          {/* The lessons this musician takes, then their concert bookings
+              waiting on a reply (owner, 2026-12-11). */}
+          {sideOn && learnerSide.hasRows && learnerSide.rows}
+          {hireSideCount > 0 && (
+            <button className="tm-nrow is-unread"
+              onClick={() => { setOpen(false); side.hire.onGo(); }}
+              style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, textAlign: "left", padding: "13px 16px", border: "none", borderBottom: `1px solid ${C.inkLine}`, background: "transparent", cursor: "pointer", fontFamily: FONT_BODY }}>
+              <span className="tm-ntile" style={{ width: 40, height: 40, borderRadius: 12, flexShrink: 0, background: brassA("0.14"), color: C.brass, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                <Music2 size={18} strokeWidth={2} />
+              </span>
+              <span style={{ flex: 1, minWidth: 0 }}>
+                <p className="tm-ntitle" style={{ margin: 0, fontSize: 15, fontWeight: 600, color: C.ivory, lineHeight: 1.3 }}>{hireSideCount === 1 ? "A concert booking needs your reply" : `${hireSideCount} concert bookings need your reply`}</p>
+                <p className="tm-nsub" style={{ margin: "2px 0 0", fontSize: 13, color: C.ivoryDim, lineHeight: 1.3 }}>Open your bookings</p>
+              </span>
+              <ChevronRight size={15} color={C.ivoryDim} style={{ flexShrink: 0 }} />
+            </button>
+          )}
           {/* Owner-only: promotion approval requests, in either panel format */}
           {promoPending.map((p) => (
             <div key={p.id} className="tm-nrow tm-nrow-card is-unread" style={{ padding: "12px 16px", background: "#EEF4FF", borderBottom: `1px solid ${C.inkLine}` }}>
@@ -16440,15 +16531,22 @@ function TeacherMap({ teachers, selectedId, onSelect, height = 520 }) {
 // lesson room, regardless of ack state. Agenda updates are content, not a
 // task — once acknowledged (panel opened, or "Mark all as read" pressed)
 // they drop off the list entirely, same as composer/news rows would.
-function LearnerNotificationBell({ authUser, teachers, learnerSessionsByTeacher, onGoToTeacherRoom }) {
-  const [open, setOpen] = React.useState(false);
+// The learner's notifications as a feed: their rows, the count for a badge,
+// and "mark all as read". Drawn by LearnerNotificationBell for learners, and
+// folded into a musician's own bell for the lessons they take (owner,
+// 2026-12-11). separateKeys: a musician's account also has teacher-side
+// confirmation and no-show rows stored under the shared names, and "mark all"
+// rewrites a list wholesale, so their learner side keeps its own.
+function useLearnerBellFeed({ authUser, teachers, learnerSessionsByTeacher, onGoToTeacherRoom, enabled = true, separateKeys = false, onNavigate }) {
+  const CONFIRM_KEY = separateKeys ? "artium_ack_confirm_learner_v1" : "artium_ack_confirm_v1";
+  const NOSHOW_KEY = separateKeys ? "artium_ack_noshow_learner_v1" : "artium_ack_noshow_v1";
   const [agendaRows, setAgendaRows] = React.useState([]); // {id, teacher_id, updated_at}
   // On screens that already poll sessions (the learner app), the map comes
   // in as a prop. On the entry gate nothing polls, so the bell fetches its
   // own pending proposals — same rows, same cadence.
   const [selfSessions, setSelfSessions] = React.useState(null);
   React.useEffect(() => {
-    if (learnerSessionsByTeacher || !authUser?.id) return;
+    if (!enabled || learnerSessionsByTeacher || !authUser?.id) return;
     let live = true;
     async function load() {
       try {
@@ -16459,26 +16557,25 @@ function LearnerNotificationBell({ authUser, teachers, learnerSessionsByTeacher,
     load();
     const id = setInterval(load, 15000);
     return () => { live = false; clearInterval(id); };
-  }, [authUser?.id, !!learnerSessionsByTeacher]);
-  const confirmRows = useIncomingConfirmations("learner", authUser?.id, !!authUser?.id);
+  }, [authUser?.id, !!learnerSessionsByTeacher, enabled]);
+  const confirmRows = useIncomingConfirmations("learner", authUser?.id, enabled && !!authUser?.id);
   // No-show investigation: the teacher contested (add my side), admitted, or Artium decided.
-  const noShowRows = useNoShowBellRows("learner", authUser?.id, !!authUser?.id);
-  const [ackNoShowKeys, setAckNoShowKeys] = React.useState(() => readAckIds("artium_ack_noshow_v1"));
-  const [ackConfirmKeys, setAckConfirmKeys] = React.useState(() => readAckIds("artium_ack_confirm_v1"));
+  const noShowRows = useNoShowBellRows("learner", authUser?.id, enabled && !!authUser?.id);
+  const [ackNoShowKeys, setAckNoShowKeys] = React.useState(() => readAckIds(NOSHOW_KEY));
+  const [ackConfirmKeys, setAckConfirmKeys] = React.useState(() => readAckIds(CONFIRM_KEY));
   const confirmKeyOf = (r) => `${r.sessionId}:${r.theirAt}`;
   const [ackPropIds, setAckPropIds] = React.useState(() => readAckIds("artium_ack_learner_props_v1"));
   // "Accepted your time — pay by …" (pending until paid) and "cancelled, not paid".
   const [ackPayKeys, setAckPayKeys] = React.useState(() => readAckIds("artium_ack_learner_pay_v1"));
   const [ackUnpaidIds, setAckUnpaidIds] = React.useState(() => readAckIds("artium_ack_learner_unpaid_v1"));
   const [ackAgendaTs, setAckAgendaTs] = React.useState(() => readTs("artium_ackts_agenda_v1"));
-  const ref = React.useRef(null);
 
   // Learner-wide agenda_notes read — fetchAgendaNotes above is per teacher/
   // learner pair (keyed by session_id, for a single lesson room), so this is
   // a small sibling query scoped to just what the bell needs: which teacher,
   // and when it last changed. RLS already restricts rows to this learner.
   React.useEffect(() => {
-    if (!authUser?.id) return;
+    if (!enabled || !authUser?.id) return;
     let live = true;
     async function load() {
       try {
@@ -16490,15 +16587,10 @@ function LearnerNotificationBell({ authUser, teachers, learnerSessionsByTeacher,
     load();
     const id = setInterval(load, 15000);
     return () => { live = false; clearInterval(id); };
-  }, [authUser?.id]);
+  }, [authUser?.id, enabled]);
 
-  React.useEffect(() => {
-    function onClick(e) { if (MODERN) return; if (ref.current && !ref.current.contains(e.target)) setOpen(false); }
-    document.addEventListener("mousedown", onClick);
-    return () => document.removeEventListener("mousedown", onClick);
-  }, []);
-
-  if (!authUser?.id) return null; // demo/preview learners have no rows to read
+  // demo/preview learners have no rows to read
+  if (!enabled || !authUser?.id) return { count: 0, hasRows: false, rows: null, acknowledgeAll: () => {} };
 
   const teacherName = (id) => teachers.find((t) => t.id === id)?.name || "Your teacher";
 
@@ -16535,10 +16627,10 @@ function LearnerNotificationBell({ authUser, teachers, learnerSessionsByTeacher,
     try { localStorage.setItem("artium_ack_learner_unpaid_v1", JSON.stringify(uk)); } catch { /* private mode */ }
     setAckUnpaidIds(uk);
     const ck = confirmRows.map(confirmKeyOf);
-    try { localStorage.setItem("artium_ack_confirm_v1", JSON.stringify(ck)); } catch { /* private mode */ }
+    try { localStorage.setItem(CONFIRM_KEY, JSON.stringify(ck)); } catch { /* private mode */ }
     setAckConfirmKeys(ck);
     const nk = Array.from(new Set([...ackNoShowKeys, ...noShowRows.map((r) => r.key)]));
-    try { localStorage.setItem("artium_ack_noshow_v1", JSON.stringify(nk)); } catch { /* private mode */ }
+    try { localStorage.setItem(NOSHOW_KEY, JSON.stringify(nk)); } catch { /* private mode */ }
     setAckNoShowKeys(nk);
     const propIds = proposals.map((p) => p.id);
     try { localStorage.setItem("artium_ack_learner_props_v1", JSON.stringify(propIds)); } catch { /* private mode */ }
@@ -16549,7 +16641,7 @@ function LearnerNotificationBell({ authUser, teachers, learnerSessionsByTeacher,
   }
 
   function goTo(teacherId, sessionId, detail) {
-    setOpen(false);
+    onNavigate && onNavigate();
     onGoToTeacherRoom && onGoToTeacherRoom(teacherId, sessionId, detail);
   }
 
@@ -16591,39 +16683,8 @@ function LearnerNotificationBell({ authUser, teachers, learnerSessionsByTeacher,
     );
   }
 
-  return (
-    <div ref={ref} style={{ position: "relative" }}>
-      <button
-        onClick={() => setOpen((o) => !o)}
-        aria-label="Notifications"
-        className="artium-net-puck tm-notif-btn"
-      >
-        {MODERN ? <CheckCheck size={24} strokeWidth={2} /> : <IconBellRef size={20} strokeWidth={2} color="currentColor" />}
-        {totalCount > 0 && (
-          <span className="artium-net-bell-badge">{totalCount}</span>
-        )}
-      </button>
-      {open && (
-        <NotifShell
-          onClose={() => setOpen(false)}
-          onMarkAll={acknowledgeAll}
-          panelStyle={{ position: "absolute", right: 0, top: "calc(100% + 8px)", width: 320, maxWidth: "calc(100vw - 32px)", background: "#FFFFFF", borderRadius: MODERN ? 12 : 20, boxShadow: PANEL.boxShadow, border: `1px solid ${C.inkLine}`, zIndex: 200, overflow: "hidden", maxHeight: 460, overflowY: "auto" }}
-          header={(
-          <div style={{ padding: "14px 16px", borderBottom: `1px solid ${C.inkLine}`, display: "flex", alignItems: "center", gap: 8 }}>
-            <Bell size={14} color={C.brass} />
-            <p style={{ flex: 1, minWidth: 0, margin: 0, fontSize: 17, fontWeight: 600, color: C.ivory }}>Notifications</p>
-            <button
-              onClick={acknowledgeAll}
-              style={{ display: "flex", alignItems: "center", gap: 4, background: "none", border: "none", cursor: "pointer", color: C.brass, fontSize: 12.5, fontWeight: 600, padding: 0, flexShrink: 0 }}
-            >
-              <CheckCircle2 size={13} strokeWidth={2} /> Mark all as read
-            </button>
-          </div>
-          )}
-        >
-          {proposals.length === 0 && newAgendaRows.length === 0 && confirmRows.length === 0 && noShowRows.length === 0 && payDue.length === 0 && unpaidGone.length === 0 ? (
-            <p className="tm-nempty" style={{ fontSize: 13, color: C.ivoryDim, padding: "16px", margin: 0 }}>Nothing new.</p>
-          ) : (
+  const hasRows = !(proposals.length === 0 && newAgendaRows.length === 0 && confirmRows.length === 0 && noShowRows.length === 0 && payDue.length === 0 && unpaidGone.length === 0);
+  const rows = (
             <>
               {proposals.map((p) => (
                 <Row
@@ -16686,7 +16747,7 @@ function LearnerNotificationBell({ authUser, teachers, learnerSessionsByTeacher,
                     unread={!ackConfirmKeys.includes(key)}
                     onClick={() => {
                       const next = Array.from(new Set([...ackConfirmKeys, key]));
-                      try { localStorage.setItem("artium_ack_confirm_v1", JSON.stringify(next)); } catch { /* private mode */ }
+                      try { localStorage.setItem(CONFIRM_KEY, JSON.stringify(next)); } catch { /* private mode */ }
                       setAckConfirmKeys(next);
                       goTo(r.otherId, r.sessionId);
                     }}
@@ -16720,7 +16781,7 @@ function LearnerNotificationBell({ authUser, teachers, learnerSessionsByTeacher,
                     unread={!ackNoShowKeys.includes(r.key)}
                     onClick={() => {
                       const next = Array.from(new Set([...ackNoShowKeys, r.key]));
-                      try { localStorage.setItem("artium_ack_noshow_v1", JSON.stringify(next)); } catch { /* private mode */ }
+                      try { localStorage.setItem(NOSHOW_KEY, JSON.stringify(next)); } catch { /* private mode */ }
                       setAckNoShowKeys(next);
                       goTo(r.otherId, r.sessionId);
                     }}
@@ -16739,6 +16800,53 @@ function LearnerNotificationBell({ authUser, teachers, learnerSessionsByTeacher,
                 />
               ))}
             </>
+  );
+  return { count: totalCount, hasRows, rows, acknowledgeAll };
+}
+
+function LearnerNotificationBell({ authUser, teachers, learnerSessionsByTeacher, onGoToTeacherRoom, separateKeys = false }) {
+  const [open, setOpen] = React.useState(false);
+  const ref = React.useRef(null);
+  const feed = useLearnerBellFeed({ authUser, teachers, learnerSessionsByTeacher, onGoToTeacherRoom, separateKeys, onNavigate: () => setOpen(false) });
+  const { count: totalCount, acknowledgeAll } = feed;
+  React.useEffect(() => {
+    function onClick(e) { if (MODERN) return; if (ref.current && !ref.current.contains(e.target)) setOpen(false); }
+    document.addEventListener("mousedown", onClick);
+    return () => document.removeEventListener("mousedown", onClick);
+  }, []);
+  if (!authUser?.id) return null; // demo/preview learners have no rows to read
+  return (
+    <div ref={ref} style={{ position: "relative" }}>
+      <button
+        onClick={() => setOpen((o) => !o)}
+        aria-label="Notifications"
+        className="artium-net-puck tm-notif-btn"
+      >
+        {MODERN ? <CheckCheck size={24} strokeWidth={2} /> : <IconBellRef size={20} strokeWidth={2} color="currentColor" />}
+        {totalCount > 0 && (
+          <span className="artium-net-bell-badge">{totalCount}</span>
+        )}
+      </button>
+      {open && (
+        <NotifShell
+          onClose={() => setOpen(false)}
+          onMarkAll={acknowledgeAll}
+          panelStyle={{ position: "absolute", right: 0, top: "calc(100% + 8px)", width: 320, maxWidth: "calc(100vw - 32px)", background: "#FFFFFF", borderRadius: MODERN ? 12 : 20, boxShadow: PANEL.boxShadow, border: `1px solid ${C.inkLine}`, zIndex: 200, overflow: "hidden", maxHeight: 460, overflowY: "auto" }}
+          header={(
+          <div style={{ padding: "14px 16px", borderBottom: `1px solid ${C.inkLine}`, display: "flex", alignItems: "center", gap: 8 }}>
+            <Bell size={14} color={C.brass} />
+            <p style={{ flex: 1, minWidth: 0, margin: 0, fontSize: 17, fontWeight: 600, color: C.ivory }}>Notifications</p>
+            <button
+              onClick={acknowledgeAll}
+              style={{ display: "flex", alignItems: "center", gap: 4, background: "none", border: "none", cursor: "pointer", color: C.brass, fontSize: 12.5, fontWeight: 600, padding: 0, flexShrink: 0 }}
+            >
+              <CheckCircle2 size={13} strokeWidth={2} /> Mark all as read
+            </button>
+          </div>
+          )}
+        >
+          {feed.hasRows ? feed.rows : (
+            <p className="tm-nempty" style={{ fontSize: 13, color: C.ivoryDim, padding: "16px", margin: 0 }}>Nothing new.</p>
           )}
         </NotifShell>
       )}
@@ -17027,6 +17135,7 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
           <LearnerNotificationBell
             authUser={authUser}
             teachers={teachers}
+            separateKeys={!!learner?.musician}
             learnerSessionsByTeacher={learnerSessionsByTeacher}
             onGoToTeacherRoom={(teacherId, sessionId, detail) => {
               setSelectedId(null);
