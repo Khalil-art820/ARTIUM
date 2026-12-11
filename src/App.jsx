@@ -6628,9 +6628,16 @@ function Landing({ myConnCount = 0, onLogout, onApply, onBack, onPreview, onProf
                     </g>
                   )}
                   <path d="M100 119H140" stroke="rgba(255,255,255,.5)" strokeWidth="1.1" />
-                  <text x="120" y="161" textAnchor="middle" fill="#F2F2F2" fontFamily="'Fira Sans', system-ui, sans-serif" fontWeight="600" fontSize="34" letterSpacing="2.8">{myProfile ? "WELCOME" : "CREATE"}</text>
-                  <text x="120" y="199" textAnchor="middle" fill="#F2F2F2" fontFamily="'Fira Sans', system-ui, sans-serif" fontWeight="600" fontSize="34" letterSpacing="2.8">{myProfile ? "BACK" : "ACCOUNT"}</text>
-                  <path d="M104 233H136M127 224L136 233L127 242" fill="none" stroke="#F2F2F2" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+                  {/* WELCOME BACK in a stronger bold pure white (owner, 2026-12-11):
+                      the heaviest loaded weight plus a fine white outline */}
+                  {(() => {
+                    const strong = myProfile ? { fill: "#FFFFFF", fontWeight: "700", stroke: "#FFFFFF", strokeWidth: ".9", paintOrder: "stroke" } : { fill: "#F2F2F2", fontWeight: "600" };
+                    return (<>
+                      <text x="120" y="161" textAnchor="middle" fontFamily="'Fira Sans', system-ui, sans-serif" fontSize="34" letterSpacing="2.8" {...strong}>{myProfile ? "WELCOME" : "CREATE"}</text>
+                      <text x="120" y="199" textAnchor="middle" fontFamily="'Fira Sans', system-ui, sans-serif" fontSize="34" letterSpacing="2.8" {...strong}>{myProfile ? "BACK" : "ACCOUNT"}</text>
+                    </>);
+                  })()}
+                  <path d="M104 233H136M127 224L136 233L127 242" fill="none" stroke="#F2F2F2" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
                   </g>
                 </svg>
                 </span>
