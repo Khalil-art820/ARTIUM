@@ -65,11 +65,13 @@ html.theme-modern .artium-lp-photo{perspective:900px;perspective-origin:50% 46.4
 html.theme-modern .artium-lp-coin{position:absolute;left:36.6%;top:28.27%;width:26.8%;height:36.22%;pointer-events:none;
   transform-style:preserve-3d;--coin-t:min(12px,2.2vw)}
 html.theme-modern .artium-lp-coin > span{position:absolute;inset:0;transform-style:preserve-3d}
-/* the edge (black, owner 2026-12-11): thin discs the size of the rim, stacked through the coin's thickness */
-html.theme-modern .artium-lp-coin-edge{inset:2.14% !important;border-radius:50%;background:#050505}
-/* a solid strip across the middle, at right angles to the faces: the edge as a full band when the coin is side-on */
-html.theme-modern .artium-lp-coin > .artium-lp-coin-side{inset:auto;top:2.14%;bottom:2.14%;left:calc(50% - var(--coin-t) / 2);width:var(--coin-t);
-  background:linear-gradient(90deg,#000000,#151515 50%,#000000);transform:rotateY(90deg)}
+/* the edge (black): 40 segments standing round the rim, each a little wider than
+   its share so they close up; r is the rim's radius, from the coin's own width
+   (26.8% of the picture, itself min(560px, 100vw) wide) */
+html.theme-modern .artium-lp-coin{--coin-w:calc(min(560px,100vw) * .268);--coin-r:calc(var(--coin-w) * .4786)}
+html.theme-modern .artium-lp-coin > .artium-lp-coin-seg{inset:auto;left:50%;top:50%;
+  width:calc(var(--coin-r) * .176);height:var(--coin-t);margin-left:calc(var(--coin-r) * -.088);margin-top:calc(var(--coin-t) / -2);
+  background:#050505;transform-origin:50% 50%;backface-visibility:visible}
 /* the faces: the words in front, plain black behind; each hidden when it faces away */
 html.theme-modern .artium-lp-coin-front{transform:translateZ(calc(var(--coin-t) / 2 + .5px));backface-visibility:hidden;-webkit-backface-visibility:hidden}
 html.theme-modern .artium-lp-coin-back{inset:2.14% !important;border-radius:50%;background:#000000;

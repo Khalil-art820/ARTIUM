@@ -6583,13 +6583,15 @@ function Landing({ myConnCount = 0, onLogout, onApply, onBack, onPreview, onProf
                   (owner, 2026-12-11). */}
               <span className="artium-lp-hole" aria-hidden="true" />
               {/* The button in the middle of the globe, as a coin (owner,
-                  2026-12-11): the face with the words, a plain black back, and an
-                  edge with some thickness (thin stacked discs), turning in 3D. */}
+                  2026-12-11): the face with the words, a plain black back, and a
+                  black edge with some thickness, turning in 3D. */}
               <span className="artium-lp-coin" aria-hidden="true">
-                {Array.from({ length: 14 }, (_, i) => (
-                  <span key={i} className="artium-lp-coin-edge" style={{ transform: `translateZ(calc(var(--coin-t) * ${(i / 13 - 0.5).toFixed(3)}))` }} />
+                {/* The edge as a real band round the rim: 40 small black segments
+                    standing on the circle (not flat discs), so the outline stays a
+                    true circle at every angle. */}
+                {Array.from({ length: 40 }, (_, i) => (
+                  <span key={i} className="artium-lp-coin-seg" style={{ transform: `rotateZ(${i * 9}deg) translateY(calc(var(--coin-r) * -1)) rotateX(90deg)` }} />
                 ))}
-                <span className="artium-lp-coin-side" />
                 <span className="artium-lp-coin-back" />
                 <span className="artium-lp-coin-front">
                 <svg className="artium-lp-coin-svg" viewBox="0 0 280 280">
