@@ -61,7 +61,7 @@ html.theme-modern .artium-lp-photo .artium-lp-create{width:100%;height:auto;marg
 html.theme-modern .artium-explore:active .artium-lp-photo{transform:scale(.98)}
 html.theme-modern .artium-explore:active .artium-lp-photo .artium-lp-create{transform:none}
 /* the round button, in the middle of the globe (globe centre 515,353 of the 1030x762 picture) */
-html.theme-modern .artium-lp-pin{position:absolute;left:33.6%;top:24.2%;width:32.8%;height:44.35%;overflow:visible;pointer-events:none;
+html.theme-modern .artium-lp-pin{position:absolute;left:35.75%;top:27.12%;width:28.5%;height:38.52%;overflow:visible;pointer-events:none;
   filter:drop-shadow(0 10px 14px rgba(0,0,0,.35)) drop-shadow(0 2px 4px rgba(0,0,0,.25))}
 /* "How it works" */
 html.theme-modern .artium-lp--light div:has(> .artium-lp-h2){align-self:stretch;text-align:center;margin:10px 0 22px}
