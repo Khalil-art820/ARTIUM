@@ -6584,26 +6584,29 @@ function Landing({ myConnCount = 0, onLogout, onApply, onBack, onPreview, onProf
                   <linearGradient id="lpPinBody" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0" stopColor="#1F1F1F" /><stop offset=".55" stopColor="#0B0B0B" /><stop offset="1" stopColor="#050505" />
                   </linearGradient>
+                  {/* the rim in white (owner, 2026-12-11; was gold) */}
                   <linearGradient id="lpPinGold" x1="0" y1="0" x2="1" y2="1">
-                    <stop offset="0" stopColor="#F7E2B4" /><stop offset=".45" stopColor="#C9963E" /><stop offset="1" stopColor="#F1D39C" />
+                    <stop offset="0" stopColor="#FFFFFF" /><stop offset=".45" stopColor="#E6E6E6" /><stop offset="1" stopColor="#FFFFFF" />
                   </linearGradient>
                   <radialGradient id="lpPinTip" cx=".5" cy=".5" r=".5">
-                    <stop offset="0" stopColor="#FFF4DC" stopOpacity="1" /><stop offset=".25" stopColor="#F3C77A" stopOpacity=".85" /><stop offset="1" stopColor="#E9B45C" stopOpacity="0" />
+                    <stop offset="0" stopColor="#FFFFFF" stopOpacity="1" /><stop offset=".25" stopColor="#FFFFFF" stopOpacity=".7" /><stop offset="1" stopColor="#FFFFFF" stopOpacity="0" />
                   </radialGradient>
                   <filter id="lpPinGlow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="5" /></filter>
                 </defs>
-                <path d="M128 324C100 284 8 214 8 124A120 120 0 1 1 248 124C248 214 156 284 128 324Z" fill="none" stroke="#E7BE78" strokeOpacity=".55" strokeWidth="9" filter="url(#lpPinGlow)" />
+                <path d="M128 324C100 284 8 214 8 124A120 120 0 1 1 248 124C248 214 156 284 128 324Z" fill="none" stroke="#FFFFFF" strokeOpacity=".6" strokeWidth="9" filter="url(#lpPinGlow)" />
                 <path d="M128 324C100 284 8 214 8 124A120 120 0 1 1 248 124C248 214 156 284 128 324Z" fill="url(#lpPinBody)" stroke="url(#lpPinGold)" strokeWidth="6" strokeLinejoin="round" />
                 <circle cx="128" cy="324" r="26" fill="url(#lpPinTip)" />
                 <g transform="translate(8 8)">
                 {myProfile ? (
-                  // Members: the lyre of the owner's picture.
-                  <g fill="none" stroke="#F2F2F2" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M101 99C89 91 86 72 92 56C95 48 93 42 86 41" />
-                    <path d="M139 99C151 91 154 72 148 56C145 48 147 42 154 41" />
-                    <path d="M101 99Q120 107 139 99" />
-                    <path d="M93 54H147" />
-                    <path d="M110 54V100M117 54V102M123 54V102M130 54V100" strokeWidth="1.6" />
+                  // Members: a hand waving hello, tilted mid-wave, with two little
+                  // motion strokes beside it (the earlier pin's, owner 2026-12-11).
+                  <g fill="none" stroke="#F2F2F2" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round"
+                    transform="translate(92 46) scale(2.4) rotate(-14 11.7 12)">
+                    <path d="M18 11V6a2 2 0 0 0-4 0" />
+                    <path d="M14 10V4a2 2 0 0 0-4 0v2" />
+                    <path d="M10 10.5V6a2 2 0 0 0-4 0v8" />
+                    <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-6-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
+                    <path d="M1.6 6.2c.5-1.5 1.5-2.6 2.9-3.3M.4 9.4C.9 6.4 2.4 4 4.8 2.4" strokeWidth="1" />
                   </g>
                 ) : (
                   // Joiners: a person with a "+".
@@ -6614,8 +6617,8 @@ function Landing({ myConnCount = 0, onLogout, onApply, onBack, onPreview, onProf
                   </g>
                 )}
                 <path d="M100 128H140" stroke="rgba(255,255,255,.5)" strokeWidth="1.1" />
-                <text x="120" y="166" textAnchor="middle" fill="#F2F2F2" fontFamily="'Fira Sans', system-ui, sans-serif" fontWeight="600" fontSize="21" letterSpacing="2.4">{myProfile ? "WELCOME" : "CREATE"}</text>
-                <text x="120" y="194" textAnchor="middle" fill="#F2F2F2" fontFamily="'Fira Sans', system-ui, sans-serif" fontWeight="600" fontSize="21" letterSpacing="2.4">{myProfile ? "BACK" : "ACCOUNT"}</text>
+                <text x="120" y={myProfile ? 170 : 166} textAnchor="middle" fill="#F2F2F2" fontFamily="'Fira Sans', system-ui, sans-serif" fontWeight="600" fontSize={myProfile ? 27 : 21} letterSpacing="2.4">{myProfile ? "WELCOME" : "CREATE"}</text>
+                <text x="120" y={myProfile ? 203 : 194} textAnchor="middle" fill="#F2F2F2" fontFamily="'Fira Sans', system-ui, sans-serif" fontWeight="600" fontSize={myProfile ? 27 : 21} letterSpacing="2.4">{myProfile ? "BACK" : "ACCOUNT"}</text>
                 <path d="M106 236H134M126 228L134 236L126 244" fill="none" stroke="#F2F2F2" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
                 </g>
               </svg>
