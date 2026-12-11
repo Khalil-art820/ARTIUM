@@ -6609,15 +6609,14 @@ function Landing({ myConnCount = 0, onLogout, onApply, onBack, onPreview, onProf
                   <circle cx="140" cy="140" r="131" fill="url(#lpPinBody)" stroke="url(#lpPinGold)" strokeWidth="6" />
                   <g transform="translate(20 -5)">
                   {myProfile ? (
-                    // Members: a hand waving hello, tilted mid-wave, with two little
-                    // motion strokes beside it (the earlier pin's, owner 2026-12-11).
+                    // Members: a hand waving hello, tilted mid-wave (the earlier
+                    // pin's, owner 2026-12-11; its motion strokes removed).
                     <g fill="none" stroke="#FFFFFF" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"
                       transform="translate(92 46) scale(2.4) rotate(-14 11.7 12)">
                       <path d="M18 11V6a2 2 0 0 0-4 0" />
                       <path d="M14 10V4a2 2 0 0 0-4 0v2" />
                       <path d="M10 10.5V6a2 2 0 0 0-4 0v8" />
                       <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-6-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
-                      <path d="M1.6 6.2c.5-1.5 1.5-2.6 2.9-3.3M.4 9.4C.9 6.4 2.4 4 4.8 2.4" strokeWidth="1.5" />
                     </g>
                   ) : (
                     // Joiners: a person with a "+".
@@ -6627,7 +6626,8 @@ function Landing({ myConnCount = 0, onLogout, onApply, onBack, onPreview, onProf
                       <path d="M139 70h16M147 62v16" />
                     </g>
                   )}
-                  <path d="M100 119H140" stroke="rgba(255,255,255,.5)" strokeWidth="1.1" />
+                  {/* the thin rule under the icon, for joiners only (removed under the hand, owner 2026-12-11) */}
+                  {!myProfile && <path d="M100 119H140" stroke="rgba(255,255,255,.5)" strokeWidth="1.1" />}
                   {/* WELCOME BACK / CREATE ACCOUNT in a stronger bold pure white
                       (owner, 2026-12-11): the heaviest loaded weight plus a fine
                       white outline */}
