@@ -2493,6 +2493,21 @@ function AuthPrompt() {
 const PROMO_SEEN_KEY = "artium_seen_mypromo_v1";
 const TRACK_SEEN_KEY = "artium_seen_mytracks_v1";
 const promoVerdictKey = (p) => `${p.id}:${p.status}:${p.decided_at || ""}`;
+// A musician looking for a teacher (owner, 2026-12-11) learns as themselves:
+// their learner identity is drawn from their own musician profile. `musician`
+// marks it, so it can be dropped when they leave the learner app. No bio: the
+// request a teacher receives carries their name, instrument and photo.
+function musicianAsLearner(p) {
+  return {
+    name: p.name || "",
+    location: p.homeCity?.name || "",
+    countryCode: p.countryCode || null,
+    instrument: p.instrument || (p.instruments || [])[0] || "",
+    bio: "",
+    photoUrl: p.photoUrl || null,
+    musician: true,
+  };
+}
 function useTabAttention({ authUser, myProfile, learnerProfile, students }) {
   const [state, setState] = useState({ messages: false, lessons: false, promote: false });
   const [tick, setTick] = useState(0);
@@ -2951,6 +2966,15 @@ export default function App() {
   // Read Google role eagerly on mount so it's available before auth state fires
   const pendingGoogleRoleRef = React.useRef(sessionStorage.getItem("artium_google_role") || "");
   const [teachRequests, setTeachRequests] = useState({});
+  // A musician in the learner app (see chooseLearner) learns as themselves:
+  // their learner identity is their own profile, kept in step with it while
+  // the learner app is open, including after a reload there, and dropped on
+  // leaving so the learner-side polling stops.
+  React.useEffect(() => {
+    if (!myProfile) return;
+    if (view === "learnerMap") setLearnerProfile(musicianAsLearner(myProfile));
+    else setLearnerProfile((lp) => (lp?.musician ? null : lp));
+  }, [view, myProfile]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Load their own teach_requests from the database and poll
   // for status changes — a teacher accepting on their own device is the
@@ -3182,6 +3206,9 @@ export default function App() {
   const pianistNeedsAttention = pianistAttentionCount > 0;
 
   const tabAttention = useTabAttention({ authUser, myProfile, learnerProfile, students });
+  // The learner side of a musician's account (lessons they take), for the
+  // learner app's Lessons dot; their own teaching keeps tabAttention above.
+  const musicianLearnerAttention = useTabAttention({ authUser, myProfile: null, learnerProfile: myProfile && learnerProfile?.musician ? learnerProfile : null, students });
   // The Bookings dot on the Home bar for a hirer (owner, 2026-12-08); polls
   // only while they are on Home — inside their app, HirerApp has its own.
   const hirerHome = useHirerAttention(view === "entry" && !myProfile && !learnerProfile && authUser?.user_metadata?.role === "concert_hirer", authUser?.id);
@@ -3409,13 +3436,18 @@ export default function App() {
   // what diverges later: Sign Up from a pianist entry opens the hirer's
   // signup instead of the student audition.
   function choosePianist() {
-    if (myProfile) { setScreen("app"); setAppTabPersist("map"); return; }
+    // A musician can hire a concert musician too (owner, 2026-12-11): the
+    // hirer app runs on their own account, no hirer sign-up.
+    if (myProfile) { setHirerStartTab("pianists"); setScreen("hirerApp"); return; }
     const home = accountHomeScreen();
     if (home) { setScreen(home); if (home === "app") setAppTabPersist("map"); return; }
     setPianistEntry(true);
     setScreen("landing");
   }
   function chooseLearner() {
+    // A musician can look for a teacher too (owner, 2026-12-11): the learner
+    // app runs on their own profile, no second account or learner sign-up.
+    if (myProfile) { setLearnerProfile(musicianAsLearner(myProfile)); setLearnerStartTab("map"); setScreen("learnerMap"); return; }
     if (learnerProfile) { setLearnerStartTab("map"); setScreen("learnerMap"); return; }
     const home = accountHomeScreen();
     if (home) { setScreen(home); if (home === "app") setAppTabPersist("map"); return; }
@@ -5655,12 +5687,16 @@ export default function App() {
       {view === "learnerSignup" && <LearnerSignup onSubmit={submitLearner} onBack={backToEntry} authUser={authUser} error={authError} initial={learnerRetry && learnerRetry._uid === authUser?.id ? learnerRetry : null} />}
       {view === "learnerMap" && (
         <LearnerScreen
-          lessonDot={tabAttention.lessons}
+          lessonDot={myProfile ? musicianLearnerAttention.lessons : tabAttention.lessons}
           initialTab={learnerStartTab}
           entryFocus={learnerEntryFocus}
           authUser={authUser}
           learner={learnerProfile}
-          teachers={students.filter((s) => s.teaching && s.teaching.open)}
+          // A musician here never sees themselves among the teachers.
+          teachers={students.filter((s) => s.teaching && s.teaching.open && s.id !== myProfile?.id)}
+          // A musician's "my profile" is their musician profile: the learner
+          // profile page (with its account deletion) is for learner accounts.
+          onOpenProfile={myProfile ? goToProfile : undefined}
           teachRequests={teachRequests}
           onSendRequest={sendTeachRequest}
           conversations={conversations}
@@ -5688,7 +5724,7 @@ export default function App() {
             setLearnerProfile((p) => ({ ...p, ...updates }));
             return "";
           }}
-          onLogout={learnerLogout}
+          onLogout={myProfile ? handleLogout : learnerLogout}
           onDeleteAccount={async () => {
             const delErr = await deleteOwnAccount();
             if (delErr) { window.alert(delErr); return; }
@@ -5735,7 +5771,10 @@ export default function App() {
         <HirerApp
           authUser={authUser}
           initialTab={hirerStartTab}
-          students={students}
+          // A musician hiring (see choosePianist) books under their own name
+          // and never sees themselves among the pianists.
+          nameOverride={myProfile?.name}
+          students={myProfile ? students.filter((s) => s.id !== myProfile.id) : students}
           onHome={goHome}
           onLogout={handleLogout}
           musicOn={musicPlaying}
@@ -7950,9 +7989,9 @@ function useHirerAttention(on, myId) {
   return { inquiries, refresh, needsAttention };
 }
 
-function HirerApp({ authUser, students, onHome, initialTab }) {
+function HirerApp({ authUser, students, onHome, initialTab, nameOverride }) {
   const meta = authUser?.user_metadata || {};
-  const hirerName = meta.hirer_name || "";
+  const hirerName = nameOverride || meta.hirer_name || "";
   const hirerEmail = authUser?.email || "";
   const myId = authUser?.id;
 
@@ -16708,7 +16747,7 @@ function LearnerNotificationBell({ authUser, teachers, learnerSessionsByTeacher,
 }
 
 /* ---- Learner home: map + request + chat ---- */
-function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendRequest, conversations, activeChatId, setActiveChatId, onSend, onSendTo, dmActions, onBack, onUpdateProfile, onLogout, onDeleteAccount, memberCount, musicOn, onMusicToggle, avatarPhotoUrl, avatarName, initialTab = "map", authUser, lessonDot }) {
+function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendRequest, conversations, activeChatId, setActiveChatId, onSend, onSendTo, dmActions, onBack, onUpdateProfile, onLogout, onDeleteAccount, memberCount, musicOn, onMusicToggle, avatarPhotoUrl, avatarName, initialTab = "map", authUser, lessonDot, onOpenProfile }) {
   const [appTab, setAppTab] = useState(initialTab);
   useEffect(() => { try { sessionStorage.setItem("artium_learner_tab", appTab); } catch {} }, [appTab]);
   const [selectedConsId, setSelectedConsId] = useState(null);
@@ -16938,7 +16977,7 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
   // Opening your profile from the counter or the menu remembers the tab you
   // were on, so the profile's back arrow returns there.
   const learnerPrevTab = useRef(null);
-  const openMyProfile = () => { if (appTab !== "profile") learnerPrevTab.current = appTab; setSelectedId(null); setAppTab("profile"); };
+  const openMyProfile = onOpenProfile || (() => { if (appTab !== "profile") learnerPrevTab.current = appTab; setSelectedId(null); setAppTab("profile"); });
   const learnerAvatar = <ArtiumMenu onProfile={openMyProfile} onLogout={onLogout} legalSheet={TermsSheet} />;
   return (
     <div className={`min-h-full flex flex-col artium-has-tabs${appTab === "map" && !selectedId ? " tm-tab-map" : ""}${(appTab === "map" && selectedId) || appTab === "profile" || appTab === "lesson" ? " tm-learner-mp" : ""}`} style={{ background: C.inkSoft, color: C.ivory }}>

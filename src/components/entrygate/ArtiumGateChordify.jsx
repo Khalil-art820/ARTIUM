@@ -403,7 +403,9 @@ export default function ArtiumGateChordify({
           <h2>Explore <ArtiumWordmark className="cg-wm-inline" /></h2>
           <ul>
             {CARDS.map((card, i) => {
-              const off = studentLoggedIn && (card.id === 1 || card.id === 2);
+              // Open to musicians too since 2026-12-11 (owner): they can find a
+              // teacher and hire a concert musician from their own account.
+              const off = false;
               const Icon = card.Icon;
               return (
                 <li key={card.id} className={off ? "cg-off" : undefined}>

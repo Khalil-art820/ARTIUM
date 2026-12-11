@@ -618,7 +618,7 @@ export default function ArtiumGate({
           <div className="grid">
             {CARDS.map((card) => (
               <FeatureCard
-              disabled={studentLoggedIn && (card.id === 1 || card.id === 2)}
+              disabled={false}
                 key={card.id}
                 card={card}
                 onActivate={handlers[card.propKey]}
