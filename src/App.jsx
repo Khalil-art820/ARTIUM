@@ -6580,47 +6580,57 @@ function Landing({ myConnCount = 0, onLogout, onApply, onBack, onPreview, onProf
               {/* A white hole the button sits in: it does not turn, so while the
                   button spins the globe behind it stays hidden (owner, 2026-12-11). */}
               <svg className="artium-lp-hole" viewBox="0 0 280 280" aria-hidden="true"><circle cx="140" cy="140" r="134" fill="#FFFFFF" /></svg>
-              {/* The button in the middle of the globe: a black circle with a
-                  white rim and glow (owner, 2026-12-11; it was a pin). */}
-              <svg className="artium-lp-pin" viewBox="0 0 280 280" aria-hidden="true">
-                <defs>
-                  <linearGradient id="lpPinBody" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0" stopColor="#1F1F1F" /><stop offset=".55" stopColor="#0B0B0B" /><stop offset="1" stopColor="#050505" />
-                  </linearGradient>
-                  {/* the rim in white (owner, 2026-12-11; was gold) */}
-                  <linearGradient id="lpPinGold" x1="0" y1="0" x2="1" y2="1">
-                    <stop offset="0" stopColor="#FFFFFF" /><stop offset=".45" stopColor="#E6E6E6" /><stop offset="1" stopColor="#FFFFFF" />
-                  </linearGradient>
-                  <filter id="lpPinGlow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="5" /></filter>
-                </defs>
-                <circle cx="140" cy="140" r="131" fill="none" stroke="#FFFFFF" strokeOpacity=".6" strokeWidth="9" filter="url(#lpPinGlow)" />
-                <circle cx="140" cy="140" r="131" fill="url(#lpPinBody)" stroke="url(#lpPinGold)" strokeWidth="6" />
-                <g transform="translate(20 -5)">
-                {myProfile ? (
-                  // Members: a hand waving hello, tilted mid-wave, with two little
-                  // motion strokes beside it (the earlier pin's, owner 2026-12-11).
-                  <g fill="none" stroke="#F2F2F2" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round"
-                    transform="translate(92 46) scale(2.4) rotate(-14 11.7 12)">
-                    <path d="M18 11V6a2 2 0 0 0-4 0" />
-                    <path d="M14 10V4a2 2 0 0 0-4 0v2" />
-                    <path d="M10 10.5V6a2 2 0 0 0-4 0v8" />
-                    <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-6-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
-                    <path d="M1.6 6.2c.5-1.5 1.5-2.6 2.9-3.3M.4 9.4C.9 6.4 2.4 4 4.8 2.4" strokeWidth="1" />
+              {/* The button in the middle of the globe, as a coin (owner,
+                  2026-12-11): the face with the words, a plain black back, and an
+                  edge with some thickness (thin stacked discs), turning in 3D. */}
+              <span className="artium-lp-coin" aria-hidden="true">
+                {Array.from({ length: 14 }, (_, i) => (
+                  <span key={i} className="artium-lp-coin-edge" style={{ transform: `translateZ(calc(var(--coin-t) * ${(i / 13 - 0.5).toFixed(3)}))` }} />
+                ))}
+                <span className="artium-lp-coin-side" />
+                <span className="artium-lp-coin-back" />
+                <span className="artium-lp-coin-front">
+                <svg className="artium-lp-coin-svg" viewBox="0 0 280 280">
+                  <defs>
+                    <linearGradient id="lpPinBody" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0" stopColor="#1F1F1F" /><stop offset=".55" stopColor="#0B0B0B" /><stop offset="1" stopColor="#050505" />
+                    </linearGradient>
+                    {/* the rim in white (owner, 2026-12-11; was gold) */}
+                    <linearGradient id="lpPinGold" x1="0" y1="0" x2="1" y2="1">
+                      <stop offset="0" stopColor="#FFFFFF" /><stop offset=".45" stopColor="#E6E6E6" /><stop offset="1" stopColor="#FFFFFF" />
+                    </linearGradient>
+                    <filter id="lpPinGlow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="5" /></filter>
+                  </defs>
+                  <circle cx="140" cy="140" r="131" fill="none" stroke="#FFFFFF" strokeOpacity=".6" strokeWidth="9" filter="url(#lpPinGlow)" />
+                  <circle cx="140" cy="140" r="131" fill="url(#lpPinBody)" stroke="url(#lpPinGold)" strokeWidth="6" />
+                  <g transform="translate(20 -5)">
+                  {myProfile ? (
+                    // Members: a hand waving hello, tilted mid-wave, with two little
+                    // motion strokes beside it (the earlier pin's, owner 2026-12-11).
+                    <g fill="none" stroke="#F2F2F2" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round"
+                      transform="translate(92 46) scale(2.4) rotate(-14 11.7 12)">
+                      <path d="M18 11V6a2 2 0 0 0-4 0" />
+                      <path d="M14 10V4a2 2 0 0 0-4 0v2" />
+                      <path d="M10 10.5V6a2 2 0 0 0-4 0v8" />
+                      <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-6-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
+                      <path d="M1.6 6.2c.5-1.5 1.5-2.6 2.9-3.3M.4 9.4C.9 6.4 2.4 4 4.8 2.4" strokeWidth="1" />
+                    </g>
+                  ) : (
+                    // Joiners: a person with a "+".
+                    <g fill="none" stroke="#F2F2F2" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round">
+                      <circle cx="114" cy="57" r="12" />
+                      <path d="M93 97c0-12.7 9.4-21 21-21s21 8.3 21 21" />
+                      <path d="M139 70h16M147 62v16" />
+                    </g>
+                  )}
+                  <path d="M100 119H140" stroke="rgba(255,255,255,.5)" strokeWidth="1.1" />
+                  <text x="120" y="161" textAnchor="middle" fill="#F2F2F2" fontFamily="'Fira Sans', system-ui, sans-serif" fontWeight="600" fontSize="34" letterSpacing="2.8">{myProfile ? "WELCOME" : "CREATE"}</text>
+                  <text x="120" y="199" textAnchor="middle" fill="#F2F2F2" fontFamily="'Fira Sans', system-ui, sans-serif" fontWeight="600" fontSize="34" letterSpacing="2.8">{myProfile ? "BACK" : "ACCOUNT"}</text>
+                  <path d="M104 233H136M127 224L136 233L127 242" fill="none" stroke="#F2F2F2" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
                   </g>
-                ) : (
-                  // Joiners: a person with a "+".
-                  <g fill="none" stroke="#F2F2F2" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round">
-                    <circle cx="114" cy="57" r="12" />
-                    <path d="M93 97c0-12.7 9.4-21 21-21s21 8.3 21 21" />
-                    <path d="M139 70h16M147 62v16" />
-                  </g>
-                )}
-                <path d="M100 119H140" stroke="rgba(255,255,255,.5)" strokeWidth="1.1" />
-                <text x="120" y="161" textAnchor="middle" fill="#F2F2F2" fontFamily="'Fira Sans', system-ui, sans-serif" fontWeight="600" fontSize="34" letterSpacing="2.8">{myProfile ? "WELCOME" : "CREATE"}</text>
-                <text x="120" y="199" textAnchor="middle" fill="#F2F2F2" fontFamily="'Fira Sans', system-ui, sans-serif" fontWeight="600" fontSize="34" letterSpacing="2.8">{myProfile ? "BACK" : "ACCOUNT"}</text>
-                <path d="M104 233H136M127 224L136 233L127 242" fill="none" stroke="#F2F2F2" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
-                </g>
-              </svg>
+                </svg>
+                </span>
+              </span>
             </span>
           ) : (
           <span className="artium-lp-stage">
