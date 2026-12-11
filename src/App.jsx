@@ -6577,6 +6577,9 @@ function Landing({ myConnCount = 0, onLogout, onApply, onBack, onPreview, onProf
                   is left blank in the picture and its words are drawn here, so
                   joiners read CREATE ACCOUNT and members WELCOME BACK. */}
               <img className="artium-lp-create" src="/lp-globe-v5.webp" alt="" width="1030" height="762" />
+              {/* A white hole the button sits in: it does not turn, so while the
+                  button spins the globe behind it stays hidden (owner, 2026-12-11). */}
+              <svg className="artium-lp-hole" viewBox="0 0 280 280" aria-hidden="true"><circle cx="140" cy="140" r="134" fill="#FFFFFF" /></svg>
               {/* The button in the middle of the globe: a black circle with a
                   white rim and glow (owner, 2026-12-11; it was a pin). */}
               <svg className="artium-lp-pin" viewBox="0 0 280 280" aria-hidden="true">
