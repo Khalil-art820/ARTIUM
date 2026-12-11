@@ -6577,9 +6577,9 @@ function Landing({ myConnCount = 0, onLogout, onApply, onBack, onPreview, onProf
                   is left blank in the picture and its words are drawn here, so
                   joiners read CREATE ACCOUNT and members WELCOME BACK. */}
               <img className="artium-lp-create" src="/lp-globe-v5.webp" alt="" width="1030" height="762" />
-              {/* The pin, as in the owner's picture (black body, gold rim, a
-                  glow at the tip), set in the middle of the globe. */}
-              <svg className="artium-lp-pin" viewBox="0 0 256 330" aria-hidden="true">
+              {/* The button in the middle of the globe: a black circle with a
+                  white rim and glow (owner, 2026-12-11; it was a pin). */}
+              <svg className="artium-lp-pin" viewBox="0 0 280 280" aria-hidden="true">
                 <defs>
                   <linearGradient id="lpPinBody" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0" stopColor="#1F1F1F" /><stop offset=".55" stopColor="#0B0B0B" /><stop offset="1" stopColor="#050505" />
@@ -6588,15 +6588,11 @@ function Landing({ myConnCount = 0, onLogout, onApply, onBack, onPreview, onProf
                   <linearGradient id="lpPinGold" x1="0" y1="0" x2="1" y2="1">
                     <stop offset="0" stopColor="#FFFFFF" /><stop offset=".45" stopColor="#E6E6E6" /><stop offset="1" stopColor="#FFFFFF" />
                   </linearGradient>
-                  <radialGradient id="lpPinTip" cx=".5" cy=".5" r=".5">
-                    <stop offset="0" stopColor="#FFFFFF" stopOpacity="1" /><stop offset=".25" stopColor="#FFFFFF" stopOpacity=".7" /><stop offset="1" stopColor="#FFFFFF" stopOpacity="0" />
-                  </radialGradient>
                   <filter id="lpPinGlow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="5" /></filter>
                 </defs>
-                <path d="M128 324C100 284 8 214 8 124A120 120 0 1 1 248 124C248 214 156 284 128 324Z" fill="none" stroke="#FFFFFF" strokeOpacity=".6" strokeWidth="9" filter="url(#lpPinGlow)" />
-                <path d="M128 324C100 284 8 214 8 124A120 120 0 1 1 248 124C248 214 156 284 128 324Z" fill="url(#lpPinBody)" stroke="url(#lpPinGold)" strokeWidth="6" strokeLinejoin="round" />
-                <circle cx="128" cy="324" r="26" fill="url(#lpPinTip)" />
-                <g transform="translate(8 8)">
+                <circle cx="140" cy="140" r="131" fill="none" stroke="#FFFFFF" strokeOpacity=".6" strokeWidth="9" filter="url(#lpPinGlow)" />
+                <circle cx="140" cy="140" r="131" fill="url(#lpPinBody)" stroke="url(#lpPinGold)" strokeWidth="6" />
+                <g transform="translate(20 -5)">
                 {myProfile ? (
                   // Members: a hand waving hello, tilted mid-wave, with two little
                   // motion strokes beside it (the earlier pin's, owner 2026-12-11).
