@@ -6617,8 +6617,8 @@ function Landing({ myConnCount = 0, onLogout, onApply, onBack, onPreview, onProf
                   </g>
                 )}
                 <path d="M100 128H140" stroke="rgba(255,255,255,.5)" strokeWidth="1.1" />
-                <text x="120" y={myProfile ? 170 : 166} textAnchor="middle" fill="#F2F2F2" fontFamily="'Fira Sans', system-ui, sans-serif" fontWeight="600" fontSize={myProfile ? 27 : 21} letterSpacing="2.4">{myProfile ? "WELCOME" : "CREATE"}</text>
-                <text x="120" y={myProfile ? 203 : 194} textAnchor="middle" fill="#F2F2F2" fontFamily="'Fira Sans', system-ui, sans-serif" fontWeight="600" fontSize={myProfile ? 27 : 21} letterSpacing="2.4">{myProfile ? "BACK" : "ACCOUNT"}</text>
+                <text x="120" y="170" textAnchor="middle" fill="#F2F2F2" fontFamily="'Fira Sans', system-ui, sans-serif" fontWeight="600" fontSize="27" letterSpacing="2.4">{myProfile ? "WELCOME" : "CREATE"}</text>
+                <text x="120" y="203" textAnchor="middle" fill="#F2F2F2" fontFamily="'Fira Sans', system-ui, sans-serif" fontWeight="600" fontSize="27" letterSpacing="2.4">{myProfile ? "BACK" : "ACCOUNT"}</text>
                 <path d="M106 236H134M126 228L134 236L126 244" fill="none" stroke="#F2F2F2" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
                 </g>
               </svg>
