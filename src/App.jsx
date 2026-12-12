@@ -18592,13 +18592,21 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                         Checking…
                       </span>
                     ) : !teacherPayReady ? (
-                      <p style={{ fontSize: 12, color: "#717171", lineHeight: 1.5, margin: "0 0 8px" }}>
-                        This teacher isn't taking paid bookings yet — you'll be able to pay once their payouts are verified.
-                      </p>
+                      // The pay button stays in view, locked, so it is clear
+                      // where paying will happen (owner, 2026-12-12).
+                      <>
+                        <button className="lr-b lr-pay is-locked" disabled aria-disabled="true"
+                          style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 14px", borderRadius: 8, background: "#F2F2F2", border: "1px solid #EBEBEB", color: "#9A9A9A", fontSize: 12, fontWeight: 600, cursor: "not-allowed", marginBottom: 8 }}>
+                          <Lock size={13} /> {`Pay €${teacher.teaching.price}`}
+                        </button>
+                        <p style={{ fontSize: 12, color: "#717171", lineHeight: 1.5, margin: "0 0 8px" }}>
+                          This teacher isn't taking paid bookings yet — you'll be able to pay once their payouts are verified.
+                        </p>
+                      </>
                     ) : ((sel.paymentDueAt && new Date(sel.paymentDueAt).getTime() <= Date.now()) || tooLateToPay(sel.date, sel.time)) ? (
                       <p style={{ fontSize: 12, color: AMBER_D, lineHeight: 1.5, margin: "0 0 8px" }}>The time to pay for this lesson has passed, so it will be cancelled. Ask your teacher for a new time.</p>
                     ) : (
-                      <button className="lr-b lr-b-pri" onClick={() => startPay(sel.id)} disabled={payLoading}
+                      <button className="lr-b lr-b-pri lr-pay" onClick={() => startPay(sel.id)} disabled={payLoading}
                         style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 14px", borderRadius: 8, background: "none", border: `1px solid ${C.brass}`, color: C.brassLabel, fontSize: 12, fontWeight: 600, cursor: payLoading ? "not-allowed" : "pointer", opacity: payLoading ? 0.6 : 1, marginBottom: 8 }}>
                         <CreditCard size={13} />
                         {payLoading ? "Redirecting…" : `Pay €${teacher.teaching.price}`}

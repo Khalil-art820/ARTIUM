@@ -1973,3 +1973,10 @@ html.theme-modern .tm-side-empty-btn{height:44px;padding:0 22px;border-radius:99
 /* On the concert pages (already padded at the top) the pills sit a little
    above the page title instead of on it. */
 html.theme-modern .cc-page > .tm-side-pills{padding:0 20px 18px}
+/* The lesson's Pay button (owner, 2026-12-12): the main action, a solid black
+   pill (a later outline rule was painting it white); locked and grey, still in
+   view, while the teacher can't take payments yet. */
+html.theme-modern .lr-room .lr-detail .lr-b.lr-pay{background:#000000 !important;border:1px solid #000000 !important;color:#FFFFFF !important}
+html.theme-modern .lr-room .lr-detail .lr-b.lr-pay svg{stroke:#FFFFFF}
+html.theme-modern .lr-room .lr-detail .lr-b.lr-pay.is-locked{background:#F2F2F2 !important;border:1px solid #EBEBEB !important;color:#9A9A9A !important;opacity:1;cursor:not-allowed}
+html.theme-modern .lr-room .lr-detail .lr-b.lr-pay.is-locked svg{stroke:#9A9A9A}
