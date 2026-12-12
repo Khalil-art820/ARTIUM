@@ -213,7 +213,7 @@ Deno.serve(async (req) => {
 
     const { data: lessonSession, error: lessonSessionError } = await adminClient
       .from("lesson_sessions")
-      .select("id, teacher_id, learner_id, session_date, session_time, status, paid")
+      .select("id, teacher_id, learner_id, session_date, session_time, status, paid, details")
       .eq("id", sessionId)
       .maybeSingle();
     if (lessonSessionError || !lessonSession) return json({ error: "Session not found" }, 404);
@@ -222,8 +222,37 @@ Deno.serve(async (req) => {
     const isLearner = user.id === lessonSession.learner_id;
     if (!isTeacher && !isLearner) return json({ error: "Forbidden" }, 403);
 
-    if (lessonSession.status !== "confirmed" || !lessonSession.paid) {
-      return json({ error: "Only a confirmed, paid session can be cancelled this way." }, 400);
+    // A live session: confirmed, or (2026-12-12) one whose time is being
+    // changed — a proposal from either side, including on a paid lesson
+    // the teacher moved, which nobody could cancel before.
+    const LIVE = ["confirmed", "teacher_proposed", "student_proposed"];
+    if (!LIVE.includes(lessonSession.status)) {
+      return json({ error: "already_closed", code: "already_closed" }, 409);
+    }
+
+    // Unpaid (2026-12-12): no money moved. Marked cancelled rather than deleted
+    // (the app used to delete it), so a payment still in flight for it — the
+    // learner on the Checkout page while it was cancelled — is refunded by
+    // stripe-webhook (payment on a cancelled session) instead of landing on a
+    // session that no longer exists. The other party is told in the chat.
+    if (!lessonSession.paid) {
+      const nowIsoUnpaid = new Date().toISOString();
+      const { data: closed } = await adminClient
+        .from("lesson_sessions")
+        .update({ status: "cancelled", updated_at: nowIsoUnpaid })
+        .eq("id", sessionId)
+        .eq("status", lessonSession.status)
+        .eq("paid", false)
+        .select("id");
+      if (!closed || closed.length === 0) return json({ error: "already_closed", code: "already_closed" }, 409);
+      await adminClient.from("direct_messages").insert({
+        sender_id: user.id,
+        recipient_id: isTeacher ? lessonSession.learner_id : lessonSession.teacher_id,
+        body: isTeacher
+          ? `This lesson on ${lessonSession.session_date} was cancelled by your teacher.`
+          : `This lesson on ${lessonSession.session_date} was cancelled by your student.`,
+      });
+      return json({ refundedCents: 0, status: "cancelled_unpaid" });
     }
 
     const { data: payment, error: paymentError } = await adminClient
@@ -274,18 +303,44 @@ Deno.serve(async (req) => {
 
     const grossCents = payment.gross_amount_cents;
     let refundCents: number;
-    // "full" | "late" | "zero" | "teacher" — teacher's own cancellation is
+    // "full" | "late" | "zero" | "teacher" | "moved" — teacher's own cancellation is
     // always a full refund and never counts as a late cancellation against
     // the learner (there's no learner fault to log).
-    let tier: "full" | "late" | "zero" | "teacher";
+    let tier: "full" | "late" | "zero" | "teacher" | "moved";
+    let teacherHoursBefore: number | null = null;
 
     if (isTeacher) {
-      // Rule: teacher cancels a paid session anytime → full refund,
-      // everything returned. No lock, no fee, regardless of timing.
+      // Rule: teacher cancels a paid session → full refund, everything
+      // returned, no fee — but (2026-12-12) only before it starts. After the
+      // start the lesson either took place or one side missed it, which the
+      // no-show reports handle; a cancel then would refund the learner from
+      // Artium's balance after the teacher may already have been paid out.
+      const startUtc = parisWallClockToUtc(lessonSession.session_date, lessonSession.session_time);
+      const hoursBefore = (startUtc.getTime() - Date.now()) / (60 * 60 * 1000);
+      if (!Number.isFinite(hoursBefore)) {
+        console.error("cancel-session: unreadable session time for session", sessionId);
+        return json({ error: "server_error", message: "Something went wrong. Please try again." }, 500);
+      }
+      if (hoursBefore <= 0) {
+        return json({ error: "teacher_cancel_started", code: "teacher_cancel_started" }, 409);
+      }
+      teacherHoursBefore = hoursBefore;
       refundCents = grossCents;
       tier = "teacher";
+    } else if (lessonSession.status === "teacher_proposed") {
+      // The teacher moved this paid lesson and the learner hasn't accepted
+      // the new time: the change is the teacher's, so a full refund.
+      refundCents = grossCents;
+      tier = "moved";
     } else {
-      const sessionInstantUtc = parisWallClockToUtc(lessonSession.session_date, lessonSession.session_time);
+      // Confirmed: the ladder on the lesson's time. The learner's own pending
+      // counter-proposal (student_proposed) is priced on the time they had
+      // agreed (details.changed_from), so proposing a far-off time can't turn
+      // a late cancellation into a free one.
+      const from = lessonSession.status === "student_proposed" ? (lessonSession.details as { changed_from?: { date?: string; time?: string } } | null)?.changed_from : null;
+      const ladderDate = from?.date || lessonSession.session_date;
+      const ladderTime = from?.time || lessonSession.session_time;
+      const sessionInstantUtc = parisWallClockToUtc(ladderDate, ladderTime);
       const hoursUntil = (sessionInstantUtc.getTime() - Date.now()) / (60 * 60 * 1000);
       // A malformed time gives NaN, which would fall through every comparison
       // below into the zero-refund tier. Refuse instead, and say nothing.
@@ -357,14 +412,26 @@ Deno.serve(async (req) => {
       if (lateInsertError) console.error("cancel-session: late_cancel event not saved for session", sessionId, lateInsertError.message);
     }
 
+    // A teacher's cancellation less than 24 hours before the start
+    // (2026-12-12): recorded for the admins (teacher_cancellation_events). It
+    // never affects the refund. A failed insert is logged, never fatal.
+    if (isTeacher && teacherHoursBefore !== null && teacherHoursBefore < CANCEL_FULL_H) {
+      const { error: tceError } = await adminClient.from("teacher_cancellation_events").insert({
+        teacher_id: lessonSession.teacher_id,
+        session_id: sessionId,
+        hours_before: Math.round(teacherHoursBefore * 10) / 10,
+      });
+      if (tceError) console.error("cancel-session: teacher late cancel not saved for session", sessionId, tceError.message);
+    }
+
     // paid stays true — it's the historical record of "this session was
     // paid for"; status carries the fact that it's since been cancelled.
     await adminClient
       .from("lesson_sessions")
       .update({ status: "cancelled", updated_at: nowIso })
       .eq("id", sessionId)
-      // Only a live confirmed row: never overwrite another outcome.
-      .eq("status", "confirmed");
+      // Only the live row as read above: never overwrite another outcome.
+      .eq("status", lessonSession.status);
 
     // Abuse guard (cancellation_events): every learner-caused late tier —
     // whether a partial or a zero refund — logs one row. stripe-checkout
@@ -401,7 +468,7 @@ Deno.serve(async (req) => {
     let body: string;
     if (isTeacher) {
       body = `This session on ${dateLabel} was cancelled by your teacher. €${refundEuros} has been refunded to you.`;
-    } else if (tier === "full") {
+    } else if (tier === "full" || tier === "moved") {
       body = `This session on ${dateLabel} was cancelled. €${refundEuros} has been refunded.`;
     } else if (tier === "late") {
       body = `This session on ${dateLabel} was cancelled inside the 24h window, so a ${lateFeePct}% late fee was kept. €${refundEuros} has been refunded.`;

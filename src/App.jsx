@@ -111,6 +111,8 @@ const SERVER_ERR_MSG = {
   payment_deadline_passed: "The time to pay for this lesson has passed, so it was cancelled. Ask your teacher for a new time.",
   teacher_cannot_confirm: "Only the learner can confirm this time. They'll see your proposal.",
   teacher_not_taking_payments: "This paid lesson can't be confirmed yet: the teacher's payment account isn't verified.",
+  teacher_cancel_started: "This lesson has already started, so it can't be cancelled. If your student didn't come, report it on the lesson.",
+  already_closed: "This lesson was already cancelled or closed.",
   reschedule_too_close: "A paid lesson can't be moved to less than 24 hours away. Please choose a later time.",
   session_confirmed: "You confirmed that this session took place, so it can't be reported as a no-show.",
   already_reported: "You've already reported this lesson.",
@@ -11807,6 +11809,18 @@ async function callEdge(fn, body) {
   } catch { return { ok: false, status: 0, code: "network", data: {} }; }
 }
 const GENERIC_ERR = "Something went wrong. Please try again.";
+// Cancelling an unpaid lesson (owner, 2026-12-12): through cancel-session,
+// which marks it cancelled and tells the other side, so a payment still in
+// flight for it is refunded automatically. Until that version of the function
+// is deployed it answers "only a confirmed, paid session…": then the old
+// client delete runs instead. Resolves to "" when cancelled, "old" when the
+// caller should run its old delete, or an error sentence.
+async function cancelUnpaidLesson(id) {
+  const r = await callEdge("cancel-session", { sessionId: id });
+  if (r.ok) return "";
+  if (r.status === 400 && /confirmed, paid session/i.test(r.code)) return "old";
+  return SERVER_ERR_MSG[r.code] || GENERIC_ERR;
+}
 // Every error report-no-show can return, as a plain sentence.
 function reportNoShowErrMsg(status, code) {
   const c = String(code || "");
@@ -12191,7 +12205,7 @@ function roomAttention({ role, other, sessions = [], msgs = [], priced = false, 
         || mine.some((r) => r.type === "reply"),
       schedKeys: [
         ...sessions.filter((x) => x.status === "confirmed" && x.paid && roomRecent(x)).map((x) => `paid:${x.id}`),
-        ...sessions.filter((x) => x.status === "cancelled" && roomRecent(x)).map((x) => `cancel:${x.id}`),
+        ...sessions.filter((x) => unpaidCancelShown(x)).map((x) => `cancel:${x.id}`),
         ...mine.filter((r) => r.type !== "reply").map((r) => r.key),
       ],
       videoKeys: [],
@@ -12208,7 +12222,7 @@ function roomAttention({ role, other, sessions = [], msgs = [], priced = false, 
       || sessions.some((x) => confirmWindowOpen(x) && conf[x.id]?.teacher_confirmed_at && !conf[x.id]?.learner_confirmed_at)
       || mine.some((r) => r.type === "contested"),
     schedKeys: [
-      ...sessions.filter((x) => x.status === "cancelled" && roomRecent(x)).map((x) => `cancel:${x.id}`),
+      ...sessions.filter((x) => unpaidCancelShown(x)).map((x) => `cancel:${x.id}`),
       ...Object.entries(agenda || {}).filter(([sid, txt]) => {
         const x = sessions.find((y) => String(y.id) === String(sid));
         return !!txt && !!x && roomRecent(x);
@@ -18508,7 +18522,8 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
         fetchLessonSessions(teacher.id, authUser.id).then(setSessions);
         return;
       }
-      if (teacherPriced) startPay(id);
+      // A lesson already paid (the teacher moved it) is just accepted (2026-12-12).
+      if (teacherPriced && !sessions.find((x) => x.id === id)?.paid) startPay(id);
     });
   }
 
@@ -18553,7 +18568,12 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
 
   // Unpaid (or not-yet-confirmed) sessions: no money involved, same
   // client-side delete as before this policy existed.
-  function cancelSession(id) {
+  async function cancelSession(id) {
+    // Marked cancelled by the server, which tells the teacher (see
+    // cancelUnpaidLesson); the old delete and note only until that is deployed.
+    const r = await cancelUnpaidLesson(id);
+    if (r === "") { persistSessions(sessions.map((x) => x.id === id ? { ...x, status: "cancelled" } : x)); return; }
+    if (r !== "old") { window.alert(r); return; }
     const gone = sessions.find((s) => s.id === id);
     persistSessions(sessions.filter((s) => s.id !== id));
     supabase.from("lesson_sessions").delete().eq("id", id).then(({ error }) => {
@@ -18582,9 +18602,12 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
   // the cancel-session edge function (server computes the refund and
   // reverses the Stripe transfer/application fee) instead of a client
   // DELETE — lesson_sessions RLS no longer even permits deleting a paid row.
+  // A paid lesson the teacher moved goes there too (2026-12-12: it couldn't
+  // be cancelled at all).
   async function doCancelSession(id) {
     const s = sessions.find((x) => x.id === id);
-    if (!s || !s.paid || s.status !== "confirmed") {
+    if (!s) return;
+    if (!s.paid) {
       cancelSession(id);
       return;
     }
@@ -18773,23 +18796,36 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                   {isPending && !isCounter && sessionTimePassed(sel.date, sel.time) && (
                     <p style={{ fontSize: 12, color: AMBER_D, margin: "0 0 8px" }}>This proposed time has already passed — suggest a new one or ask {teacher.name.split(" ")[0]} in Chat.</p>
                   )}
-                  {isPending && !isCounter && teacherPriced && !sessionTimePassed(sel.date, sel.time) && tooLateToPay(sel.date, sel.time) && (
+                  {isPending && !isCounter && teacherPriced && !sel.paid && !sessionTimePassed(sel.date, sel.time) && tooLateToPay(sel.date, sel.time) && (
                     <p style={{ fontSize: 12, color: AMBER_D, margin: "0 0 8px" }}>Too late to book this time — suggest another time.</p>
                   )}
                   {isPending && !isCounter && (
-                    <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
-                      {!sessionTimePassed(sel.date, sel.time) && !(teacherPriced && tooLateToPay(sel.date, sel.time)) && <button className="lr-b lr-b-pri" onClick={() => approveSession(sel.id)} disabled={teacherPriced && (teacherPayReady !== true || payLoading)}
-                        style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 13px", borderRadius: 8, background: OK_C, color: "#fff", fontSize: 12, fontWeight: 600, border: "none", cursor: teacherPriced && teacherPayReady !== true ? "not-allowed" : "pointer", opacity: teacherPriced && teacherPayReady !== true ? 0.5 : 1 }}>
-                        <Check size={12} /> {teacherPriced ? `Accept & pay €${teacher.teaching.price}` : "Accept"}
-                      </button>}
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
+                      {(() => {
+                        // An already-paid lesson the teacher moved is just accepted:
+                        // no new payment (2026-12-12).
+                        const needPay = teacherPriced && !sel.paid;
+                        return !sessionTimePassed(sel.date, sel.time) && !(needPay && tooLateToPay(sel.date, sel.time)) && <button className="lr-b lr-b-pri" onClick={() => approveSession(sel.id)} disabled={needPay && (teacherPayReady !== true || payLoading)}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 13px", borderRadius: 8, background: OK_C, color: "#fff", fontSize: 12, fontWeight: 600, border: "none", cursor: needPay && teacherPayReady !== true ? "not-allowed" : "pointer", opacity: needPay && teacherPayReady !== true ? 0.5 : 1 }}>
+                        <Check size={12} /> {needPay ? `Accept & pay €${teacher.teaching.price}` : "Accept"}
+                      </button>;
+                      })()}
                       <button className="lr-b lr-b-sec" onClick={() => setShowCounter((prev) => ({ ...prev, [sel.id]: true }))}
                         style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 13px", borderRadius: 8, background: "none", border: `1px solid ${C.inkLine}`, color: C.ivoryDim, fontSize: 12, cursor: "pointer" }}>
                         Suggest another time
                       </button>
+                      {/* A paid lesson the teacher moved: the learner can step out
+                          with a full refund (2026-12-12; before, nobody could). */}
+                      {sel.paid && (
+                        <button className="lr-b lr-b-del" onClick={() => setConfirmCancelId(sel.id)} disabled={cancelBusy}
+                          style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 13px", borderRadius: 8, background: "none", border: `1px solid ${RED_C}`, color: RED_C, fontSize: 12, fontWeight: 600, cursor: cancelBusy ? "not-allowed" : "pointer", opacity: cancelBusy ? 0.6 : 1 }}>
+                          {cancelBusy ? "Cancelling…" : "Cancel and get a refund"}
+                        </button>
+                      )}
                     </div>
                   )}
 
-                  {isPending && !isCounter && teacherPriced && teacherPayReady === false && !sessionTimePassed(sel.date, sel.time) && (
+                  {isPending && !isCounter && teacherPriced && !sel.paid && teacherPayReady === false && !sessionTimePassed(sel.date, sel.time) && (
                     <p style={{ fontSize: 12, color: "#717171", lineHeight: 1.5, margin: "0 0 10px" }}>
                       This teacher isn't taking paid bookings yet — you'll be able to pay once their payouts are verified.
                     </p>
@@ -19020,7 +19056,11 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
           <div style={{ background: SURF, borderRadius: 16, padding: "28px 28px 24px", maxWidth: 320, width: "90%", boxShadow: "0 8px 32px rgba(0,0,0,0.18)", textAlign: "center" }}
             onClick={(e) => e.stopPropagation()}>
             <p style={{ fontSize: 16, fontWeight: 700, color: C.inkText, margin: "0 0 8px" }}>Cancel this session?</p>
-            <p style={{ fontSize: 13, color: C.ivoryDim, margin: "0 0 20px", lineHeight: 1.5 }}>Are you sure you want to remove this proposal? This cannot be undone.</p>
+            <p style={{ fontSize: 13, color: C.ivoryDim, margin: "0 0 20px", lineHeight: 1.5 }}>
+              {sessions.find((x) => x.id === confirmCancelId)?.paid
+                ? `Your teacher changed this lesson's time. If you cancel, you get a full refund of €${teacher?.teaching?.price || ""}.`
+                : "Are you sure you want to remove this proposal? This cannot be undone."}
+            </p>
             <div style={{ display: "flex", gap: 10 }}>
               <button onClick={() => setConfirmCancelId(null)}
                 style={{ flex: 1, padding: "10px 0", borderRadius: 10, border: `1px solid ${C.inkLine}`, background: "none", color: C.inkText, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
@@ -21148,6 +21188,22 @@ function AdminTeacherPayouts({ card }) {
       setRows(data || []);
     })();
   }, []);
+  // Late cancellations (owner, 2026-12-12): paid lessons a teacher cancelled
+  // less than 24 hours before the start, over the last 90 days
+  // (teacher_cancellation_events). Empty until that table exists.
+  const [lateCancels, setLateCancels] = useState({});
+  React.useEffect(() => {
+    (async () => {
+      try {
+        const since = new Date(Date.now() - 90 * DAY_MS).toISOString();
+        const { data, error } = await supabase.from("teacher_cancellation_events").select("teacher_id, created_at").gte("created_at", since);
+        if (error || !Array.isArray(data)) return;
+        const by = {};
+        data.forEach((r) => { const b = (by[r.teacher_id] = by[r.teacher_id] || { n: 0, last: null }); b.n += 1; if (!b.last || r.created_at > b.last) b.last = r.created_at; });
+        setLateCancels(by);
+      } catch { /* table not there yet */ }
+    })();
+  }, []);
   const count = (qq) => (rows || []).filter((r) => qq.r.includes(r.blocking_reason)).length;
   const active = PAYOUT_QUEUES.find((x) => x.v === queue);
   const shown = (rows || []).filter((r) => active.r.includes(r.blocking_reason) && (!q.trim() || (r.name || "").toLowerCase().includes(q.trim().toLowerCase())));
@@ -21167,6 +21223,9 @@ function AdminTeacherPayouts({ card }) {
       ["Stripe items due", String(open.requirements_due_count ?? 0)],
       ["Waiting payouts", `${open.waiting_payouts || 0} (${adminEur(open.waiting_cents)})`],
       ["Paid out in total", adminEur(open.paid_out_cents)],
+      ["Late cancellations (90 days)", lateCancels[open.profile_id]
+        ? `${lateCancels[open.profile_id].n} (last ${new Date(lateCancels[open.profile_id].last).toLocaleDateString(dateLocale(), { day: "numeric", month: "short", year: "numeric" })})`
+        : "0"],
     ];
     return (
       <div style={{ ...card }}>
@@ -21201,6 +21260,9 @@ function AdminTeacherPayouts({ card }) {
                 <span style={{ fontWeight: 600, fontSize: 14, color: C.ivory, overflowWrap: "anywhere" }}>{r.name} <span style={{ fontWeight: 400, color: C.ivoryDim }}>{flagEmoji(r.establishment_country)} {r.country_name || ""}</span></span>
                 <span style={{ fontSize: 12.5, color: r.blocking_reason === "ready" ? OK_C : C.ivoryDim }}>{PAYOUT_REASON[r.blocking_reason] || r.blocking_reason}</span>
                 <span style={{ fontSize: 12, color: C.ivoryDim }}>Waiting: {r.waiting_payouts || 0} ({adminEur(r.waiting_cents)}) · Paid out: {adminEur(r.paid_out_cents)}</span>
+                {lateCancels[r.profile_id]?.n > 0 && (
+                  <span style={{ fontSize: 12, color: RED_C, fontWeight: 600 }}>{lateCancels[r.profile_id].n === 1 ? "1 late cancellation in 90 days" : `${lateCancels[r.profile_id].n} late cancellations in 90 days`}</span>
+                )}
               </button>
             ))}
           </div>
@@ -23113,7 +23175,8 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
   }
 
   function approveCounter(id) {
-    if (confirmBlocked) return;
+    // A paid lesson being moved needs no new payment (2026-12-12).
+    if (confirmBlocked && !sessions.find((x) => x.id === id)?.paid) return;
     setSessions((prev) => prev.map((s) => s.id === id ? { ...s, status: "confirmed" } : s));
     setShowCounter((prev) => ({ ...prev, [id]: false }));
     supabase.from("lesson_sessions").update({ status: "confirmed" }).eq("id", id).then(({ error }) => {
@@ -23135,7 +23198,12 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
 
   // Unpaid (or not-yet-confirmed) sessions: no money involved, same
   // client-side delete as before this policy existed.
-  function cancelSession(id) {
+  async function cancelSession(id) {
+    // Marked cancelled by the server (see cancelUnpaidLesson); the old delete
+    // only until that is deployed.
+    const r = await cancelUnpaidLesson(id);
+    if (r === "") { setSessions((prev) => prev.map((x) => x.id === id ? { ...x, status: "cancelled" } : x)); return; }
+    if (r !== "old") { window.alert(r); return; }
     setSessions((prev) => prev.filter((s) => s.id !== id));
     supabase.from("lesson_sessions").delete().eq("id", id).then(({ error }) => {
       if (error) console.error("cancelSession", error.message);
@@ -23145,10 +23213,12 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
   // Paid + confirmed sessions: real money moved, so cancelling goes through
   // the cancel-session edge function — a teacher-initiated cancellation is
   // always a full refund, never locked (rule 3), so there's no fee warning
-  // to show here the way there is on the learner side.
+  // to show here the way there is on the learner side. A paid lesson with a
+  // new time pending goes there too (2026-12-12: it couldn't be cancelled).
   async function doCancelSession(id) {
     const s = sessions.find((x) => x.id === id);
-    if (!s || !s.paid || s.status !== "confirmed") {
+    if (!s) return;
+    if (!s.paid) {
       cancelSession(id);
       return;
     }
@@ -23658,7 +23728,7 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                         </p>
                       )}
                       <div style={{ display: "flex", gap: 8 }}>
-                        {!sessionTimePassed(sel.date, sel.time) && (confirmBlocked ? (
+                        {!sessionTimePassed(sel.date, sel.time) && (confirmBlocked && !sel.paid ? (
                           <button className="lr-b lr-accept is-locked" disabled aria-disabled="true"
                             style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 13px", borderRadius: 8, background: "#F2F2F2", border: "1px solid #EBEBEB", color: "#9A9A9A", fontSize: 12, fontWeight: 600, cursor: "not-allowed" }}>
                             <Lock size={12} /> Accept
@@ -23674,7 +23744,7 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                           Suggest another time
                         </button>
                       </div>
-                      {confirmBlocked && payReady === false && !sessionTimePassed(sel.date, sel.time) && (
+                      {confirmBlocked && !sel.paid && payReady === false && !sessionTimePassed(sel.date, sel.time) && (
                         <div className="lr-paynote" style={{ marginTop: 10 }}>
                           <p style={{ fontSize: 12, color: "#717171", lineHeight: 1.5, margin: "0 0 8px" }}>
                             Set up your payment account to confirm paid lessons. Your student can only pay once it's verified.
@@ -23779,8 +23849,10 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                     );
                   })()}
 
-                  {/* Modify / Cancel */}
-                  {(isConfirmed || isPending) && (
+                  {/* Modify / Cancel. A paid lesson can't be cancelled by the
+                      teacher once it has started (owner, 2026-12-12): the
+                      no-show reports below handle that. */}
+                  {(isConfirmed || isPending || (isCounter && sel.paid)) && (
                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                       {isConfirmed && (!modifyLocked(sel) ? (
                         <button className="lr-b lr-b-sec" onClick={() => setShowCounter((p) => ({ ...p, [sel.id]: true }))}
@@ -23795,10 +23867,12 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                           lock/fee to gate this on — only an unpaid session's
                           cancel-lock display is (still, purely visually) tied
                           to CANCEL_FULL_H. */}
+                      {!(sel.paid && timeUntil(sel) <= 0) && (
                       <button className="lr-b lr-b-del" onClick={() => setConfirmCancelId(sel.id)} disabled={cancelBusy}
                         style={{ fontSize: 12, color: RED_C, background: "none", border: `1px solid ${RED_C}`, borderRadius: 8, padding: "6px 12px", cursor: cancelBusy ? "not-allowed" : "pointer", fontWeight: 600, opacity: cancelBusy ? 0.6 : 1 }}>
                         {cancelBusy ? "Cancelling…" : "Cancel session"}
                       </button>
+                      )}
                     </div>
                   )}
                   {isConfirmed && sel.paid && absentWindowOpen(sel) && !confBySession[sel.id]?.teacher_confirmed_at && (
@@ -23876,7 +23950,18 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
           <div style={{ background: SURF, borderRadius: 16, padding: "28px 28px 24px", maxWidth: 320, width: "90%", boxShadow: "0 8px 32px rgba(0,0,0,0.18)", textAlign: "center" }}
             onClick={(e) => e.stopPropagation()}>
             <p style={{ fontSize: 16, fontWeight: 700, color: C.inkText, margin: "0 0 8px" }}>Cancel this session?</p>
-            <p style={{ fontSize: 13, color: C.ivoryDim, margin: "0 0 20px", lineHeight: 1.5 }}>Are you sure you want to cancel? This cannot be undone.</p>
+            {(() => {
+              // What it means for a paid lesson (owner, 2026-12-12).
+              const cs = sessions.find((x) => x.id === confirmCancelId);
+              const late = !!cs?.paid && timeUntil(cs) < CANCEL_FULL_H * 60 * 60 * 1000;
+              return (
+                <p style={{ fontSize: 13, color: C.ivoryDim, margin: "0 0 20px", lineHeight: 1.5 }}>
+                  {!cs?.paid ? "Are you sure you want to cancel? This cannot be undone."
+                    : late ? "Your student gets a full refund. Cancelling less than 24 hours before the lesson is recorded on your account."
+                    : "Your student gets a full refund. This cannot be undone."}
+                </p>
+              );
+            })()}
             <div style={{ display: "flex", gap: 10 }}>
               <button onClick={() => setConfirmCancelId(null)}
                 style={{ flex: 1, padding: "10px 0", borderRadius: 10, border: `1px solid ${C.inkLine}`, background: "none", color: C.inkText, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
