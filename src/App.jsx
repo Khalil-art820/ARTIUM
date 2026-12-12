@@ -5905,6 +5905,9 @@ export default function App() {
           musicianBar={myProfile ? { items: musicianTabs, dots: tabDots, onTab: goToTab } : null}
           onShowRequests={myProfile && isPianistUser ? openMyRequests : undefined}
           requestsDot={!!pianistNeedsAttention}
+          // The musician's bell on My bookings (no top bar there), as on the
+          // Lessons tab's pills row (owner, 2026-12-12).
+          bell={lessonsBell}
           students={myProfile ? students.filter((s) => s.id !== myProfile.id) : students}
           onHome={goHome}
           onLogout={handleLogout}
@@ -8124,7 +8127,7 @@ function useHirerAttention(on, myId) {
   return { inquiries, refresh, needsAttention, attentionCount };
 }
 
-function HirerApp({ authUser, students, onHome, initialTab, nameOverride, tabRequest, musicianBar, onShowRequests, requestsDot }) {
+function HirerApp({ authUser, students, onHome, initialTab, nameOverride, tabRequest, musicianBar, onShowRequests, requestsDot, bell = null }) {
   const meta = authUser?.user_metadata || {};
   const hirerName = nameOverride || meta.hirer_name || "";
   const hirerEmail = authUser?.email || "";
@@ -8203,7 +8206,12 @@ function HirerApp({ authUser, students, onHome, initialTab, nameOverride, tabReq
                   { k: "requests", label: "Requests to me", dot: requestsDot, onClick: onShowRequests },
                   { k: "bookings", label: "My bookings", on: true },
                 ] : []}
-                extra={<button type="button" className="tm-side-extra" onClick={() => setTab("pianists")} aria-label="Find a pianist" title="Find a pianist"><Search size={18} strokeWidth={2} /></button>}
+                extra={(
+                  <span className="tm-side-tools">
+                    <button type="button" className="tm-side-extra" onClick={() => setTab("pianists")} aria-label="Find a pianist" title="Find a pianist"><Search size={18} strokeWidth={2} /></button>
+                    {bell}
+                  </span>
+                )}
               />
             )}
             <div className="px-6 pb-2 cc-page-head">
