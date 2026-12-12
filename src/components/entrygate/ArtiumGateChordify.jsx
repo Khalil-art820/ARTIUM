@@ -400,8 +400,8 @@ export default function ArtiumGateChordify({
         </article>
 
         <article className="cg-card cg-list">
-          {/* "artium" in the heading's own type, like "Explore", lowercase like the brand (owner, 2026-12-12). */}
-          <h2>Explore artium</h2>
+          {/* Just "Explore" (owner, 2026-12-12). */}
+          <h2>Explore</h2>
           <ul>
             {CARDS.map((card, i) => {
               // Open to musicians too since 2026-12-11 (owner): they can find a
@@ -430,8 +430,10 @@ export default function ArtiumGateChordify({
 
         {/* Why Artium: the same heading, rows, tiles and type as Explore, not
             tappable (no line between the rows since 2026-12-12). */}
-        <article className="cg-card cg-list cg-trust-list" aria-label="Why Artium">
-          <h2>Why artium</h2>
+        {/* "Our promise" (owner, 2026-12-12: the heading without the brand name;
+            the rows are what a member can count on). */}
+        <article className="cg-card cg-list cg-trust-list" aria-label="Our promise">
+          <h2>Our promise</h2>
           <ul>
             {[
               { title: "Trusted Community", text: "Verified conservatory students",
