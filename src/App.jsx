@@ -110,6 +110,7 @@ const SERVER_ERR_MSG = {
   session_too_soon: "This lesson starts too soon to be paid online. Please agree a new time with your teacher.",
   payment_deadline_passed: "The time to pay for this lesson has passed, so it was cancelled. Ask your teacher for a new time.",
   teacher_cannot_confirm: "Only the learner can confirm this time. They'll see your proposal.",
+  teacher_not_taking_payments: "This paid lesson can't be confirmed yet: the teacher's payment account isn't verified.",
   reschedule_too_close: "A paid lesson can't be moved to less than 24 hours away. Please choose a later time.",
   session_confirmed: "You confirmed that this session took place, so it can't be reported as a no-show.",
   already_reported: "You've already reported this lesson.",
@@ -123,7 +124,7 @@ const dbErrMsg = (m) => {
 // A lesson_sessions write the database refused raises a message containing
 // one of these codes; turn it into the plain sentence (or keep the fallback).
 const sessionErrMsg = (m, fallback) => {
-  const hit = String(m || "").match(/session_in_past|invalid_session_time|session_already_started|teacher_cannot_confirm|reschedule_too_close/);
+  const hit = String(m || "").match(/session_in_past|invalid_session_time|session_already_started|teacher_cannot_confirm|teacher_not_taking_payments|reschedule_too_close/);
   return hit ? SERVER_ERR_MSG[hit[0]] : fallback;
 };
 const isCountryErr = (m) => /country_not_available|country_required|teaching_country_not_eligible/.test(String(m || ""));
