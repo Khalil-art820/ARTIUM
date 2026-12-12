@@ -1956,3 +1956,20 @@ html.theme-modern .nx-globe-skel span{background:radial-gradient(circle at 38% 3
 @media (prefers-reduced-motion:reduce){html.theme-modern .ng-marker .ng-face,html.theme-modern .ng-marker .ng-group{filter:drop-shadow(0 0 6px rgba(19,117,173,.65))}}
 /* Continent names: dark with a white halo, readable on the light land and the charcoal sea's edge. */
 html.theme-modern .ng-continent{color:#222222 !important;text-shadow:0 0 3px rgba(255,255,255,.95),0 0 8px rgba(255,255,255,.8) !important}
+
+/* ---- A musician's Lessons / Concerts pills (owner, 2026-12-12): My students |
+   My teachers, Requests to me | My bookings. The shown side solid black, the
+   other outlined #DDDDDD with a red dot when it needs them; a plain link to
+   find a teacher / pianist at the right end. ---- */
+html.theme-modern .tm-side-pills{display:flex;align-items:center;gap:8px;padding:14px 20px 6px}
+html.theme-modern .tm-side-pill{position:relative;height:36px;padding:0 16px;border-radius:999px;border:1px solid #DDDDDD;background:#FFFFFF;color:#222222;font-family:'Fira Sans',system-ui,sans-serif;font-size:14px;font-weight:600;cursor:pointer;white-space:nowrap}
+html.theme-modern .tm-side-pill.is-on{background:#000000;border-color:#000000;color:#FFFFFF;cursor:default}
+html.theme-modern .tm-side-dot{position:absolute;top:-2px;right:-2px;width:9px;height:9px;border-radius:50%;background:#FF3B30;box-shadow:0 0 0 2px #FFFFFF}
+html.theme-modern .tm-side-extra{margin-left:auto;flex:none;display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;border-radius:50%;border:1px solid #DDDDDD;background:#FFFFFF;color:#222222;cursor:pointer}
+html.theme-modern .tm-side-empty{margin:18px 20px 0;padding:28px 22px;border:1px solid #EBEBEB;border-radius:16px;background:#FFFFFF;box-shadow:0 1px 2px rgba(0,0,0,.04),0 6px 16px rgba(0,0,0,.05);text-align:center}
+html.theme-modern .tm-side-empty-title{margin:0 0 6px;font-family:'Fira Sans',system-ui,sans-serif;font-size:18px;font-weight:600;color:#000000}
+html.theme-modern .tm-side-empty-line{margin:0 0 18px;font-size:14px;line-height:1.5;color:#717171}
+html.theme-modern .tm-side-empty-btn{height:44px;padding:0 22px;border-radius:999px;border:0;background:#000000;color:#FFFFFF;font-family:'Fira Sans',system-ui,sans-serif;font-size:15px;font-weight:600;cursor:pointer}
+/* On the concert pages (already padded at the top) the pills sit a little
+   above the page title instead of on it. */
+html.theme-modern .cc-page > .tm-side-pills{padding:0 20px 18px}

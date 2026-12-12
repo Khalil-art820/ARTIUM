@@ -2740,6 +2740,17 @@ export default function App() {
   const [learnerStartTab, setLearnerStartTab] = useState(() => (nav0?.screen === "learnerMap" && sessionStorage.getItem("artium_learner_tab")) || "map");
   // The hirer app's tab to open on when they come back from Home (owner, 2026-12-08).
   const [hirerStartTab, setHirerStartTab] = useState("pianists");
+  // One bar for a musician (owner, 2026-12-12): the lessons they take sit in
+  // their Lessons tab as a second pill (My students | My teachers), the
+  // concerts they book in their Concerts tab (Requests to me | My bookings).
+  // Each tab remembers its last pill; a "request" switches a screen that is
+  // already open to the asked-for tab.
+  const [lessonsSide, setLessonsSideState] = useState(() => { try { return sessionStorage.getItem("artium_lessons_side") || "students"; } catch { return "students"; } });
+  const setLessonsSide = (v) => { try { sessionStorage.setItem("artium_lessons_side", v); } catch { /* private mode */ } setLessonsSideState(v); };
+  const [concertsSide, setConcertsSideState] = useState(() => { try { return sessionStorage.getItem("artium_concerts_side") || "requests"; } catch { return "requests"; } });
+  const setConcertsSide = (v) => { try { sessionStorage.setItem("artium_concerts_side", v); } catch { /* private mode */ } setConcertsSideState(v); };
+  const [learnerTabReq, setLearnerTabReq] = useState(null);
+  const [hirerTabReq, setHirerTabReq] = useState(null);
   // A gate-bell tap carries its destination across the screen switch.
   const [learnerEntryFocus, setLearnerEntryFocus] = useState(null);
   // A promo-verdict bell tap opens PromoteMe directly on the right
@@ -3279,9 +3290,16 @@ export default function App() {
     for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
     return pool.slice(0, 4).map((st) => ({ name: st.name, meta: [st.instrument, findConservatory(st.conservatoryId)?.city].filter(Boolean).join(" · "), photoUrl: st.photoUrl }));
   }, [photoStudentIds]);
-  // Home lights for a musician when a lesson they take or a concert they book
-  // needs them: both are opened from the home page's Explore rows.
-  const tabDots = { ...tabAttention, concerts: pianistNeedsAttention, home: !!myProfile && (musicianLearnerDot || musicianHire.needsAttention) };
+  // A musician's Lessons tab holds the lessons they teach and take, their
+  // Concerts tab the requests they get and the concerts they book: each lights
+  // for either side.
+  const tabDots = { ...tabAttention, lessons: tabAttention.lessons || (!!myProfile && musicianLearnerDot), concerts: pianistNeedsAttention || (!!myProfile && musicianHire.needsAttention) };
+  // The musician's one bar, wherever they are. Concerts sits after Promote
+  // and before Profile — for a pianist always, for anyone else once they have
+  // booked a concert.
+  const musicianTabs = (isPianistUser || musicianHire.inquiries.length > 0)
+    ? [...STUDENT_TABS.slice(0, 5), { k: "concerts", label: "Concerts", Icon: MODERN ? IconStage : CalendarEventIcon, attention: pianistNeedsAttention }, STUDENT_TABS[5]]
+    : STUDENT_TABS;
   React.useEffect(() => {
     if (screen === "app" && appTab === "promote" && authUser?.id) markPromoteVerdictsSeen(authUser.id);
   }, [screen, appTab, authUser?.id]);
@@ -3436,8 +3454,28 @@ export default function App() {
    * A guest is only ever offered Home and Network, but the prompt stays for
    * the case where a signed-out student's profile has not loaded yet.
    */
+  // The musician's two other sides, opened in their own bar (see lessonsSide).
+  function openMyTeachers(tab = "lesson") {
+    if (!myProfile) return;
+    setLessonsSide("teachers");
+    setLearnerProfile(musicianAsLearner(myProfile));
+    setLearnerStartTab(tab);
+    setLearnerTabReq({ tab, at: Date.now() });
+    setScreen("learnerMap");
+  }
+  function openMyStudents() { setLessonsSide("students"); setSelectedStudentId(null); setAppTabPersist("lessons"); setScreen("app"); }
+  function openMyBookings(tab = "bookings") {
+    if (!myProfile) return;
+    setConcertsSide("bookings");
+    setHirerStartTab(tab);
+    setHirerTabReq({ tab, at: Date.now() });
+    setScreen("hirerApp");
+  }
+  function openMyRequests() { setConcertsSide("requests"); setSelectedStudentId(null); setAppTabPersist("concerts"); setScreen("app"); }
   function goToTab(k) {
     if (k === "home") { goHome(); return; }
+    if (myProfile && k === "lessons" && lessonsSide === "teachers") { openMyTeachers(); return; }
+    if (myProfile && k === "concerts" && (!isPianistUser || concertsSide === "bookings")) { openMyBookings(); return; }
     setSelectedStudentId(null);
     if (k === "map") {
       setSelectedConsId(null);
@@ -3487,7 +3525,7 @@ export default function App() {
   function choosePianist() {
     // A musician can hire a concert musician too (owner, 2026-12-11): the
     // hirer app runs on their own account, no hirer sign-up.
-    if (myProfile) { setHirerStartTab("pianists"); setScreen("hirerApp"); return; }
+    if (myProfile) { openMyBookings("pianists"); return; }
     const home = accountHomeScreen();
     if (home) { setScreen(home); if (home === "app") setAppTabPersist("map"); return; }
     setPianistEntry(true);
@@ -3496,7 +3534,7 @@ export default function App() {
   function chooseLearner() {
     // A musician can look for a teacher too (owner, 2026-12-11): the learner
     // app runs on their own profile, no second account or learner sign-up.
-    if (myProfile) { setLearnerProfile(musicianAsLearner(myProfile)); setLearnerStartTab("map"); setScreen("learnerMap"); return; }
+    if (myProfile) { openMyTeachers("map"); return; }
     if (learnerProfile) { setLearnerStartTab("map"); setScreen("learnerMap"); return; }
     const home = accountHomeScreen();
     if (home) { setScreen(home); if (home === "app") setAppTabPersist("map"); return; }
@@ -3933,12 +3971,13 @@ export default function App() {
   const musicianSide = React.useMemo(() => (myProfile ? {
     teachers: students.filter((s) => s.id !== myProfile.id),
     onGoToTeacherRoom: (teacherId, sessionId, detail) => {
+      setLessonsSide("teachers");
       setLearnerProfile(musicianAsLearner(myProfile));
       setLearnerStartTab("map");
       setLearnerEntryFocus({ teacherId, sessionId: sessionId || null, detail: detail || null, at: Date.now() });
       setScreen("learnerMap");
     },
-    hire: { count: musicianHire.attentionCount, onGo: () => { setHirerStartTab("bookings"); setScreen("hirerApp"); } },
+    hire: { count: musicianHire.attentionCount, onGo: () => openMyBookings() },
   } : null), [myProfile, students, musicianHire.attentionCount]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!unlocked) return <AccessGate onUnlock={() => { localStorage.setItem(ACCESS_KEY, "1"); setUnlocked(true); }} />;
@@ -5655,7 +5694,7 @@ export default function App() {
         />
       )}
 
-      {view === "entry" && <EntryGate exploreDots={myProfile ? { onLearner: musicianLearnerDot, onPianist: musicianHire.needsAttention } : null} onLearner={chooseLearner} onStudent={() => chooseStudent("otp")} onPianist={choosePianist} onLogin={startLogin} onComposers={() => setScreen("composers")} learnerProfile={learnerProfile} learnerLoggedOut={learnerLoggedOut} studentLoggedIn={!!myProfile} welcomeName={myProfile && authProfile?.approved ? String(myProfile.name || "").trim().split(/\s+/)[0] : null} musicOn={musicPlaying} onMusicToggle={toggleMusic} memberCount={Object.values(studentsByCons).flat().length} avatarPhotoUrl={accountPhotoUrl} avatarName={accountName} avatarNode={(myProfile || learnerProfile) ? (
+      {view === "entry" && <EntryGate onLearner={chooseLearner} onStudent={() => chooseStudent("otp")} onPianist={choosePianist} onLogin={startLogin} onComposers={() => setScreen("composers")} learnerProfile={learnerProfile} learnerLoggedOut={learnerLoggedOut} studentLoggedIn={!!myProfile} welcomeName={myProfile && authProfile?.approved ? String(myProfile.name || "").trim().split(/\s+/)[0] : null} musicOn={musicPlaying} onMusicToggle={toggleMusic} memberCount={Object.values(studentsByCons).flat().length} avatarPhotoUrl={accountPhotoUrl} avatarName={accountName} avatarNode={(myProfile || learnerProfile) ? (
         <Avatar
           name={(myProfile || learnerProfile).name}
           id="me"
@@ -5717,10 +5756,7 @@ export default function App() {
                 ? [{ k: "lesson", label: "Lessons", Icon: MODERN ? IconLessonsTab : BookOpen }]
                 : []),
             ] :
-            !myProfile ? STUDENT_TABS :
-            isPianistUser
-              ? [...STUDENT_TABS.slice(0, 5), { k: "concerts", label: "Concerts", Icon: MODERN ? IconStage : CalendarEventIcon, attention: pianistNeedsAttention }, STUDENT_TABS[5]]
-              : STUDENT_TABS
+            !myProfile ? STUDENT_TABS : musicianTabs
           }
           active="home"
           dimmed={!myProfile && !learnerProfile && authUser?.user_metadata?.role !== "concert_hirer"}
@@ -5730,6 +5766,7 @@ export default function App() {
             if (k === "home") return;
             if (!myProfile && !learnerProfile && authUser?.user_metadata?.role === "concert_hirer") { setHirerStartTab(k); setScreen("hirerApp"); return; }
             if (!myProfile && learnerProfile) { setLearnerStartTab(k); setScreen("learnerMap"); return; }
+            if (myProfile) { goToTab(k); return; }
             setScreen("app"); setAppTabPersist(k);
           }}
         />
@@ -5759,6 +5796,12 @@ export default function App() {
           // A musician's "my profile" is their musician profile: the learner
           // profile page (with its account deletion) is for learner accounts.
           onOpenProfile={myProfile ? goToProfile : undefined}
+          // A musician keeps their own bar here, Lessons lit, with the
+          // My students | My teachers pills on the lesson room.
+          tabRequest={learnerTabReq}
+          musicianBar={myProfile ? { items: musicianTabs, dots: tabDots, onTab: goToTab } : null}
+          onShowStudents={myProfile ? openMyStudents : undefined}
+          studentsDot={!!tabAttention.lessons}
           teachRequests={teachRequests}
           onSendRequest={sendTeachRequest}
           conversations={conversations}
@@ -5809,17 +5852,12 @@ export default function App() {
           modern={MODERN}
           dots={tabDots}
           light
-          items={
-            !myProfile ? STUDENT_TABS :
-            isPianistUser
-              ? [...STUDENT_TABS.slice(0, 5), { k: "concerts", label: "Concerts", Icon: MODERN ? IconStage : CalendarEventIcon, attention: pianistNeedsAttention }, STUDENT_TABS[5]]
-              : STUDENT_TABS
-          }
+          items={!myProfile ? STUDENT_TABS : musicianTabs}
           // The pin-globe page is the network's antechamber — arriving here
           // from the network page's back button keeps the Network tab lit.
           active="map"
           dimmed={!myProfile}
-          onTab={(k) => { if (k === "home") { setScreen("entry"); return; } setScreen("app"); setAppTabPersist(k); }}
+          onTab={(k) => { if (k === "home") { setScreen("entry"); return; } if (myProfile) { goToTab(k); return; } setScreen("app"); setAppTabPersist(k); }}
         />
       )}
       {view === "hirerSignup" && (
@@ -5836,6 +5874,12 @@ export default function App() {
           // A musician hiring (see choosePianist) books under their own name
           // and never sees themselves among the pianists.
           nameOverride={myProfile?.name}
+          // A musician keeps their own bar here, Concerts lit; a pianist also
+          // gets the Requests to me | My bookings pills.
+          tabRequest={hirerTabReq}
+          musicianBar={myProfile ? { items: musicianTabs, dots: tabDots, onTab: goToTab } : null}
+          onShowRequests={myProfile && isPianistUser ? openMyRequests : undefined}
+          requestsDot={!!pianistNeedsAttention}
           students={myProfile ? students.filter((s) => s.id !== myProfile.id) : students}
           onHome={goHome}
           onLogout={handleLogout}
@@ -6200,6 +6244,10 @@ export default function App() {
           )}
           {appTab === "lessons" && !selectedStudentId && myProfile && (
             <>
+              <SidePills items={[
+                { k: "students", label: "My students", on: true },
+                { k: "teachers", label: "My teachers", dot: musicianLearnerDot, onClick: () => openMyTeachers() },
+              ]} />
               {/* No top bar in the lessons room, as in Messages. */}
               <TeacherLessonRoom teacherId={myProfile.id} roomView={teacherRoomView} setRoomView={setTeacherRoomView} focus={teacherFocus}
                 conversations={conversations} dmActions={dmActions} priced={!!(myProfile.teaching?.open && myProfile.teaching?.price)} />
@@ -6217,6 +6265,10 @@ export default function App() {
                 />
               ) : (
                 <div className="cc cc-page cc-tab" style={{ padding: "24px 0 0" }}>
+                  <SidePills items={[
+                    { k: "requests", label: "Requests to me", on: true },
+                    { k: "bookings", label: "My bookings", dot: musicianHire.needsAttention, onClick: () => openMyBookings() },
+                  ]} />
                   <div className="px-6 pb-2 cc-page-head">
                     <h2 className="cc-h" style={{ fontFamily: FONT_DISPLAY, fontSize: 24, fontWeight: 600, color: C.ivory, margin: 0 }}>Concerts</h2>
                     <p className="cc-mute" style={{ fontSize: 13, color: C.ivoryDim, marginTop: 4 }}>Hirers who have reached out about a booking.</p>
@@ -6263,14 +6315,7 @@ export default function App() {
           modern={MODERN}
           dots={tabDots}
           light
-          items={
-            !myProfile ? GUEST_TABS :
-            isPianistUser
-              // Concerts sits after Lessons and before Profile — one more
-              // room off the same corridor, not a second app bolted on.
-              ? [...STUDENT_TABS.slice(0, 5), { k: "concerts", label: "Concerts", Icon: MODERN ? IconStage : CalendarEventIcon, attention: pianistNeedsAttention }, STUDENT_TABS[5]]
-              : STUDENT_TABS
-          }
+          items={!myProfile ? GUEST_TABS : musicianTabs}
           // Nothing is lit on the landing page but Home, and nothing at all
           // while a student profile is open over the app — that is a page you
           // reached from a tab, not a tab.
@@ -8053,7 +8098,7 @@ function useHirerAttention(on, myId) {
   return { inquiries, refresh, needsAttention, attentionCount };
 }
 
-function HirerApp({ authUser, students, onHome, initialTab, nameOverride }) {
+function HirerApp({ authUser, students, onHome, initialTab, nameOverride, tabRequest, musicianBar, onShowRequests, requestsDot }) {
   const meta = authUser?.user_metadata || {};
   const hirerName = nameOverride || meta.hirer_name || "";
   const hirerEmail = authUser?.email || "";
@@ -8063,6 +8108,12 @@ function HirerApp({ authUser, students, onHome, initialTab, nameOverride }) {
   const [selectedPianistId, setSelectedPianistId] = useState(null);
   const [composing, setComposing] = useState(false);
   const [activeInquiryId, setActiveInquiryId] = useState(null);
+  // Asked from outside (a musician's Concerts tab, Explore row or bell).
+  useEffect(() => {
+    if (!tabRequest?.tab) return;
+    setActiveInquiryId(null); setComposing(false); setSelectedPianistId(null);
+    setTab(tabRequest.tab === "pianists" ? "pianists" : "bookings");
+  }, [tabRequest?.at]); // eslint-disable-line react-hooks/exhaustive-deps
   // Bookings, polled, and whether one is waiting on the hirer (the Bookings
   // dot): shared with the Home bar, see useHirerAttention.
   const { inquiries, refresh: refreshInquiries, needsAttention } = useHirerAttention(true, myId);
@@ -8120,17 +8171,28 @@ function HirerApp({ authUser, students, onHome, initialTab, nameOverride }) {
           <PianistDiscover students={pianists} onOpen={setSelectedPianistId} />
         ) : (
           <div className="cc-page" style={{ padding: "24px 0 0" }}>
+            {musicianBar && (
+              <SidePills
+                items={onShowRequests ? [
+                  { k: "requests", label: "Requests to me", dot: requestsDot, onClick: onShowRequests },
+                  { k: "bookings", label: "My bookings", on: true },
+                ] : []}
+                extra={<button type="button" className="tm-side-extra" onClick={() => setTab("pianists")} aria-label="Find a pianist" title="Find a pianist"><Search size={18} strokeWidth={2} /></button>}
+              />
+            )}
             <div className="px-6 pb-2 cc-page-head">
-              <h2 className="cc-h" style={{ fontFamily: FONT_DISPLAY, fontSize: 24, fontWeight: 600, color: C.ivory, margin: 0 }}>Bookings</h2>
+              <h2 className="cc-h" style={{ fontFamily: FONT_DISPLAY, fontSize: 24, fontWeight: 600, color: C.ivory, margin: 0 }}>{musicianBar ? "My bookings" : "Bookings"}</h2>
               <p className="cc-mute" style={{ fontSize: 13, color: C.ivoryDim, marginTop: 4 }}>Every pianist you've reached out to.</p>
             </div>
             <BookingsList inquiries={inquiries} role="hirer" students={students} onOpen={setActiveInquiryId} />
           </div>
         )}
       </div>
-      {!overlayOpen && (
+      {!overlayOpen && (musicianBar ? (
+        <BottomTabs light modern={MODERN} items={musicianBar.items} dots={musicianBar.dots} active="concerts" onTab={musicianBar.onTab} />
+      ) : (
         <BottomTabs light modern={MODERN} items={items} active={tab} onTab={(k) => { if (k === "home") { onHome(); return; } setTab(k); }} />
-      )}
+      ))}
     </div>
   );
 }
@@ -14848,6 +14910,25 @@ function MapScreen({ students, studentsByCons, selectedConsId, setSelectedConsId
  * Promote and Lessons take the space, since those were reachable only from
  * the strip that this replaces.
  */
+// Two pills at the top of a musician's Lessons / Concerts tab (owner,
+// 2026-12-12): which side of the tab is showing. The one shown is solid black;
+// the other is outlined and carries a red dot when it needs them. `extra` sits
+// at the right end (Find a teacher / Find a pianist).
+function SidePills({ items, extra }) {
+  if (!items.length && !extra) return null;
+  return (
+    <div className="tm-side-pills" role="tablist">
+      {items.map((it) => (
+        <button key={it.k} type="button" role="tab" aria-selected={!!it.on}
+          className={`tm-side-pill${it.on ? " is-on" : ""}`} onClick={it.on ? undefined : it.onClick}>
+          {it.label}
+          {it.dot && !it.on && <span className="tm-side-dot" aria-label="Needs your attention" />}
+        </button>
+      ))}
+      {extra}
+    </div>
+  );
+}
 function BottomTabs({ items, active, onTab, light, dimmed, modern, dots }) {
   // filter/pointer-events go on the nav itself: a wrapper div with filter
   // would become the containing block for this position:fixed bar and pull
@@ -16855,7 +16936,7 @@ function LearnerNotificationBell({ authUser, teachers, learnerSessionsByTeacher,
 }
 
 /* ---- Learner home: map + request + chat ---- */
-function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendRequest, conversations, activeChatId, setActiveChatId, onSend, onSendTo, dmActions, onBack, onUpdateProfile, onLogout, onDeleteAccount, memberCount, musicOn, onMusicToggle, avatarPhotoUrl, avatarName, initialTab = "map", authUser, lessonDot, onOpenProfile }) {
+function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendRequest, conversations, activeChatId, setActiveChatId, onSend, onSendTo, dmActions, onBack, onUpdateProfile, onLogout, onDeleteAccount, memberCount, musicOn, onMusicToggle, avatarPhotoUrl, avatarName, initialTab = "map", authUser, lessonDot, onOpenProfile, tabRequest, musicianBar, onShowStudents, studentsDot }) {
   const [appTab, setAppTab] = useState(initialTab);
   useEffect(() => { try { sessionStorage.setItem("artium_learner_tab", appTab); } catch {} }, [appTab]);
   const [selectedConsId, setSelectedConsId] = useState(null);
@@ -16874,6 +16955,13 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
     setAppTab("lesson");
     setFocusSessionReq(entryFocus.sessionId ? { sessionId: entryFocus.sessionId, detail: entryFocus.detail || null, at: entryFocus.at } : null);
   }, [entryFocus?.at]);
+  // Asked from outside (a musician's Lessons tab or Explore row).
+  React.useEffect(() => {
+    if (!tabRequest?.tab) return;
+    setSelectedId(null);
+    if (tabRequest.tab === "lesson") setLearnerRoomView("teachers");
+    setAppTab(tabRequest.tab);
+  }, [tabRequest?.at]); // eslint-disable-line react-hooks/exhaustive-deps
   const [learnerOpenMonths, setLearnerOpenMonths] = useState({});
   const [learnerSessionsByTeacher, setLearnerSessionsByTeacher] = useState({});
 
@@ -17447,6 +17535,27 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
         );
       })()}
 
+      {/* A musician's Lessons tab, the lessons they take (owner, 2026-12-12):
+          the pills back to their teaching, a way to find another teacher,
+          and an empty state until a teacher has accepted them. */}
+      {musicianBar && appTab === "lesson" && !selectedId && (
+        <SidePills
+          items={[
+            { k: "students", label: "My students", dot: studentsDot, onClick: onShowStudents },
+            { k: "teachers", label: "My teachers", on: true },
+          ]}
+          extra={activeLessonTeacher ? <button type="button" className="tm-side-extra" onClick={() => setAppTab("map")} aria-label="Find a teacher" title="Find a teacher"><Search size={18} strokeWidth={2} /></button> : null}
+        />
+      )}
+      {musicianBar && appTab === "lesson" && !selectedId && !activeLessonTeacher && (
+        <div className="tm-side-empty">
+          <p className="tm-side-empty-title">No teachers yet</p>
+          <p className="tm-side-empty-line">{Object.values(teachRequests || {}).some((st) => st === "pending")
+            ? "Your request is with the teacher. Your lessons appear here once they accept."
+            : "Find a conservatory musician to learn from. Your lessons appear here once they accept."}</p>
+          <button type="button" className="tm-side-empty-btn" onClick={() => setAppTab("map")}>Find a teacher</button>
+        </div>
+      )}
       {appTab === "lesson" && (() => {
         if (!activeLessonTeacher) return null;
         if (selectedId === activeLessonTeacher.id) return null;
@@ -17820,7 +17929,10 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
       })()}
       {/* Hidden only while a teacher's profile is open over the Lesson Room —
           that page has its own way back and no tab of its own to light. */}
-      {!(selectedId && appTab === "lesson") && (
+      {!(selectedId && appTab === "lesson") && musicianBar && (
+        <BottomTabs modern={MODERN} light dots={musicianBar.dots} items={musicianBar.items} active="lessons" onTab={musicianBar.onTab} />
+      )}
+      {!(selectedId && appTab === "lesson") && !musicianBar && (
         <BottomTabs
           modern={MODERN}
           dots={{ lesson: !!lessonDot }}

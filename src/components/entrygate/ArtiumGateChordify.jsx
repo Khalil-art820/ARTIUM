@@ -283,7 +283,6 @@ export default function ArtiumGateChordify({
   onLearner, onStudent, onPianist, onComposers, onNews,
   learnerProfile, studentLoggedIn, welcomeName, musicOn, onMusicToggle, memberCount,
   avatarPhotoUrl, avatarName, onAvatar, onPaymentAccount, onLogout, memberChips, bellSlot, avatarNode, featuredMembers, legalSheet, connCount = 0,
-  exploreDots = null,
 }) {
   React.useEffect(() => {
     const id = "cgate-font";
@@ -413,11 +412,7 @@ export default function ArtiumGateChordify({
                   <button type="button" className="cg-row" ref={(el) => { cardRefs.current[i] = el; }}
                     aria-label={card.ariaLabel} aria-disabled={off || undefined} disabled={off}
                     onClick={handlers[card.propKey]}>
-                    <span className="cg-row-tile" style={{ color: ACCENTS[i] }}><Icon />
-                      {/* A musician's lesson they take or concert they book needs
-                          them (owner, 2026-12-11): the same red dot as the bar's. */}
-                      {exploreDots?.[card.propKey] && <span className="cg-row-dot" aria-label="Needs your attention" />}
-                    </span>
+                    <span className="cg-row-tile" style={{ color: ACCENTS[i] }}><Icon /></span>
                     <span className="cg-row-body">
                       <span className="cg-row-title">{TITLES[i]}</span>
                       <span className="cg-row-meta"><span>{card.text}</span></span>
