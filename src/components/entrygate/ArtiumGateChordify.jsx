@@ -428,7 +428,7 @@ export default function ArtiumGateChordify({
         <InstallAppBanner />
 
         {/* Why Artium: the same heading, rows, tiles and type as Explore, not
-            tappable, with a line between each row. */}
+            tappable (no line between the rows since 2026-12-12). */}
         <article className="cg-card cg-list cg-trust-list" aria-label="Why Artium">
           <h2>Why <InlineWord /></h2>
           <ul>
