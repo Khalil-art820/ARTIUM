@@ -6250,6 +6250,7 @@ export default function App() {
               ]} />
               {/* No top bar in the lessons room, as in Messages. */}
               <TeacherLessonRoom teacherId={myProfile.id} roomView={teacherRoomView} setRoomView={setTeacherRoomView} focus={teacherFocus}
+                onGoToPayment={isApprovedTeacher ? goToPaymentAccount : undefined}
                 conversations={conversations} dmActions={dmActions} priced={!!(myProfile.teaching?.open && myProfile.teaching?.price)} />
             </>
           )}
@@ -22495,10 +22496,30 @@ function LessonPayoutLine({ row, style }) {
   );
 }
 
-function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversations, dmActions, priced = false }) {
+function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversations, dmActions, priced = false, onGoToPayment }) {
   // teacherId is only ever passed as myProfile.id (see the one call site),
   // which only exists for a real signed-in profile — always a real uuid here.
   const tid = teacherId;
+  // A paid lesson can only be confirmed once this teacher can receive the
+  // money (owner, 2026-12-12): the same check the student's Pay button and
+  // stripe-checkout make (teachers_taking_payments). Otherwise a confirmed
+  // lesson would sit unpayable until its pay-by deadline cancelled it.
+  // null = still checking. Re-checked on every visit to the room.
+  const [payReady, setPayReady] = useState(null);
+  useEffect(() => {
+    if (!priced || !tid) { setPayReady(null); return; }
+    let live = true;
+    (async () => {
+      try {
+        const { data, error } = await supabase.rpc("teachers_taking_payments", { p_ids: [tid] });
+        if (error) throw error;
+        const ok = (data || []).some((r) => (typeof r === "string" ? r : r?.teachers_taking_payments) === tid);
+        if (live) setPayReady(ok);
+      } catch { if (live) setPayReady(false); }
+    })();
+    return () => { live = false; };
+  }, [tid, priced]);
+  const confirmBlocked = priced && payReady !== true;
 
   const [incoming, setIncoming] = useState([]); // filled by the DB loader below
 
@@ -22807,6 +22828,7 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
   }
 
   function approveCounter(id) {
+    if (confirmBlocked) return;
     setSessions((prev) => prev.map((s) => s.id === id ? { ...s, status: "confirmed" } : s));
     setShowCounter((prev) => ({ ...prev, [id]: false }));
     supabase.from("lesson_sessions").update({ status: "confirmed" }).eq("id", id).then(({ error }) => {
@@ -23351,15 +23373,35 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                         </p>
                       )}
                       <div style={{ display: "flex", gap: 8 }}>
-                        {!sessionTimePassed(sel.date, sel.time) && <button className="lr-b lr-b-pri" onClick={() => approveCounter(sel.id)}
-                          style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 13px", borderRadius: 8, background: OK_C, color: "#fff", fontSize: 12, fontWeight: 600, border: "none", cursor: "pointer" }}>
-                          <Check size={12} /> Accept
-                        </button>}
+                        {!sessionTimePassed(sel.date, sel.time) && (confirmBlocked ? (
+                          <button className="lr-b lr-accept is-locked" disabled aria-disabled="true"
+                            style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 13px", borderRadius: 8, background: "#F2F2F2", border: "1px solid #EBEBEB", color: "#9A9A9A", fontSize: 12, fontWeight: 600, cursor: "not-allowed" }}>
+                            <Lock size={12} /> Accept
+                          </button>
+                        ) : (
+                          <button className="lr-b lr-b-pri" onClick={() => approveCounter(sel.id)}
+                            style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 13px", borderRadius: 8, background: OK_C, color: "#fff", fontSize: 12, fontWeight: 600, border: "none", cursor: "pointer" }}>
+                            <Check size={12} /> Accept
+                          </button>
+                        ))}
                         <button className="lr-b lr-b-sec" onClick={() => setShowCounter((p) => ({ ...p, [sel.id]: true }))}
                           style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 13px", borderRadius: 8, background: "none", border: `1px solid ${C.inkLine}`, color: C.ivoryDim, fontSize: 12, cursor: "pointer" }}>
                           Suggest another time
                         </button>
                       </div>
+                      {confirmBlocked && payReady === false && !sessionTimePassed(sel.date, sel.time) && (
+                        <div className="lr-paynote" style={{ marginTop: 10 }}>
+                          <p style={{ fontSize: 12, color: "#717171", lineHeight: 1.5, margin: "0 0 8px" }}>
+                            Set up your payment account to confirm paid lessons. Your student can only pay once it's verified.
+                          </p>
+                          {onGoToPayment && (
+                            <button type="button" className="lr-b lr-b-sec" onClick={onGoToPayment}
+                              style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 13px", borderRadius: 8, background: "none", border: `1px solid ${C.inkLine}`, color: C.ivoryDim, fontSize: 12, cursor: "pointer" }}>
+                              <CreditCard size={12} /> Set up payment account
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
 

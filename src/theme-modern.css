@@ -1980,3 +1980,6 @@ html.theme-modern .lr-room .lr-detail .lr-b.lr-pay{background:#000000 !important
 html.theme-modern .lr-room .lr-detail .lr-b.lr-pay svg{stroke:#FFFFFF}
 html.theme-modern .lr-room .lr-detail .lr-b.lr-pay.is-locked{background:#F2F2F2 !important;border:1px solid #EBEBEB !important;color:#9A9A9A !important;opacity:1;cursor:not-allowed}
 html.theme-modern .lr-room .lr-detail .lr-b.lr-pay.is-locked svg{stroke:#9A9A9A}
+/* The teacher's locked Accept (no payment account yet, owner 2026-12-12). */
+html.theme-modern .lr-room .lr-b.lr-accept.is-locked{background:#F2F2F2 !important;border:1px solid #EBEBEB !important;color:#9A9A9A !important;opacity:1;cursor:not-allowed}
+html.theme-modern .lr-room .lr-b.lr-accept.is-locked svg{stroke:#9A9A9A}
