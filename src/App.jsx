@@ -12139,7 +12139,8 @@ function useNoShowBellRows(role, userId, enabled) {
 // ---- Red dots on a lesson room's tabs (owner, 2026-12-12) ----
 // Chat / Schedule & Payments / Video Session, on both sides of a lesson room.
 // Things to DO (an unread message, a time to answer, a lesson to pay, a "took
-// place?" to confirm, a no-show report to answer) light their tab until done.
+// place?" to confirm, a no-show report to answer) light their tab until done,
+// even while that tab is open.
 // Things to KNOW (a payment received, a cancellation, a decision, an agenda or
 // a video link that changed) are passed as keys: a key not seen before lights
 // its tab until that tab is opened, remembered per person on this device.
@@ -12220,10 +12221,14 @@ function useRoomTabDots({ role, other, tab, chatTodo, schedTodo, schedKeys, vide
     setSeen((p) => ({ ...p, [tab]: cur }));
     window.dispatchEvent(new Event("artium-room-seen"));
   }, [tab, other, sk, vk]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A tab keeps its dot while it is open as long as something there still
+  // needs doing (owner, 2026-12-12: a name chip lit while the open tab showed
+  // nothing read as a dot from nowhere). Opening a tab clears only what was
+  // just to be seen; reading the chat clears the chat's.
   return {
-    chat: !!chatTodo && tab !== "chat",
-    schedule: tab !== "schedule" && (!!schedTodo || roomFresh(schedKeys, seen.schedule)),
-    video: tab !== "video" && roomFresh(videoKeys, seen.video),
+    chat: !!chatTodo,
+    schedule: !!schedTodo || roomFresh(schedKeys, seen.schedule),
+    video: roomFresh(videoKeys, seen.video),
   };
 }
 // The dot inside a name chip, after the name.
