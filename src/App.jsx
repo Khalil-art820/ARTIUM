@@ -1202,6 +1202,18 @@ function GhostBtn({ children, onClick, icon: Icon, tone = "light", disabled, sty
 // across the teacher/student browsing lists, Messages, both lesson rooms
 // and My Planning so a real-but-sparse account never just sees blank space.
 function EmptyState({ icon: Icon, title, line, action, actionLabel, size = 52 }) {
+  // New design (owner, 2026-12-12): every empty message is the white card
+  // of "No teachers yet": black title, grey line, a black pill if there is
+  // something to do; no teal icon.
+  if (MODERN) {
+    return (
+      <div className="tm-side-empty tm-empty-card">
+        <p className="tm-side-empty-title">{title}</p>
+        {line && <p className="tm-side-empty-line" style={action ? undefined : { marginBottom: 0 }}>{line}</p>}
+        {action && <button type="button" className="tm-side-empty-btn" onClick={action}>{actionLabel}</button>}
+      </div>
+    );
+  }
   return (
     <div style={{ display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center", gap: 10, padding: "40px 16px" }}>
       {Icon && (
@@ -23346,13 +23358,6 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
             <p style={{ fontSize: 12, color: C.ivoryDim, margin: "2px 0 0" }}>{activeLearner.instrument} · {activeLearner.level}</p>
           </div>
         </div>
-        ) : MODERN ? (
-          // The new design's empty card, as "No teachers yet" on My teachers
-          // (owner, 2026-12-12): no teal icon.
-          <div className="tm-side-empty" style={{ margin: "4px 0 16px" }}>
-            <p className="tm-side-empty-title">No students yet</p>
-            <p className="tm-side-empty-line" style={{ marginBottom: 0 }}>Accepted teaching requests will show up here.</p>
-          </div>
         ) : (
           <EmptyState icon={GraduationCap} title="No students yet" line="Accepted teaching requests will show up here." />
         )}

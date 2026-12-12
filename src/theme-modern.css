@@ -1989,3 +1989,6 @@ html.theme-modern .tm-side-tools{margin-left:auto;flex:none;display:inline-flex;
 html.theme-modern .tm-side-tools .tm-side-extra{margin-left:0}
 /* the bell keeps the header's own look (the double tick, no disc), sized to the row */
 html.theme-modern .tm-side-tools .artium-net-puck.tm-notif-btn{position:relative;width:36px;height:36px}
+/* The shared empty message in the new design: the "No teachers yet" card,
+   sitting inside whatever page padding is already there. */
+html.theme-modern .tm-side-empty.tm-empty-card{margin:12px 0 16px}
