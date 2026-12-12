@@ -116,6 +116,7 @@ const SERVER_ERR_MSG = {
   reschedule_too_close: "A paid lesson can't be moved to less than 24 hours away. Please choose a later time.",
   session_confirmed: "You confirmed that this session took place, so it can't be reported as a no-show.",
   already_reported: "You've already reported this lesson.",
+  payment_disputed: "This payment is being reviewed by the bank, so the lesson can't be cancelled until the review is over.",
 };
 // A profile write the database refused for the country rule raises a message
 // containing the code; turn it into the plain sentence.
@@ -11861,6 +11862,7 @@ async function cancelUnpaidLesson(id) {
 // Every error report-no-show can return, as a plain sentence.
 function reportNoShowErrMsg(status, code) {
   const c = String(code || "");
+  if (c === "payment_disputed") return "This payment is being reviewed by the bank, so it can't be reported until the review is over.";
   if (SERVER_ERR_MSG[c]) return SERVER_ERR_MSG[c];
   if (status === 401 || /^Unauthorized/i.test(c)) return "Please sign in again to report this.";
   if (/hasn't started/i.test(c)) return "This lesson hasn't started yet.";
@@ -21372,6 +21374,7 @@ const TRANSFER_REASON = {
   no_session: "Lesson not found",
   no_show_claim: "Learner reported a no-show — investigation open",
   no_show_disputed: "No-show reported after the teacher marked the learner absent — investigation open",
+  early_fraud_warning: "Stripe flagged possible card fraud: check the payment in Stripe, then Refund, Release or Close without payout",
 };
 function paymentChips(r) {
   const { st, ts, promo } = paymentState(r); const out = [];

@@ -1,3 +1,10 @@
+// Cancels a lesson (teacher or learner, JWT). POST { sessionId }.
+// Errors (JSON { error }): Unauthorized (401), Invalid sessionId (400), Forbidden (403),
+// Session not found (404), already_closed (409), 'Payment record not found for this
+// session.' (404), payment_disputed (409, a bank dispute is open on the payment: nothing
+// is refunded or changed), 'This session's payment has already been refunded.' (409),
+// 'No payment intent on record for this session.' (400), teacher_cancel_started (409),
+// server_error (500).
 import Stripe from "https://esm.sh/stripe@14?target=deno";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
@@ -269,11 +276,13 @@ Deno.serve(async (req) => {
       .eq("kind", "lesson")
       // Only the live charge: a stale pending/expired/failed checkout row
       // for the same session must not shadow (or break) the paid one.
-      .in("status", ["paid", "partially_refunded"])
+      .in("status", ["paid", "partially_refunded", "disputed"])
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle();
     if (paymentError || !payment) return json({ error: "Payment record not found for this session." }, 404);
+    // A bank dispute is open on the charge: nothing may move until it closes.
+    if (payment.status === "disputed") return json({ error: "payment_disputed", code: "payment_disputed" }, 409);
     if (payment.status !== "paid") {
       return json({ error: "This session's payment has already been refunded." }, 409);
     }

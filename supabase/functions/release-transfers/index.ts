@@ -24,12 +24,21 @@
 //     'not_applicable'. A 'payment.proposal_stale' hold means a rescheduled session
 //     was never re-confirmed 7 days after its original start: decide, then re-queue
 //     or refund.
-//   * dispute won after the transfer was reversed (audit
-//     payment.dispute_won_needs_review): the transfer stays 'reversed'. To pay the
-//     teacher again, set transfer_status='scheduled', transfer_id=null,
-//     transfer_reversed_cents=0, release_at=now(). A transfer that is FULLY
-//     reversed is ignored by the "already transferred?" lookup below, so a fresh
-//     transfer is created (with a new idempotency key).
+//   * dispute won after the transfer was reversed: stripe-webhook (charge.dispute.closed,
+//     won / warning_closed) re-queues it by itself (audit payment.dispute_won_requeued):
+//     transfer_status='scheduled', transfer_id=null, transfer_reversed_cents=0,
+//     release_at=now(), transfer_attempts=0, last_transfer_error=null. A transfer that is
+//     FULLY reversed is ignored by the "already transferred?" lookup below, so a fresh
+//     transfer is created (with a new idempotency key), after every check here is
+//     redone (lesson, refunds, disputes, country, payout account). Audit
+//     payment.dispute_won_needs_review now only appears if that automatic re-queue
+//     found the payment no longer paid / partially refunded: then decide by hand.
+//   * 'early_fraud_warning' hold (audit payment.early_fraud_warning, from Stripe's
+//     radar.early_fraud_warning.created): never lifted automatically. Admin Release
+//     (held -> scheduled, error cleared), Refund, or Close without payout. A dispute
+//     won puts it back in the queue by itself (error cleared). A warning arriving on a
+//     payment already held as 'country_closed' / 'payout_not_ready' relabels the hold
+//     'early_fraud_warning', so the resume sweeps above no longer lift it.
 //   * last_transfer_error='reversal_failed' is retried automatically (sweep below,
 //     backoff, 8 tries); after that, reverse by hand in the Stripe Dashboard and
 //     clear the column.

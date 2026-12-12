@@ -541,6 +541,64 @@ Deno.serve(async (req) => {
         break;
       }
 
+      case "radar.early_fraud_warning.created": {
+        // Stripe's issuer-reported fraud signal on a charge, usually days before a
+        // dispute. Owner rule: no teacher is paid while a complaint is possible.
+        // Only a payout still waiting ('scheduled', new flow) is frozen; money
+        // already moving or sent is never touched, and nothing is refunded (an
+        // admin decides: Refund, Release or Close without payout). Platform events
+        // only: the connected-account guard above never lets this reach here with
+        // event.account set.
+        const warning = event.data.object as Stripe.Radar.EarlyFraudWarning;
+        let paymentIntentId = typeof warning.payment_intent === "string" ? warning.payment_intent : warning.payment_intent?.id;
+        if (!paymentIntentId) {
+          const chargeId = typeof warning.charge === "string" ? warning.charge : warning.charge?.id;
+          try {
+            const charge = await stripe.charges.retrieve(chargeId);
+            paymentIntentId = typeof charge.payment_intent === "string" ? charge.payment_intent : charge.payment_intent?.id;
+          } catch (err) {
+            // A charge Stripe doesn't know (a Dashboard test event) can never match
+            // a row: acknowledge. Anything else is retried.
+            const e = err as { code?: string; statusCode?: number };
+            if (!(e?.code === "resource_missing" || e?.statusCode === 404)) throw err;
+          }
+        }
+        if (!paymentIntentId) break;
+        const { data: p } = await adminClient
+          .from("payments")
+          .select("id, teacher_account_id, transfer_status, last_transfer_error")
+          .eq("payment_intent_id", paymentIntentId)
+          .maybeSingle();
+        if (!p) break;
+        // Redelivery: already frozen by this warning, nothing more to do or log.
+        if (p.transfer_status === "held" && p.last_transfer_error === "early_fraud_warning") break;
+        let transferStatus: string = p.transfer_status;
+        if (p.teacher_account_id && p.transfer_status === "scheduled") {
+          const { data: held } = await adminClient.from("payments")
+            .update({ transfer_status: "held", last_transfer_error: "early_fraud_warning", updated_at: new Date().toISOString() })
+            .eq("id", p.id).eq("transfer_status", "scheduled")
+            .select("id");
+          if (held?.length) transferStatus = "held";
+        } else if (p.teacher_account_id && p.transfer_status === "held" && ["country_closed", "payout_not_ready"].includes(p.last_transfer_error ?? "")) {
+          // Held for a reason release-transfers resumes by itself: relabel it so
+          // only an admin can lift it. No-show holds keep their reason string
+          // (the no-show settlement depends on it; an admin already reviews them).
+          await adminClient.from("payments")
+            .update({ last_transfer_error: "early_fraud_warning", updated_at: new Date().toISOString() })
+            .eq("id", p.id).eq("transfer_status", "held")
+            .in("last_transfer_error", ["country_closed", "payout_not_ready"]);
+        }
+        await audit("payment.early_fraud_warning", p.id, {
+          warning_id: warning.id,
+          fraud_type: warning.fraud_type,
+          actionable: warning.actionable,
+          transfer_status: transferStatus,
+          was_transfer_status: p.transfer_status,
+          was_last_transfer_error: p.last_transfer_error,
+        });
+        break;
+      }
+
       case "charge.dispute.created": {
         const dispute = event.data.object as Stripe.Dispute;
         const paymentIntentId = typeof dispute.payment_intent === "string" ? dispute.payment_intent : dispute.payment_intent?.id;
@@ -597,8 +655,10 @@ Deno.serve(async (req) => {
                 // Won while the transfer was frozen: back in the queue,
                 // release_at unchanged (a past time pays on the next run).
                 await adminClient.from("payments")
-                  .update({ transfer_status: "scheduled", updated_at: new Date().toISOString() })
-                  .eq("id", row!.id).eq("transfer_status", "held");
+                  .update({ transfer_status: "scheduled", last_transfer_error: null, updated_at: new Date().toISOString() })
+                  .eq("id", row!.id).eq("transfer_status", "held")
+                  // Never clear a reversal_failed marker (the retry sweep reads it).
+                  .or("last_transfer_error.is.null,last_transfer_error.neq.reversal_failed");
               } else if (row!.transfer_status === "none") {
                 // The dispute arrived before the payment was scheduled
                 // (nothing to hold at the time): schedule it now, with the
@@ -606,9 +666,28 @@ Deno.serve(async (req) => {
                 // payment status was restored to paid just above.
                 await scheduleTransfer({ paymentId: row!.id }, paymentIntentId);
               } else if (row!.transfer_status === "reversed") {
-                // The transfer was taken back when the dispute opened. Never
-                // re-transferred automatically: an admin decides.
-                await audit("payment.dispute_won_needs_review", row!.id, { dispute_id: dispute.id, transfer_status: "reversed" });
+                // The transfer was taken back when the dispute opened. Re-queue it
+                // (the ADMIN RUNBOOK steps in release-transfers). release-transfers
+                // re-checks the lesson, Stripe's refunds and disputes, the country
+                // and the payout account before paying, and ignores a fully
+                // reversed transfer, so it creates a fresh one. Only while the
+                // payment is paid / partially refunded again (a refunded one is
+                // never paid). Guarded: a redelivery finds it no longer 'reversed'.
+                const { data: requeued } = await adminClient.from("payments")
+                  .update({
+                    transfer_status: "scheduled",
+                    transfer_id: null,
+                    transfer_reversed_cents: 0,
+                    release_at: new Date().toISOString(),
+                    transfer_attempts: 0,
+                    last_transfer_error: null,
+                    updated_at: new Date().toISOString(),
+                  })
+                  .eq("id", row!.id).eq("transfer_status", "reversed")
+                  .in("status", ["paid", "partially_refunded"])
+                  .select("id");
+                if (requeued?.length) await audit("payment.dispute_won_requeued", row!.id, { dispute_id: dispute.id });
+                else await audit("payment.dispute_won_needs_review", row!.id, { dispute_id: dispute.id, transfer_status: "reversed" });
               }
             }
           } else if (dispute.status === "charge_refunded") {

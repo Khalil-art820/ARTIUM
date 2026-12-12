@@ -1492,6 +1492,8 @@
  "This must be a": "Deve ser um endereço do",
  "This one wasn't right for the site — you're welcome to submit a different recording.": "Esta não era adequada para o site — fique à vontade para enviar outra gravação.",
  "This paid lesson can't be confirmed yet: the teacher's payment account isn't verified.": "Esta aula paga ainda não pode ser confirmada: a conta de pagamentos do professor não está verificada.",
+ "This payment is being reviewed by the bank, so it can't be reported until the review is over.": "Este pagamento está sendo analisado pelo banco, então não pode ser relatado até o fim da análise.",
+ "This payment is being reviewed by the bank, so the lesson can't be cancelled until the review is over.": "Este pagamento está sendo analisado pelo banco, então a aula não pode ser cancelada até o fim da análise.",
  "This proposed time has already passed — suggest a new one or ask": "Este horário proposto já passou — sugira um novo ou peça a",
  "This registration number doesn't look right.": "Este número de registro não parece correto.",
  "This report can't be answered.": "Esta denúncia não pode ser respondida.",
