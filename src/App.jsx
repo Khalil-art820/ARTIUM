@@ -11355,7 +11355,35 @@ const unpaidCancelShown = (s) => s.status === "cancelled" && s.cancelReason === 
 // and the Schedule dot have something to point at. role is mine.
 const otherCancelShown = (s, role) => s.status === "cancelled" && !!s.cancelledBy && s.cancelledBy !== role
   && !!s.cancelledAt && Date.now() < new Date(s.cancelledAt).getTime() + 7 * 24 * 3600 * 1000;
-const cancelShown = (s, role) => unpaidCancelShown(s) || otherCancelShown(s, role);
+// A cancelled lesson's card can be removed by its viewer (owner, 2026-12-12).
+// Cancelled is final and a paid one keeps its record for the money trail, so
+// "remove" hides the card on this device rather than deleting the row; it
+// would leave the schedule on its own after 7 days anyway.
+const HIDDEN_SESSIONS_KEY = "artium_hidden_sessions_v1";
+const hiddenSessionIds = () => readAckIds(HIDDEN_SESSIONS_KEY);
+function hideSession(id) {
+  const next = Array.from(new Set([...hiddenSessionIds(), id])).slice(-500);
+  try { localStorage.setItem(HIDDEN_SESSIONS_KEY, JSON.stringify(next)); } catch { /* private mode */ }
+  // Its bell rows count as read too.
+  const addAck = (key, val) => { try { localStorage.setItem(key, JSON.stringify(Array.from(new Set([...readAckIds(key), val])))); } catch { /* private mode */ } };
+  addAck("artium_ack_learner_unpaid_v1", id);
+  addAck("artium_ack_paynote_v1", `lcancel:${id}`);
+  addAck("artium_ack_paynote_v1", `unpaid:${id}`);
+  window.dispatchEvent(new Event("artium-attention-refresh"));
+}
+const cancelShown = (s, role) => (unpaidCancelShown(s) || otherCancelShown(s, role)) && !hiddenSessionIds().includes(s.id);
+// The X on a cancelled card's top right corner (owner, 2026-12-12). Inside the
+// card's own button, so a span with the button role, like the card's icons.
+function CardRemoveX({ onRemove }) {
+  const go = (e) => { e.preventDefault(); e.stopPropagation(); onRemove(); };
+  return (
+    <span role="button" tabIndex={0} aria-label="Remove" title="Remove" className="lr-card-x"
+      onClick={go} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") go(e); }}
+      style={{ position: "absolute", top: -7, right: -7, width: 20, height: 20, borderRadius: "50%", background: "#FFFFFF", border: "1px solid #DDDDDD", color: "#222222", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", zIndex: 2 }}>
+      <X size={12} strokeWidth={2.4} />
+    </span>
+  );
+}
 // Short status for cards, chips and My Planning tables (null: use the caller's own).
 function payStatusLabel(s, priced, role) {
   if (s.status === "cancelled" && s.cancelReason === "unpaid") return role === "teacher" ? "Cancelled — not paid" : "Cancelled — not paid in time";
@@ -12635,7 +12663,7 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
       setAckPayKeys(keys);
     }
   }, [payRows]);
-  const unreadPay = (payRows || []).filter((r) => !ackPayKeys.includes(r.key));
+  const unreadPay = (payRows || []).filter((r) => !ackPayKeys.includes(r.key) && !(r.kind !== "paid" && hiddenSessionIds().includes(r.sessionId)));
   const [confirmNames, setConfirmNames] = React.useState({});
   React.useEffect(() => {
     if ((!confirmRows.length && !noShowRows.length && !unreadPay.length) || !myProfile?.id) return;
@@ -16970,11 +16998,11 @@ function useLearnerBellFeed({ authUser, teachers, learnerSessionsByTeacher, onGo
       && !sessionTimePassed(s.date, s.time) && new Date(s.paymentDueAt).getTime() > Date.now())
     .map((s) => ({ id: s.id, teacherId: s.teacherId, key: `${s.id}:${s.paymentDueAt}`, due: whenText(new Date(s.paymentDueAt)) }));
   const unpaidGone = allSess
-    .filter((s) => unpaidCancelShown(s) && !ackUnpaidIds.includes(s.id))
+    .filter((s) => unpaidCancelShown(s) && !ackUnpaidIds.includes(s.id) && !hiddenSessionIds().includes(s.id))
     .map((s) => ({ id: s.id, teacherId: s.teacherId, when: sessionWhen(s) }));
   // The teacher cancelled a lesson (2026-12-12); read like unpaidGone.
   const teacherGone = allSess
-    .filter((s) => otherCancelShown(s, "learner") && !ackUnpaidIds.includes(s.id))
+    .filter((s) => otherCancelShown(s, "learner") && !ackUnpaidIds.includes(s.id) && !hiddenSessionIds().includes(s.id))
     .map((s) => ({ id: s.id, teacherId: s.teacherId, when: sessionWhen(s), paid: !!s.paid }));
   const newAgendaRows = agendaRows.filter((r) => new Date(r.updated_at).getTime() > ackAgendaTs);
 
@@ -18789,6 +18817,9 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                   <button key={s.id} className={`lr-card${isSelected ? " is-on" : ""}`} onClick={() => setSelectedSessionId(isSelected ? null : s.id)}
                     ref={isSelected ? (el) => { if (el) try { el.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" }); } catch { /* older Safari */ } } : undefined}
                     style={{ flexShrink: 0, width: 110, height: 110, borderRadius: MODERN ? 12 : 14, border: isSelected ? `2px solid ${C.brass}` : `1px solid ${isConfirmed && !waitPay ? OK_LINE : C.inkLine}`, background: MODERN ? "#FFFFFF" : (isConfirmed && !waitPay ? okA("0.10") : warm("0.06")), display: "flex", flexDirection: "column", alignItems: "flex-start", justifyContent: "space-between", padding: 12, cursor: "pointer", boxShadow: isSelected ? `0 0 0 3px ${C.brassDim}` : "none", transition: "box-shadow 0.15s", position: "relative", opacity: unpaidGone ? 0.75 : 1 }}>
+                    {unpaidGone && (
+                      <CardRemoveX onRemove={() => { hideSession(s.id); if (isSelected) setSelectedSessionId(null); setSessions((prev) => [...prev]); }} />
+                    )}
                     {ownCounter && (
                       <span style={{ position: "absolute", top: 7, right: 4, display: "flex", gap: 0 }}>
                         {cardIcon("Edit your suggested time", Pencil, () => startEditCounter(s))}
@@ -23719,7 +23750,10 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                 return (
                   <button key={s.id} className={`lr-card${isSelected ? " is-on" : ""}`} onClick={() => setSelectedSessionId(isSelected ? null : s.id)}
                     ref={isSelected ? (el) => { if (el) try { el.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" }); } catch { /* older Safari */ } } : undefined}
-                    style={{ flexShrink: 0, width: 110, height: 110, borderRadius: MODERN ? 12 : 14, border: isSelected ? `2px solid ${C.brass}` : `1px solid ${isConfirmed && !waitPay ? OK_LINE : C.inkLine}`, background: MODERN ? "#FFFFFF" : (isConfirmed && !waitPay ? okA("0.10") : warm("0.06")), display: "flex", flexDirection: "column", alignItems: "flex-start", justifyContent: "space-between", padding: 12, cursor: "pointer", boxShadow: isSelected ? `0 0 0 3px ${C.brassDim}` : "none", transition: "box-shadow 0.15s", opacity: unpaidGone ? 0.75 : 1 }}>
+                    style={{ flexShrink: 0, width: 110, height: 110, borderRadius: MODERN ? 12 : 14, border: isSelected ? `2px solid ${C.brass}` : `1px solid ${isConfirmed && !waitPay ? OK_LINE : C.inkLine}`, background: MODERN ? "#FFFFFF" : (isConfirmed && !waitPay ? okA("0.10") : warm("0.06")), display: "flex", flexDirection: "column", alignItems: "flex-start", justifyContent: "space-between", padding: 12, cursor: "pointer", boxShadow: isSelected ? `0 0 0 3px ${C.brassDim}` : "none", transition: "box-shadow 0.15s", opacity: unpaidGone ? 0.75 : 1, position: "relative" }}>
+                    {unpaidGone && (
+                      <CardRemoveX onRemove={() => { hideSession(s.id); if (isSelected) setSelectedSessionId(null); setSessionsByLearner((prev) => ({ ...prev })); }} />
+                    )}
                     <div style={{ display: "flex", justifyContent: "space-between", width: "100%", alignItems: "center" }}>
                       <span className="lr-st" data-k={unpaidGone ? "gone" : isConfirmed && !waitPay ? "ok" : "wait"} style={{ fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", lineHeight: 1.15, color: unpaidGone ? RED_C : isConfirmed && !waitPay ? OK_C : AMBER_D }}>
                         {unpaidGone ? "Cancelled" : waitPay ? "Waiting for payment" : isConfirmed ? (s.paid ? "Booked" : "Confirmed") : s.status === "student_counter" ? "Counter" : s.status === "no_show" ? "No-show" : "Pending"}
