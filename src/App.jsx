@@ -2752,6 +2752,8 @@ export default function App() {
   const setConcertsSide = (v) => { try { sessionStorage.setItem("artium_concerts_side", v); } catch { /* private mode */ } setConcertsSideState(v); };
   const [learnerTabReq, setLearnerTabReq] = useState(null);
   const [hirerTabReq, setHirerTabReq] = useState(null);
+  // A booking to open in the hirer app, asked from the hirer's home bell.
+  const [hirerInquiryReq, setHirerInquiryReq] = useState(null);
   // A gate-bell tap carries its destination across the screen switch.
   const [learnerEntryFocus, setLearnerEntryFocus] = useState(null);
   // A promo-verdict bell tap opens PromoteMe directly on the right
@@ -5726,7 +5728,12 @@ export default function App() {
           photoUrl={(myProfile || learnerProfile).photoUrl || accountPhotoUrl}
           online
         />
-      ) : null} bellSlot={learnerProfile && !myProfile ? (
+      ) : null} bellSlot={!myProfile && !learnerProfile && authUser?.user_metadata?.role === "concert_hirer" ? (
+        // The hirer's home page bell (owner, 2026-12-12): their bookings, the
+        // same bell as on the hirer app's pages; a row opens that booking.
+        <HirerNotificationBell inquiries={hirerHome.inquiries} attention={hirerHome.attention} loaded={hirerHome.loaded} students={students}
+          onOpen={(id) => { setHirerStartTab("bookings"); setHirerInquiryReq({ id, at: Date.now() }); setScreen("hirerApp"); }} />
+      ) : learnerProfile && !myProfile ? (
         <LearnerNotificationBell
           authUser={authUser}
           teachers={students.filter((st) => st.teaching && st.teaching.open)}
@@ -5908,6 +5915,7 @@ export default function App() {
           // The musician's bell on My bookings (no top bar there), as on the
           // Lessons tab's pills row (owner, 2026-12-12).
           bell={lessonsBell}
+          inquiryRequest={hirerInquiryReq}
           students={myProfile ? students.filter((s) => s.id !== myProfile.id) : students}
           onHome={goHome}
           onLogout={handleLogout}
@@ -8218,7 +8226,7 @@ function HirerNotificationBell({ inquiries, attention, loaded, students, onOpen 
   );
 }
 
-function HirerApp({ authUser, students, onHome, initialTab, nameOverride, tabRequest, musicianBar, onShowRequests, requestsDot, bell = null }) {
+function HirerApp({ authUser, students, onHome, initialTab, nameOverride, tabRequest, musicianBar, onShowRequests, requestsDot, bell = null, inquiryRequest = null }) {
   const meta = authUser?.user_metadata || {};
   const hirerName = nameOverride || meta.hirer_name || "";
   const hirerEmail = authUser?.email || "";
@@ -8234,6 +8242,12 @@ function HirerApp({ authUser, students, onHome, initialTab, nameOverride, tabReq
     setActiveInquiryId(null); setComposing(false); setSelectedPianistId(null);
     setTab(tabRequest.tab === "pianists" ? "pianists" : "bookings");
   }, [tabRequest?.at]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Asked from the hirer's home bell: open that booking.
+  useEffect(() => {
+    if (!inquiryRequest?.id) return;
+    setComposing(false); setSelectedPianistId(null); setTab("bookings");
+    setActiveInquiryId(inquiryRequest.id);
+  }, [inquiryRequest?.at]); // eslint-disable-line react-hooks/exhaustive-deps
   // Bookings, polled, and whether one is waiting on the hirer (the Bookings
   // dot): shared with the Home bar, see useHirerAttention.
   const { inquiries, refresh: refreshInquiries, needsAttention, attention, loaded } = useHirerAttention(true, myId);
