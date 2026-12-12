@@ -12006,6 +12006,42 @@ function useNoShowBellRows(role, userId, enabled) {
   return rows;
 }
 
+// ---- Red dots on a lesson room's tabs (owner, 2026-12-12) ----
+// Chat / Schedule & Payments / Video Session, on both sides of a lesson room.
+// Things to DO (an unread message, a time to answer, a lesson to pay, a "took
+// place?" to confirm, a no-show report to answer) light their tab until done.
+// Things to KNOW (a payment received, a cancellation, a decision, an agenda or
+// a video link that changed) are passed as keys: a key not seen before lights
+// its tab until that tab is opened, remembered per person on this device.
+const roomStrHash = (t) => { let h = 5381; const x = String(t || ""); for (let i = 0; i < x.length; i++) h = ((h * 33) ^ x.charCodeAt(i)) >>> 0; return h.toString(36); };
+// A session still worth a "new" dot: up to 7 days after its start.
+const roomRecent = (s) => Date.now() < parisWallToMs(s.date, s.time || "00:00") + 7 * DAY_MS;
+function useRoomTabDots({ role, other, tab, chatTodo, schedTodo, schedKeys, videoKeys }) {
+  const storeKey = (t) => `artium_room_seen_v1:${role}:${other}:${t}`;
+  const readSeen = (t) => { if (!other) return []; try { const v = JSON.parse(localStorage.getItem(storeKey(t)) || "[]"); return Array.isArray(v) ? v : []; } catch { return []; } };
+  const [seen, setSeen] = useState(() => ({ schedule: readSeen("schedule"), video: readSeen("video") }));
+  useEffect(() => { setSeen({ schedule: readSeen("schedule"), video: readSeen("video") }); }, [role, other]); // eslint-disable-line react-hooks/exhaustive-deps
+  const sk = JSON.stringify(schedKeys || []), vk = JSON.stringify(videoKeys || []);
+  // Opening a tab is seeing what is new in it.
+  useEffect(() => {
+    if (!other || (tab !== "schedule" && tab !== "video")) return;
+    const cur = JSON.parse(tab === "schedule" ? sk : vk);
+    if (JSON.stringify(cur) === JSON.stringify(seen[tab])) return;
+    try { localStorage.setItem(storeKey(tab), JSON.stringify(cur)); } catch { /* private mode */ }
+    setSeen((p) => ({ ...p, [tab]: cur }));
+  }, [tab, other, sk, vk]); // eslint-disable-line react-hooks/exhaustive-deps
+  const fresh = (keys, seenList) => (keys || []).some((k) => !seenList.includes(k));
+  return {
+    chat: !!chatTodo && tab !== "chat",
+    schedule: tab !== "schedule" && (!!schedTodo || fresh(schedKeys, seen.schedule)),
+    video: tab !== "video" && fresh(videoKeys, seen.video),
+  };
+}
+const RoomTabDot = () => (
+  <span className="lr-tab-dot" aria-label="Needs your attention"
+    style={{ position: "absolute", top: -3, right: -6, width: 8, height: 8, borderRadius: "50%", background: "#FF3B30", boxShadow: "0 0 0 2px #FFFFFF" }} />
+);
+
 // ---- "The session took place" ----
 // Either side of a paid, confirmed lesson can confirm it happened, from its
 // start until 48 hours later (Paris wall time). Confirming closes that party's
@@ -18200,6 +18236,26 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
     { id: "schedule", label: "Schedule & Payments", Icon: Calendar },
     { id: "video", label: "Video Session", Icon: Video },
   ];
+  // Red dots on the tabs (see useRoomTabDots): what waits on the learner here.
+  const roomNoShow = useNoShowBellRows("learner", authUser?.id, !!authUser?.id && !!teacher?.id);
+  const learnerPriced = !!(teacher?.teaching?.open && teacher?.teaching?.price);
+  const tabDots = useRoomTabDots({
+    role: "learner", other: teacher?.id, tab,
+    chatTodo: (messages || []).some((m) => m.from === "them" && !m.readAt),
+    schedTodo: sessions.some((x) => x.status === "teacher_proposed" && !sessionTimePassed(x.date, x.time))
+      || (teacherPayReady === true && sessions.some((x) => awaitingPayment(x, learnerPriced) && !(x.paymentDueAt && new Date(x.paymentDueAt).getTime() <= Date.now()) && !tooLateToPay(x.date, x.time)))
+      || sessions.some((x) => confirmWindowOpen(x) && confBySession[x.id]?.teacher_confirmed_at && !confBySession[x.id]?.learner_confirmed_at)
+      || roomNoShow.some((r) => r.otherId === teacher?.id && r.type === "contested"),
+    schedKeys: [
+      ...sessions.filter((x) => x.status === "cancelled" && roomRecent(x)).map((x) => `cancel:${x.id}`),
+      ...Object.entries(learnerAgenda || {}).filter(([sid, txt]) => {
+        const x = sessions.find((y) => String(y.id) === String(sid));
+        return !!txt && !!x && roomRecent(x);
+      }).map(([sid, txt]) => `agenda:${sid}:${roomStrHash(typeof txt === "string" ? txt : JSON.stringify(txt))}`),
+      ...roomNoShow.filter((r) => r.otherId === teacher?.id && r.type !== "contested").map((r) => r.key),
+    ],
+    videoKeys: [zoomLink && `zoom:${zoomLink}`, meetLink && `meet:${meetLink}`].filter(Boolean),
+  });
 
   // Start checkout for one session. No optimistic write: lesson_sessions.paid
   // is set only by stripe-webhook once Stripe confirms the charge. Remember
@@ -18388,9 +18444,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
             style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: 3, padding: "10px 4px", fontSize: 11, fontWeight: tab === id ? 700 : 400, color: tab === id ? (MODERN ? C.brass : C.ivory) : C.ivoryDim, background: "none", border: "none", cursor: "pointer", borderBottom: tab === id ? `2px solid ${C.brass}` : "2px solid transparent" }}>
             <div style={{ position: "relative", display: "inline-flex" }}>
               <Icon size={15} />
-              {id === "chat" && unreadCount > 0 && (
-                <span className="lr-unread" style={{ position: "absolute", top: -6, right: -6, minWidth: 14, height: 14, borderRadius: 7, background: C.brass, color: C.brassText, fontSize: 9, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center", padding: "0 3px" }}>{unreadCount}</span>
-              )}
+              {tabDots[id] && <RoomTabDot />}
             </div>
             {label}
           </button>
@@ -22772,6 +22826,22 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
     }
   }
   const msgs = activeLearner ? ((conversations || {})[activeLearner.id] || []) : [];
+  // Red dots on the tabs (see useRoomTabDots): what waits on the teacher with
+  // the open learner.
+  const roomNoShow = useNoShowBellRows("teacher", tid, !!tid);
+  const tabDots = useRoomTabDots({
+    role: "teacher", other: activeLearner?.id, tab: roomView === "students" ? tab : roomView,
+    chatTodo: msgs.some((m) => m.from === "them" && !m.readAt),
+    schedTodo: sessions.some((x) => x.status === "student_proposed" && !sessionTimePassed(x.date, x.time))
+      || sessions.some((x) => confirmWindowOpen(x) && confBySession[x.id]?.learner_confirmed_at && !confBySession[x.id]?.teacher_confirmed_at)
+      || roomNoShow.some((r) => r.otherId === activeLearner?.id && r.type === "reply"),
+    schedKeys: [
+      ...sessions.filter((x) => x.status === "confirmed" && x.paid && roomRecent(x)).map((x) => `paid:${x.id}`),
+      ...sessions.filter((x) => x.status === "cancelled" && roomRecent(x)).map((x) => `cancel:${x.id}`),
+      ...roomNoShow.filter((r) => r.otherId === activeLearner?.id && r.type !== "reply").map((r) => r.key),
+    ],
+    videoKeys: [],
+  });
   const teacherThemCount = msgs.filter(m => m.from === "them").length;
   const teacherUnread = activeLearner ? Math.max(0, teacherThemCount - (lastSeenByLearner[activeLearner.id] || 0)) : 0;
   React.useEffect(() => {
@@ -22930,9 +23000,7 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
             style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: 3, padding: "10px 4px", fontSize: 11, fontWeight: on ? 700 : 400, color: on ? (MODERN ? C.brass : C.ivory) : C.ivoryDim, background: "none", border: "none", cursor: "pointer", borderBottom: on ? `2px solid ${C.brass}` : "2px solid transparent" }}>
             <div style={{ position: "relative", display: "inline-flex" }}>
               <Icon size={15} />
-              {id === "chat" && teacherUnread > 0 && (
-                <span className="lr-unread" style={{ position: "absolute", top: -6, right: -6, minWidth: 14, height: 14, borderRadius: 7, background: C.brass, color: C.brassText, fontSize: 9, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center", padding: "0 3px" }}>{teacherUnread}</span>
-              )}
+              {tabDots[id] && <RoomTabDot />}
             </div>
             {label}
           </button>
