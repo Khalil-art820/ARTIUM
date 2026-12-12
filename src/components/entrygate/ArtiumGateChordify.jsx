@@ -430,10 +430,10 @@ export default function ArtiumGateChordify({
 
         {/* Why Artium: the same heading, rows, tiles and type as Explore, not
             tappable (no line between the rows since 2026-12-12). */}
-        {/* "Built on trust" (owner, 2026-12-12: the heading without the brand
+        {/* "What we stand for" (owner, 2026-12-12: the heading without the brand
             name; the rows are what a member can count on). */}
-        <article className="cg-card cg-list cg-trust-list" aria-label="Built on trust">
-          <h2>Built on trust</h2>
+        <article className="cg-card cg-list cg-trust-list" aria-label="What we stand for">
+          <h2>What we stand for</h2>
           <ul>
             {[
               { title: "Trusted Community", text: "Verified conservatory students",
