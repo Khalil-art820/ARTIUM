@@ -6214,6 +6214,8 @@ export default function App() {
                 setActiveId={setActiveChatId} actions={dmActions} myId={authUser?.id}
                 trusted={appConn.ready ? Object.entries(appConn.byOther).filter(([, c]) => c.state === "connected").map(([id]) => id) : []}
                 onOpenProfile={(id) => openStudent(id, "chat")}
+                // The musician's bell in the head's right slot (owner, 2026-12-12).
+                topRight={lessonsBell}
               />
             </>
           )}
