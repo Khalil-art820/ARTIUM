@@ -5961,7 +5961,7 @@ export default function App() {
           // noBrand: no menu (hamburger) and no wordmark on the left — the
           // payment account page keeps only its back arrow there (owner,
           // 2026-12-07); the profile, radio and bell on the right stay.
-          const netHeaderWith = (onBackFn, { noBrand = false } = {}) => (
+          const netHeaderWith = (onBackFn, { noBrand = false, noBell = false } = {}) => (
             <header className="artium-net-bar">
               {onBackFn && (
                 <button className={`artium-net-puck${MODERN ? " tm-back-plain" : ""}`} onClick={onBackFn} aria-label="Back">
@@ -5998,7 +5998,7 @@ export default function App() {
                   )}
                   </>)}
                 </button>
-                {myProfile && (
+                {myProfile && !noBell && (
                   <NotificationBell
                     myProfile={myProfile}
                     puck
@@ -6284,7 +6284,9 @@ export default function App() {
           )}
           {appTab === "concerts" && !selectedStudentId && myProfile && isPianistUser && (
             <>
-              {netHeaderWith(null)}
+              {/* The bell sits in the pills row here, as on My bookings (owner,
+                  2026-12-12), so the top bar leaves it out: one bell a page. */}
+              {netHeaderWith(null, { noBell: !activeConcertInquiryId })}
               {activeConcertInquiryId ? (
                 <ConcertConversation
                   inquiryId={activeConcertInquiryId} role="pianist" myId={myProfile.id} myName={myProfile.name}
@@ -6297,7 +6299,7 @@ export default function App() {
                   <SidePills items={[
                     { k: "requests", label: "Requests to me", on: true },
                     { k: "bookings", label: "My bookings", dot: musicianHire.needsAttention, onClick: () => openMyBookings() },
-                  ]} />
+                  ]} extra={<span className="tm-side-tools">{lessonsBell}</span>} />
                   <div className="px-6 pb-2 cc-page-head">
                     <h2 className="cc-h" style={{ fontFamily: FONT_DISPLAY, fontSize: 24, fontWeight: 600, color: C.ivory, margin: 0 }}>Concerts</h2>
                     <p className="cc-mute" style={{ fontSize: 13, color: C.ivoryDim, marginTop: 4 }}>Hirers who have reached out about a booking.</p>
