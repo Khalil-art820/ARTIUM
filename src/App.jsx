@@ -12222,21 +12222,6 @@ function roomReadSeen(role, other, t) {
   try { const v = JSON.parse(localStorage.getItem(roomSeenKey(role, other, t)) || "[]"); return Array.isArray(v) ? v : []; } catch { return []; }
 }
 const roomFresh = (keys, seenList) => (keys || []).some((k) => !seenList.includes(k));
-// A name chip's dot: anything in that person's room that would light a tab.
-function roomPersonDot(role, other, att) {
-  return !!(att.chatTodo || att.schedTodo
-    || roomFresh(att.schedKeys, roomReadSeen(role, other, "schedule"))
-    || roomFresh(att.videoKeys, roomReadSeen(role, other, "video")));
-}
-// Re-render name chips when a room marks a tab seen.
-function useRoomSeenTick() {
-  const [, setN] = useState(0);
-  useEffect(() => {
-    const bump = () => setN((n) => n + 1);
-    window.addEventListener("artium-room-seen", bump);
-    return () => window.removeEventListener("artium-room-seen", bump);
-  }, []);
-}
 function useRoomTabDots({ role, other, tab, chatTodo, schedTodo, schedKeys, videoKeys }) {
   const storeKey = (t) => roomSeenKey(role, other, t);
   const readSeen = (t) => roomReadSeen(role, other, t);
@@ -12250,7 +12235,6 @@ function useRoomTabDots({ role, other, tab, chatTodo, schedTodo, schedKeys, vide
     if (JSON.stringify(cur) === JSON.stringify(seen[tab])) return;
     try { localStorage.setItem(storeKey(tab), JSON.stringify(cur)); } catch { /* private mode */ }
     setSeen((p) => ({ ...p, [tab]: cur }));
-    window.dispatchEvent(new Event("artium-room-seen"));
   }, [tab, other, sk, vk]); // eslint-disable-line react-hooks/exhaustive-deps
   // A tab keeps its dot while it is open as long as something there still
   // needs doing (owner, 2026-12-12: a name chip lit while the open tab showed
@@ -12262,11 +12246,6 @@ function useRoomTabDots({ role, other, tab, chatTodo, schedTodo, schedKeys, vide
     video: roomFresh(videoKeys, seen.video),
   };
 }
-// The dot inside a name chip, after the name.
-const RoomChipDot = () => (
-  <span className="lr-pill-dot" aria-label="Needs your attention"
-    style={{ display: "inline-block", width: 7, height: 7, borderRadius: "50%", background: "#FF3B30", marginLeft: 6, verticalAlign: "middle", position: "relative", top: -1 }} />
-);
 const RoomTabDot = () => (
   <span className="lr-tab-dot" aria-label="Needs your attention"
     style={{ position: "absolute", top: -3, right: -6, width: 8, height: 8, borderRadius: "50%", background: "#FF3B30", boxShadow: "0 0 0 2px #FFFFFF" }} />
@@ -23073,12 +23052,8 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
     role: "teacher", other: activeLearner?.id, tab: roomView === "students" ? tab : roomView,
     ...roomAttention({ role: "teacher", other: activeLearner?.id, sessions, msgs, conf: confBySession, noShowRows: roomNoShow }),
   });
-  useRoomSeenTick();
-  // A name chip's dot, for any of this teacher's students.
-  const learnerChipDot = (l) => roomPersonDot("teacher", l.id, roomAttention({
-    role: "teacher", other: l.id, sessions: sessionsByLearner[l.id] || [], msgs: (conversations || {})[l.id] || [],
-    conf: confBySession, noShowRows: roomNoShow,
-  }));
+  // No dot on the student name chips (owner, 2026-12-12: not needed); the
+  // room's tabs show where something waits.
   const teacherThemCount = msgs.filter(m => m.from === "them").length;
   const teacherUnread = activeLearner ? Math.max(0, teacherThemCount - (lastSeenByLearner[activeLearner.id] || 0)) : 0;
   React.useEffect(() => {
@@ -23323,7 +23298,6 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                     <button className={`lr-pill${activeLearner?.id === l.id ? " is-on" : ""}`} onClick={() => { setActiveLearner(l); setSelectedSessionId(null); setTab("chat"); }}
                       style={{ padding: "6px 14px", borderRadius: 20, fontSize: 13, fontWeight: activeLearner?.id === l.id ? 700 : 500, border: activeLearner?.id === l.id ? `2px solid ${C.brass}` : "none", background: SURF, color: activeLearner?.id === l.id ? C.ivory : C.ivoryDim, cursor: "pointer", boxShadow: MODERN ? HAIR_RING : "0 2px 8px rgba(0,0,0,0.10), 0 0 0 1px rgba(0,0,0,0.06)" }}>
                       {l.name.split(" ")[0]}
-                      {learnerChipDot(l) && <RoomChipDot />}
                     </button>
                     <button className="lr-pillx" onClick={(e) => { e.stopPropagation(); setConfirmRemoveId(l.id); }}
                       style={{ position: "absolute", top: -7, right: -7, width: 18, height: 18, borderRadius: "50%", background: C.inkSoft, color: C.ivoryDim, border: `1.5px solid ${C.inkLine}`, fontSize: 11, fontWeight: 700, lineHeight: 1, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", padding: 0 }}
