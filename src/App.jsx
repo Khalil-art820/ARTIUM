@@ -2533,12 +2533,13 @@ function useMusicianLearnerAttention(myId, students) {
     async function load() {
       try {
         const [{ data: sess }, { data: reqs }] = await Promise.all([
-          supabase.from("lesson_sessions").select("teacher_id, session_date, session_time, status, paid").eq("learner_id", myId),
+          supabase.from("lesson_sessions").select("teacher_id, session_date, session_time, status, paid, payment_due_at").eq("learner_id", myId),
           supabase.from("teach_requests").select("teacher_id").eq("learner_id", myId).eq("status", "accepted"),
         ]);
         const charges = (tid) => { const t = students.find((x) => x.id === tid); return !!(t?.teaching?.open && t?.teaching?.price); };
+        const dueGone = (r) => !!r.payment_due_at && new Date(r.payment_due_at).getTime() <= Date.now();
         const action = (sess || []).some((r) => !sessionTimePassed(r.session_date, r.session_time) && (
-          r.status === "teacher_proposed" || (r.status === "confirmed" && !r.paid && charges(r.teacher_id))));
+          r.status === "teacher_proposed" || (r.status === "confirmed" && !r.paid && charges(r.teacher_id) && !dueGone(r))));
         let unread = false;
         const teacherIds = (reqs || []).map((r) => r.teacher_id).filter(Boolean);
         if (!action && teacherIds.length) {
@@ -12185,7 +12186,11 @@ function roomAttention({ role, other, sessions = [], msgs = [], priced = false, 
   return {
     chatTodo,
     schedTodo: sessions.some((x) => x.status === "teacher_proposed" && !sessionTimePassed(x.date, x.time))
-      || (payReady === true && sessions.some((x) => awaitingPayment(x, priced) && !(x.paymentDueAt && new Date(x.paymentDueAt).getTime() <= Date.now()) && !tooLateToPay(x.date, x.time)))
+      // A lesson waiting for payment, until paid or its pay-by time passes,
+      // even while the Pay button is locked (the teacher's payment account
+      // isn't verified yet): the same rule as the Lessons tab and the My
+      // teachers pill, so a dot there always has its tab here (owner, 2026-12-12).
+      || sessions.some((x) => awaitingPayment(x, priced) && !(x.paymentDueAt && new Date(x.paymentDueAt).getTime() <= Date.now()) && !tooLateToPay(x.date, x.time))
       || sessions.some((x) => confirmWindowOpen(x) && conf[x.id]?.teacher_confirmed_at && !conf[x.id]?.learner_confirmed_at)
       || mine.some((r) => r.type === "contested"),
     schedKeys: [
