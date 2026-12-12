@@ -23346,6 +23346,13 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
             <p style={{ fontSize: 12, color: C.ivoryDim, margin: "2px 0 0" }}>{activeLearner.instrument} · {activeLearner.level}</p>
           </div>
         </div>
+        ) : MODERN ? (
+          // The new design's empty card, as "No teachers yet" on My teachers
+          // (owner, 2026-12-12): no teal icon.
+          <div className="tm-side-empty" style={{ margin: "4px 0 16px" }}>
+            <p className="tm-side-empty-title">No students yet</p>
+            <p className="tm-side-empty-line" style={{ marginBottom: 0 }}>Accepted teaching requests will show up here.</p>
+          </div>
         ) : (
           <EmptyState icon={GraduationCap} title="No students yet" line="Accepted teaching requests will show up here." />
         )}
