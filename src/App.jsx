@@ -11350,6 +11350,12 @@ const awaitingPayment = (s, priced) => !!priced && s.status === "confirmed" && !
 // An auto-cancelled unpaid lesson stays visible for 7 days after its start.
 const unpaidCancelShown = (s) => s.status === "cancelled" && s.cancelReason === "unpaid"
   && Date.now() < parisWallToMs(s.date, s.time || "00:00") + 7 * 24 * 3600 * 1000;
+// A lesson the OTHER side cancelled (owner, 2026-12-12: it used to vanish
+// quietly) stays on the cards for 7 days after the cancellation, so the bell
+// and the Schedule dot have something to point at. role is mine.
+const otherCancelShown = (s, role) => s.status === "cancelled" && !!s.cancelledBy && s.cancelledBy !== role
+  && !!s.cancelledAt && Date.now() < new Date(s.cancelledAt).getTime() + 7 * 24 * 3600 * 1000;
+const cancelShown = (s, role) => unpaidCancelShown(s) || otherCancelShown(s, role);
 // Short status for cards, chips and My Planning tables (null: use the caller's own).
 function payStatusLabel(s, priced, role) {
   if (s.status === "cancelled" && s.cancelReason === "unpaid") return role === "teacher" ? "Cancelled — not paid" : "Cancelled — not paid in time";
@@ -11375,6 +11381,9 @@ function dbRowToSession(row) {
     // Set when the learner counter-proposes: the time it replaced, so the
     // teacher sees what changed rather than a silently different card.
     changedFrom: row.details?.changed_from || null,
+    // Set by cancel-session (2026-12-12): "teacher" | "learner", and when.
+    cancelledBy: row.details?.cancelled_by || null,
+    cancelledAt: row.details?.cancelled_at || null,
   };
 }
 async function fetchLessonSessions(teacherId, learnerId) {
@@ -12205,7 +12214,7 @@ function roomAttention({ role, other, sessions = [], msgs = [], priced = false, 
         || mine.some((r) => r.type === "reply"),
       schedKeys: [
         ...sessions.filter((x) => x.status === "confirmed" && x.paid && roomRecent(x)).map((x) => `paid:${x.id}`),
-        ...sessions.filter((x) => unpaidCancelShown(x)).map((x) => `cancel:${x.id}`),
+        ...sessions.filter((x) => cancelShown(x, "teacher")).map((x) => `cancel:${x.id}`),
         ...mine.filter((r) => r.type !== "reply").map((r) => r.key),
       ],
       videoKeys: [],
@@ -12222,7 +12231,7 @@ function roomAttention({ role, other, sessions = [], msgs = [], priced = false, 
       || sessions.some((x) => confirmWindowOpen(x) && conf[x.id]?.teacher_confirmed_at && !conf[x.id]?.learner_confirmed_at)
       || mine.some((r) => r.type === "contested"),
     schedKeys: [
-      ...sessions.filter((x) => unpaidCancelShown(x)).map((x) => `cancel:${x.id}`),
+      ...sessions.filter((x) => cancelShown(x, "learner")).map((x) => `cancel:${x.id}`),
       ...Object.entries(agenda || {}).filter(([sid, txt]) => {
         const x = sessions.find((y) => String(y.id) === String(sid));
         return !!txt && !!x && roomRecent(x);
@@ -12363,15 +12372,21 @@ function useTeacherPayNotes(userId, enabled) {
     async function load() {
       try {
         const { data, error } = await supabase.from("lesson_sessions")
-          .select("id, learner_id, session_date, session_time, status, paid, cancel_reason")
-          .eq("teacher_id", userId).or("paid.eq.true,cancel_reason.eq.unpaid").limit(300);
+          .select("id, learner_id, session_date, session_time, status, paid, cancel_reason, details")
+          .eq("teacher_id", userId).or("paid.eq.true,cancel_reason.eq.unpaid,status.eq.cancelled").limit(300);
         if (error || !Array.isArray(data)) return;
         const out = [];
         data.forEach((r) => {
           const s = { date: r.session_date, time: r.session_time };
+          const base = { sessionId: r.id, learnerId: r.learner_id, date: s.date, time: s.time };
+          // The learner cancelled (2026-12-12): shown for 7 days after the cancellation.
+          const by = r.details?.cancelled_by, at = r.details?.cancelled_at;
+          if (r.status === "cancelled" && by === "learner" && at && Date.now() < new Date(at).getTime() + 7 * 24 * 3600 * 1000) {
+            out.push({ ...base, kind: "learner_cancelled", key: `lcancel:${r.id}` });
+            return;
+          }
           const recent = Date.now() < parisWallToMs(s.date, s.time || "00:00") + 7 * 24 * 3600 * 1000;
           if (!recent) return;
-          const base = { sessionId: r.id, learnerId: r.learner_id, date: s.date, time: s.time };
           if (r.status === "cancelled" && r.cancel_reason === "unpaid") out.push({ ...base, kind: "unpaid", key: `unpaid:${r.id}` });
           else if (r.status === "confirmed" && r.paid) out.push({ ...base, kind: "paid", key: `paid:${r.id}` });
         });
@@ -13285,7 +13300,9 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
                 const when = sessionWhen(r);
                 const text = r.kind === "paid"
                   ? (first ? `${first} paid — ${when} is booked.` : `Your learner paid — ${when} is booked.`)
-                  : (first ? `${first} didn't pay, so ${when} was cancelled. Your slot is free.` : `Your learner didn't pay, so ${when} was cancelled. Your slot is free.`);
+                  : r.kind === "learner_cancelled"
+                    ? (first ? `${first} cancelled the lesson on ${when}.` : `Your learner cancelled the lesson on ${when}.`)
+                    : (first ? `${first} didn't pay, so ${when} was cancelled. Your slot is free.` : `Your learner didn't pay, so ${when} was cancelled. Your slot is free.`);
                 return (
                   <button key={`pay-${r.key}`}
                     className="tm-nrow is-unread"
@@ -16955,19 +16972,23 @@ function useLearnerBellFeed({ authUser, teachers, learnerSessionsByTeacher, onGo
   const unpaidGone = allSess
     .filter((s) => unpaidCancelShown(s) && !ackUnpaidIds.includes(s.id))
     .map((s) => ({ id: s.id, teacherId: s.teacherId, when: sessionWhen(s) }));
+  // The teacher cancelled a lesson (2026-12-12); read like unpaidGone.
+  const teacherGone = allSess
+    .filter((s) => otherCancelShown(s, "learner") && !ackUnpaidIds.includes(s.id))
+    .map((s) => ({ id: s.id, teacherId: s.teacherId, when: sessionWhen(s), paid: !!s.paid }));
   const newAgendaRows = agendaRows.filter((r) => new Date(r.updated_at).getTime() > ackAgendaTs);
 
   const newPropCount = proposals.filter((p) => !ackPropIds.includes(p.id)).length;
   const newConfirmCount = confirmRows.filter((r) => !ackConfirmKeys.includes(confirmKeyOf(r))).length;
   const newNoShowCount = noShowRows.filter((r) => !ackNoShowKeys.includes(r.key)).length;
   const newPayCount = payDue.filter((p) => !ackPayKeys.includes(p.key)).length;
-  const totalCount = newPropCount + newAgendaRows.length + newConfirmCount + newNoShowCount + newPayCount + unpaidGone.length;
+  const totalCount = newPropCount + newAgendaRows.length + newConfirmCount + newNoShowCount + newPayCount + unpaidGone.length + teacherGone.length;
 
   function acknowledgeAll() {
     const pk = payDue.map((p) => p.key);
     try { localStorage.setItem("artium_ack_learner_pay_v1", JSON.stringify(pk)); } catch { /* private mode */ }
     setAckPayKeys(pk);
-    const uk = Array.from(new Set([...ackUnpaidIds, ...unpaidGone.map((p) => p.id)]));
+    const uk = Array.from(new Set([...ackUnpaidIds, ...unpaidGone.map((p) => p.id), ...teacherGone.map((p) => p.id)]));
     try { localStorage.setItem("artium_ack_learner_unpaid_v1", JSON.stringify(uk)); } catch { /* private mode */ }
     setAckUnpaidIds(uk);
     const ck = confirmRows.map(confirmKeyOf);
@@ -17027,7 +17048,7 @@ function useLearnerBellFeed({ authUser, teachers, learnerSessionsByTeacher, onGo
     );
   }
 
-  const hasRows = !(proposals.length === 0 && newAgendaRows.length === 0 && confirmRows.length === 0 && noShowRows.length === 0 && payDue.length === 0 && unpaidGone.length === 0);
+  const hasRows = !(proposals.length === 0 && newAgendaRows.length === 0 && confirmRows.length === 0 && noShowRows.length === 0 && payDue.length === 0 && unpaidGone.length === 0 && teacherGone.length === 0);
   const rows = (
             <>
               {proposals.map((p) => (
@@ -17056,6 +17077,26 @@ function useLearnerBellFeed({ authUser, teachers, learnerSessionsByTeacher, onGo
                       const next = Array.from(new Set([...ackPayKeys, p.key]));
                       try { localStorage.setItem("artium_ack_learner_pay_v1", JSON.stringify(next)); } catch { /* private mode */ }
                       setAckPayKeys(next);
+                      goTo(p.teacherId, p.id);
+                    }}
+                  />
+                );
+              })}
+              {teacherGone.map((p) => {
+                const named = teachers.some((t) => t.id === p.teacherId && t.name);
+                const first = named ? String(teacherName(p.teacherId)).split(" ")[0] : "";
+                return (
+                  <Row
+                    key={`tgone-${p.id}`}
+                    icon={<Calendar size={18} strokeWidth={2} />}
+                    tileBg="rgba(232,134,46,0.14)" tileColor={AMBER_C}
+                    title={first ? `${first} cancelled your lesson on ${p.when}.` : `Your teacher cancelled your lesson on ${p.when}.`}
+                    subtitle={p.paid ? "You've been refunded in full." : "Open your lesson room"}
+                    unread
+                    onClick={() => {
+                      const next = Array.from(new Set([...ackUnpaidIds, p.id]));
+                      try { localStorage.setItem("artium_ack_learner_unpaid_v1", JSON.stringify(next)); } catch { /* private mode */ }
+                      setAckUnpaidIds(next);
                       goTo(p.teacherId, p.id);
                     }}
                   />
@@ -18713,7 +18754,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
         // Only then does it retire to My Planning, the archive with amounts.
         const openClaim = (s) => { const r = claimReviewOf(sessionReviews[s.id]); return s.status === "no_show" && !!r && !!r.stage && r.stage !== "closed"; };
         const stripSessions = sessions
-          .filter((s) => (s.status !== "cancelled" || unpaidCancelShown(s)) && (s.status !== "no_show" || openClaim(s)) && (sessionInstant(s.date, s.time) >= new Date(Date.now() - 24 * 3600 * 1000) || confirmWindowOpen(s) || openClaim(s)))
+          .filter((s) => (s.status !== "cancelled" || cancelShown(s, "learner")) && (s.status !== "no_show" || openClaim(s)) && (otherCancelShown(s, "learner") || sessionInstant(s.date, s.time) >= new Date(Date.now() - 24 * 3600 * 1000) || confirmWindowOpen(s) || openClaim(s)))
           .sort((a, b) => parisWallToMs(a.date, a.time) - parisWallToMs(b.date, b.time));
         return (
           <div className="lr-sched">
@@ -18791,6 +18832,11 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                   )}
                   {sel.status === "cancelled" && sel.cancelReason === "unpaid" && (
                     <p style={{ fontSize: 12, fontWeight: 600, color: RED_C, margin: "0 0 10px" }}>Cancelled — not paid in time</p>
+                  )}
+                  {otherCancelShown(sel, "learner") && (
+                    <p style={{ fontSize: 12, fontWeight: 600, color: RED_C, margin: "0 0 10px" }}>
+                      {`${teacher.name.split(" ")[0]} cancelled this lesson.${sel.paid ? " You've been refunded in full." : ""}`}
+                    </p>
                   )}
 
                   {isPending && !isCounter && sessionTimePassed(sel.date, sel.time) && (
@@ -23600,7 +23646,7 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
         // Only then does it retire to My Planning, the archive with amounts.
         const openClaim = (s) => { const r = claimReviewOf(sessionReviews[s.id]); return s.status === "no_show" && !!r && !!r.stage && r.stage !== "closed"; };
         const stripSessions = sessions
-          .filter((s) => (s.status !== "cancelled" || unpaidCancelShown(s)) && (s.status !== "no_show" || openClaim(s)) && (sessionInstant(s.date, s.time) >= new Date(Date.now() - 24 * 3600 * 1000) || confirmWindowOpen(s) || openClaim(s)))
+          .filter((s) => (s.status !== "cancelled" || cancelShown(s, "teacher")) && (s.status !== "no_show" || openClaim(s)) && (otherCancelShown(s, "teacher") || sessionInstant(s.date, s.time) >= new Date(Date.now() - 24 * 3600 * 1000) || confirmWindowOpen(s) || openClaim(s)))
           .sort((a, b) => parisWallToMs(a.date, a.time) - parisWallToMs(b.date, b.time));
         return (
           <div className="lr-sched lr-tsched" style={{ padding: "0 0 8px" }}>
@@ -23705,6 +23751,11 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
 
                   {sel.status === "cancelled" && sel.cancelReason === "unpaid" && (
                     <p style={{ fontSize: 12, fontWeight: 600, color: RED_C, margin: "0 0 10px" }}>{`Cancelled — ${activeLearner.name.split(" ")[0]} didn't pay`}</p>
+                  )}
+                  {otherCancelShown(sel, "teacher") && (
+                    <p style={{ fontSize: 12, fontWeight: 600, color: RED_C, margin: "0 0 10px" }}>
+                      {`${activeLearner.name.split(" ")[0]} cancelled this lesson.`}
+                    </p>
                   )}
 
                   {/* Student counter-proposal: teacher can approve or re-propose */}

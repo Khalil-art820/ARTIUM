@@ -226,6 +226,13 @@ Deno.serve(async (req) => {
     // changed — a proposal from either side, including on a paid lesson
     // the teacher moved, which nobody could cancel before.
     const LIVE = ["confirmed", "teacher_proposed", "student_proposed"];
+    // Who cancelled and when, kept on the session (details) so the other side
+    // can be told in their bell and see the card (2026-12-12).
+    const cancelDetails = (at: string) => ({
+      ...((lessonSession.details as Record<string, unknown> | null) || {}),
+      cancelled_by: isTeacher ? "teacher" : "learner",
+      cancelled_at: at,
+    });
     if (!LIVE.includes(lessonSession.status)) {
       return json({ error: "already_closed", code: "already_closed" }, 409);
     }
@@ -239,7 +246,7 @@ Deno.serve(async (req) => {
       const nowIsoUnpaid = new Date().toISOString();
       const { data: closed } = await adminClient
         .from("lesson_sessions")
-        .update({ status: "cancelled", updated_at: nowIsoUnpaid })
+        .update({ status: "cancelled", details: cancelDetails(nowIsoUnpaid), updated_at: nowIsoUnpaid })
         .eq("id", sessionId)
         .eq("status", lessonSession.status)
         .eq("paid", false)
@@ -428,7 +435,7 @@ Deno.serve(async (req) => {
     // paid for"; status carries the fact that it's since been cancelled.
     await adminClient
       .from("lesson_sessions")
-      .update({ status: "cancelled", updated_at: nowIso })
+      .update({ status: "cancelled", details: cancelDetails(nowIso), updated_at: nowIso })
       .eq("id", sessionId)
       // Only the live row as read above: never overwrite another outcome.
       .eq("status", lessonSession.status);
