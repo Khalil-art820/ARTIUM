@@ -17061,6 +17061,7 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
   React.useEffect(() => {
     if (!tabRequest?.tab) return;
     setSelectedId(null);
+    searchFromLessons.current = false;
     if (tabRequest.tab === "lesson") setLearnerRoomView("teachers");
     setAppTab(tabRequest.tab);
   }, [tabRequest?.at]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -17316,6 +17317,10 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
   // Opening your profile from the counter or the menu remembers the tab you
   // were on, so the profile's back arrow returns there.
   const learnerPrevTab = useRef(null);
+  // The teacher search opened from a musician's My teachers (the search button
+  // or the empty state): its back arrow returns to the lesson room, not home.
+  const searchFromLessons = useRef(false);
+  const openSearchFromLessons = () => { searchFromLessons.current = true; setSelectedId(null); setAppTab("map"); };
   const openMyProfile = onOpenProfile || (() => { if (appTab !== "profile") learnerPrevTab.current = appTab; setSelectedId(null); setAppTab("profile"); });
   const learnerAvatar = <ArtiumMenu onProfile={openMyProfile} onLogout={onLogout} legalSheet={TermsSheet} />;
   return (
@@ -17333,7 +17338,9 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
             the student side — the bottom bar does the walking there. */}
         {(appTab !== "profile" || learnerPrevTab.current) && (
           <button className={`artium-net-puck${MODERN ? " tm-back-plain" : ""}`} aria-label="Back"
-            onClick={appTab === "profile" && learnerPrevTab.current ? () => { const t = learnerPrevTab.current; learnerPrevTab.current = null; setAppTab(t); } : onBack}>
+            onClick={appTab === "profile" && learnerPrevTab.current ? () => { const t = learnerPrevTab.current; learnerPrevTab.current = null; setAppTab(t); }
+              : appTab === "map" && searchFromLessons.current ? () => { searchFromLessons.current = false; setAppTab("lesson"); }
+              : onBack}>
             <BackArrow />
           </button>
         )}
@@ -17687,7 +17694,7 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
             { k: "students", label: "My students", dot: studentsDot, onClick: onShowStudents },
             { k: "teachers", label: "My teachers", on: true },
           ]}
-          extra={activeLessonTeacher ? <button type="button" className="tm-side-extra" onClick={() => setAppTab("map")} aria-label="Find a teacher" title="Find a teacher"><Search size={18} strokeWidth={2} /></button> : null}
+          extra={activeLessonTeacher ? <button type="button" className="tm-side-extra" onClick={openSearchFromLessons} aria-label="Find a teacher" title="Find a teacher"><Search size={18} strokeWidth={2} /></button> : null}
         />
       )}
       {musicianBar && appTab === "lesson" && !selectedId && !activeLessonTeacher && (
@@ -17696,7 +17703,7 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
           <p className="tm-side-empty-line">{Object.values(teachRequests || {}).some((st) => st === "pending")
             ? "Your request is with the teacher. Your lessons appear here once they accept."
             : "Find a conservatory musician to learn from. Your lessons appear here once they accept."}</p>
-          <button type="button" className="tm-side-empty-btn" onClick={() => setAppTab("map")}>Find a teacher</button>
+          <button type="button" className="tm-side-empty-btn" onClick={openSearchFromLessons}>Find a teacher</button>
         </div>
       )}
       {appTab === "lesson" && (() => {
