@@ -7769,7 +7769,7 @@ function BookingsList({ inquiries, role, students, onOpen }) {
  * heading, stats row, rows) without the globe, because a hirer is not
  * browsing conservatories, they're browsing pianists.
  */
-function PianistDiscover({ students, onOpen }) {
+function PianistDiscover({ students, onOpen, bell = null }) {
   const [q, setQ] = useState("");
   const consCount = new Set(students.map((p) => p.conservatoryId).filter(Boolean)).size;
   const availableCount = students.filter((p) => p.online).length;
@@ -7787,6 +7787,7 @@ function PianistDiscover({ students, onOpen }) {
         {MODERN ? <span className="artium-net-word" aria-label="Artium"><ArtiumWordmark className="awm awm--bar" title="" /></span> : <GateLogo word={21} />}
         <span className="artium-aw-bar-right">
           <span className="artium-aw-count">{MODERN ? <HeaderMembers count={students.length} faces={students} /> : <><Users size={16} strokeWidth={1.8} />{students.length}</>}</span>
+          {bell}
         </span>
       </header>
 
@@ -8096,9 +8097,10 @@ function ConcertInquiryForm({ pianist, hirerMeta, onSubmit, onCancel, submitting
 // Home bar's Bookings dot (owner, 2026-12-08).
 function useHirerAttention(on, myId) {
   const [inquiries, setInquiries] = useState([]);
+  const [loaded, setLoaded] = useState(false);
   const [offerAttention, setOfferAttention] = useState({});
   const refresh = React.useCallback(() => {
-    listInquiries("hirer").then(({ data }) => { if (data) setInquiries(data); });
+    listInquiries("hirer").then(({ data }) => { if (data) { setInquiries(data); setLoaded(true); } });
   }, []);
   useEffect(() => {
     if (!on) return;
@@ -8124,9 +8126,96 @@ function useHirerAttention(on, myId) {
       });
     return () => { live = false; };
   }, [inquiries, myId]);
-  const attentionCount = on ? inquiries.filter((q) => (q.status === "agreed" && !q.hirerSignedAt) || offerAttention[q.id]).length : 0;
+  // What waits on the hirer, per booking: an offer to answer, or an agreement to sign.
+  const attention = on ? inquiries.filter((q) => offerAttention[q.id] || (q.status === "agreed" && !q.hirerSignedAt))
+    .map((q) => ({ id: q.id, kind: offerAttention[q.id] ? "offer" : "sign" })) : [];
+  const attentionCount = attention.length;
   const needsAttention = attentionCount > 0;
-  return { inquiries, refresh, needsAttention, attentionCount };
+  return { inquiries, refresh, needsAttention, attentionCount, attention, loaded };
+}
+
+// The hirer's notifications (owner, 2026-12-12): their bookings only. Needs a
+// reply (counted until done): a pianist's offer to answer, an agreement to
+// sign. Updates (counted until read): a pianist replied, a booking confirmed,
+// declined or cancelled. On a device's first run what is already there counts
+// as read, so only what changes from then on is news.
+const HIRER_ACK_KEY = "artium_ack_hirer_status_v1";
+const HIRER_UPDATE_STATUSES = ["negotiating", "confirmed", "declined", "cancelled"];
+function HirerNotificationBell({ inquiries, attention, loaded, students, onOpen }) {
+  const [open, setOpen] = useState(false);
+  const [ack, setAck] = useState(() => { try { const v = localStorage.getItem(HIRER_ACK_KEY); return v == null ? null : JSON.parse(v); } catch { return []; } });
+  const keyOf = (q) => `${q.id}:${q.status}`;
+  const updates = inquiries.filter((q) => HIRER_UPDATE_STATUSES.includes(q.status));
+  useEffect(() => {
+    if (ack !== null || !loaded) return;
+    const k = updates.map(keyOf);
+    try { localStorage.setItem(HIRER_ACK_KEY, JSON.stringify(k)); } catch { /* private mode */ }
+    setAck(k);
+  }, [ack, loaded, updates.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  const acked = ack || [];
+  const saveAck = (k) => { try { localStorage.setItem(HIRER_ACK_KEY, JSON.stringify(k)); } catch { /* private mode */ } setAck(k); };
+  const actionIds = new Set(attention.map((a) => a.id));
+  const newUpdates = updates.filter((q) => !actionIds.has(q.id) && !acked.includes(keyOf(q)));
+  const count = attention.length + newUpdates.length;
+  const byId = Object.fromEntries(inquiries.map((q) => [q.id, q]));
+  const first = (q) => String(students.find((x) => x.id === q?.pianistId)?.name || "The pianist").split(" ")[0];
+  const what = (q) => [q?.eventType, fmtConcertDate(q?.eventDate)].filter(Boolean).join(" · ");
+  function markAll() { saveAck(Array.from(new Set([...acked, ...updates.map(keyOf)]))); }
+  function go(q) { if (HIRER_UPDATE_STATUSES.includes(q.status)) saveAck(Array.from(new Set([...acked, keyOf(q)]))); setOpen(false); onOpen(q.id); }
+  const titleOf = (q, kind) => kind === "offer" ? `${first(q)} sent you an offer`
+    : kind === "sign" ? `${first(q)} agreed. Sign the agreement`
+    : q.status === "negotiating" ? `${first(q)} replied to your request`
+    : q.status === "confirmed" ? `Your booking with ${first(q)} is confirmed`
+    : q.status === "declined" ? `${first(q)} declined your request`
+    : `Your booking with ${first(q)} was cancelled`;
+  const Row = ({ q, kind, unread }) => (
+    <button className={`tm-nrow${unread ? " is-unread" : ""}`} onClick={() => go(q)}
+      style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, textAlign: "left", padding: "13px 16px", border: "none", borderBottom: `1px solid ${C.inkLine}`, background: "transparent", cursor: "pointer", fontFamily: FONT_BODY }}>
+      <span className="tm-ntile" style={{ width: 40, height: 40, borderRadius: 12, flexShrink: 0, background: brassA("0.14"), color: C.brass, display: "flex", alignItems: "center", justifyContent: "center" }}>
+        {kind === "sign" ? <FileText size={18} strokeWidth={2} /> : <Music2 size={18} strokeWidth={2} />}
+      </span>
+      <span style={{ flex: 1, minWidth: 0 }}>
+        <p className="tm-ntitle" style={{ margin: 0, fontSize: 15, fontWeight: 600, color: C.ivory, lineHeight: 1.3 }}>{titleOf(q, kind)}</p>
+        <p className="tm-nsub" style={{ margin: "2px 0 0", fontSize: 13, color: C.ivoryDim, lineHeight: 1.3 }}>{what(q) || "Open your booking"}</p>
+      </span>
+      <ChevronRight size={15} color={C.ivoryDim} style={{ flexShrink: 0 }} />
+    </button>
+  );
+  const seenUpdates = updates.filter((q) => !actionIds.has(q.id) && acked.includes(keyOf(q)));
+  return (
+    <div style={{ position: "relative" }}>
+      <button onClick={() => setOpen((o) => !o)} aria-label="Notifications" className="artium-net-puck tm-notif-btn">
+        {MODERN ? <CheckCheck size={24} strokeWidth={2} /> : <IconBellRef size={20} strokeWidth={2} color="currentColor" />}
+        {count > 0 && <span className="artium-net-bell-badge">{count}</span>}
+      </button>
+      {open && (
+        <NotifShell
+          onClose={() => setOpen(false)}
+          onMarkAll={markAll}
+          panelStyle={{ position: "absolute", right: 0, top: "calc(100% + 8px)", width: 320, maxWidth: "calc(100vw - 32px)", background: "#FFFFFF", borderRadius: MODERN ? 12 : 20, boxShadow: PANEL.boxShadow, border: `1px solid ${C.inkLine}`, zIndex: 200, overflow: "hidden", maxHeight: 460, overflowY: "auto" }}
+          header={(
+            <div style={{ padding: "14px 16px", borderBottom: `1px solid ${C.inkLine}`, display: "flex", alignItems: "center", gap: 8 }}>
+              <Bell size={14} color={C.brass} />
+              <p style={{ flex: 1, minWidth: 0, margin: 0, fontSize: 17, fontWeight: 600, color: C.ivory }}>Notifications</p>
+              <button onClick={markAll} style={{ display: "flex", alignItems: "center", gap: 4, background: "none", border: "none", cursor: "pointer", color: C.brass, fontSize: 12.5, fontWeight: 600, padding: 0, flexShrink: 0 }}>
+                <CheckCircle2 size={13} strokeWidth={2} /> Mark all as read
+              </button>
+            </div>
+          )}
+        >
+          {attention.length === 0 && updates.length === 0 ? (
+            <p className="tm-nempty" style={{ fontSize: 13, color: C.ivoryDim, padding: "16px", margin: 0 }}>Nothing new.</p>
+          ) : (
+            <>
+              {attention.map((a) => byId[a.id] && <Row key={`act-${a.id}`} q={byId[a.id]} kind={a.kind} unread />)}
+              {newUpdates.map((q) => <Row key={`upd-${keyOf(q)}`} q={q} kind="status" unread />)}
+              {seenUpdates.map((q) => <Row key={`old-${keyOf(q)}`} q={q} kind="status" unread={false} />)}
+            </>
+          )}
+        </NotifShell>
+      )}
+    </div>
+  );
 }
 
 function HirerApp({ authUser, students, onHome, initialTab, nameOverride, tabRequest, musicianBar, onShowRequests, requestsDot, bell = null }) {
@@ -8147,7 +8236,13 @@ function HirerApp({ authUser, students, onHome, initialTab, nameOverride, tabReq
   }, [tabRequest?.at]); // eslint-disable-line react-hooks/exhaustive-deps
   // Bookings, polled, and whether one is waiting on the hirer (the Bookings
   // dot): shared with the Home bar, see useHirerAttention.
-  const { inquiries, refresh: refreshInquiries, needsAttention } = useHirerAttention(true, myId);
+  const { inquiries, refresh: refreshInquiries, needsAttention, attention, loaded } = useHirerAttention(true, myId);
+  // Top right on the Pianists page and the Bookings page (owner, 2026-12-12):
+  // a musician's own bell, or the hirer's.
+  const pageBell = musicianBar ? bell : (
+    <HirerNotificationBell inquiries={inquiries} attention={attention} loaded={loaded} students={students}
+      onOpen={(id) => { setSelectedPianistId(null); setComposing(false); setTab("bookings"); setActiveInquiryId(id); }} />
+  );
   const [submitting, setSubmitting] = useState(false);
 
   const pianists = React.useMemo(
@@ -8199,9 +8294,10 @@ function HirerApp({ authUser, students, onHome, initialTab, nameOverride, tabReq
           <HirerPianistProfile student={selectedPianist} conservatory={findConservatory(selectedPianist?.conservatoryId)}
             onBack={() => setSelectedPianistId(null)} onContact={() => setComposing(true)} />
         ) : tab === "pianists" ? (
-          <PianistDiscover students={pianists} onOpen={setSelectedPianistId} />
+          <PianistDiscover students={pianists} onOpen={setSelectedPianistId} bell={pageBell} />
         ) : (
           <div className="cc-page" style={{ padding: "24px 0 0" }}>
+            {!musicianBar && <SidePills items={[]} extra={<span className="tm-side-tools">{pageBell}</span>} />}
             {musicianBar && (
               <SidePills
                 items={onShowRequests ? [
