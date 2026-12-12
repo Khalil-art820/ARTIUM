@@ -97,7 +97,7 @@ const IconTick = () => <Icon d={<path d="M5 12.5l4.5 4.5L19 7.5" />} size={15} s
 // The inbox. `trusted`: ids that always land in Primary (connections; for a
 // learner, teachers who accepted them). Anyone else who writes first, before
 // you've written back or accepted, waits in Requests.
-export default function DirectMessages({ people, conversations, activeId, setActiveId, actions, onOpenProfile, myId, trusted = [] }) {
+export default function DirectMessages({ people, conversations, activeId, setActiveId, actions, onOpenProfile, myId, trusted = [], topRight = null }) {
   // Names and photos: the members App already has, and for anyone else in a
   // thread (a learner, say), whatever the database lets this account read.
   const [extra, setExtra] = useState({});
@@ -214,7 +214,7 @@ export default function DirectMessages({ people, conversations, activeId, setAct
           <h2 className="dm-title">{selecting ? `${picked.length} selected` : "Messages"}</h2>
           {selecting ? (
             <button type="button" className="dm-top-side dm-icon" onClick={endSelect} aria-label="Cancel"><IconClose /></button>
-          ) : <span className="dm-top-side" />}
+          ) : <span className="dm-top-side">{topRight}</span>}
         </div>
         <label className="dm-search">
           <IconSearch />

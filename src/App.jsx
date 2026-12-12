@@ -17280,47 +17280,8 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
     return () => { live = false; };
   }, [authUser?.id, teacherIdsKey]);
   const isPayReady = (id) => !!payReadyIds && payReadyIds.has(id);
-  // Name chip dots (owner, 2026-12-12): the room rules for every teacher, so
-  // also their agenda notes, saved video links, confirmations and no-show
-  // rows, read for the whole list while the lesson room is open.
-  const chipsOn = appTab === "lesson" && !!authUser?.id;
-  const allLearnerSessions = React.useMemo(() => Object.values(learnerSessionsByTeacher || {}).flat(), [learnerSessionsByTeacher]);
-  const [chipConf] = useSessionConfirmations(chipsOn ? allLearnerSessions : []);
-  const chipNoShow = useNoShowBellRows("learner", authUser?.id, chipsOn);
-  const [chipAgenda, setChipAgenda] = useState({});
-  const [chipLinks, setChipLinks] = useState({});
-  React.useEffect(() => {
-    if (!chipsOn) return;
-    let live = true;
-    async function load() {
-      try {
-        const [ag, lk] = await Promise.all([
-          supabase.from("agenda_notes").select("teacher_id, session_id, content").eq("learner_id", authUser.id),
-          supabase.from("lesson_room_links").select("teacher_id, zoom_url, meet_url").eq("learner_id", authUser.id),
-        ]);
-        if (!live) return;
-        if (!ag.error && Array.isArray(ag.data)) {
-          const byT = {};
-          ag.data.forEach((r) => { (byT[r.teacher_id] = byT[r.teacher_id] || {})[r.session_id] = r.content; });
-          setChipAgenda(byT);
-        }
-        if (!lk.error && Array.isArray(lk.data)) {
-          const byT = {};
-          lk.data.forEach((r) => { byT[r.teacher_id] = { zoom: validZoomUrl(r.zoom_url) ? r.zoom_url : "", meet: validMeetUrl(r.meet_url) ? r.meet_url : "" }; });
-          setChipLinks(byT);
-        }
-      } catch { /* tables not reachable */ }
-    }
-    load();
-    const t = setInterval(() => { if (!document.hidden) load(); }, 15000);
-    return () => { live = false; clearInterval(t); };
-  }, [chipsOn, authUser?.id]);
-  useRoomSeenTick();
-  const teacherChipDot = (t) => roomPersonDot("learner", t.id, roomAttention({
-    role: "learner", other: t.id, sessions: learnerSessionsByTeacher[t.id] || [], msgs: conversations[t.id] || [],
-    priced: !!(t.teaching?.open && t.teaching?.price), payReady: payReadyIds ? isPayReady(t.id) : null,
-    conf: chipConf, noShowRows: chipNoShow, agenda: chipAgenda[t.id] || {}, links: chipLinks[t.id] || {},
-  }));
+  // No dot on the teacher name chips (owner, 2026-12-12: not needed); the
+  // room's tabs show where something waits.
   const selected = teachers.find((t) => t.id === selectedId);
   const status = selectedId ? teachRequests[selectedId] : undefined;
   const acceptedTeachers = teachers.filter((t) => teachRequests[t.id] === "accepted");
@@ -17475,6 +17436,25 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
   // or the empty state): its back arrow returns to the lesson room, not home.
   const searchFromLessons = useRef(false);
   const openSearchFromLessons = () => { searchFromLessons.current = true; setSelectedId(null); setAppTab("map"); };
+  // The learner's bell: in the Teachers page's header, and (owner,
+  // 2026-12-12) at the top of Lessons and Messages, which have no header.
+  const learnerBell = (
+    <LearnerNotificationBell
+      authUser={authUser}
+      teachers={teachers}
+      separateKeys={!!learner?.musician}
+      learnerSessionsByTeacher={learnerSessionsByTeacher}
+      onGoToTeacherRoom={(teacherId, sessionId, detail) => {
+        setSelectedId(null);
+        setLearnerRoomView("teachers");
+        setActiveLessonTeacherId(teacherId);
+        setAppTab("lesson");
+        // A notification lands ON its session card, Schedule & Payments
+        // open — and for agenda rows, the card's Agenda sub-tab too.
+        setFocusSessionReq(sessionId ? { sessionId, detail: detail || null, at: Date.now() } : null);
+      }}
+    />
+  );
   const openMyProfile = onOpenProfile || (() => { if (appTab !== "profile") learnerPrevTab.current = appTab; setSelectedId(null); setAppTab("profile"); });
   const learnerAvatar = <ArtiumMenu onProfile={openMyProfile} onLogout={onLogout} legalSheet={TermsSheet} />;
   return (
@@ -17524,21 +17504,7 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
             )}
             </>)}
           </button>
-          <LearnerNotificationBell
-            authUser={authUser}
-            teachers={teachers}
-            separateKeys={!!learner?.musician}
-            learnerSessionsByTeacher={learnerSessionsByTeacher}
-            onGoToTeacherRoom={(teacherId, sessionId, detail) => {
-              setSelectedId(null);
-              setLearnerRoomView("teachers");
-              setActiveLessonTeacherId(teacherId);
-              setAppTab("lesson");
-              // A notification lands ON its session card, Schedule & Payments
-              // open — and for agenda rows, the card's Agenda sub-tab too.
-              setFocusSessionReq(sessionId ? { sessionId, detail: detail || null, at: Date.now() } : null);
-            }}
-          />
+          {learnerBell}
           {!MODERN && learnerAvatar}
         </span>
       </header>
@@ -17856,6 +17822,9 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
           )}
         />
       )}
+      {!musicianBar && appTab === "lesson" && !selectedId && (
+        <SidePills items={[]} extra={<span className="tm-side-tools">{learnerBell}</span>} />
+      )}
       {musicianBar && appTab === "lesson" && !selectedId && !activeLessonTeacher && (
         <div className="tm-side-empty">
           <p className="tm-side-empty-title">No teachers yet</p>
@@ -17984,7 +17953,6 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
                   <button key={t.id} className={`lr-pill${t.id === activeLessonTeacher.id ? " is-on" : ""}`} onClick={() => setActiveLessonTeacherId(t.id)}
                     style={{ padding: "6px 14px", borderRadius: 20, fontSize: 13, fontWeight: t.id === activeLessonTeacher.id ? 700 : 500, border: t.id === activeLessonTeacher.id ? `2px solid ${C.brass}` : "none", background: SURF, color: t.id === activeLessonTeacher.id ? C.ivory : C.ivoryDim, cursor: "pointer", boxShadow: MODERN ? HAIR_RING : "0 2px 8px rgba(0,0,0,0.10), 0 0 0 1px rgba(0,0,0,0.06)" }}>
                     {t.name.split(" ")[0]}
-                    {teacherChipDot(t) && <RoomChipDot />}
                   </button>
                 ))}
               </div>
@@ -18034,7 +18002,7 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
           first waits in Requests. */}
       {appTab === "messages" && !selectedId && (
         <DirectMessages people={teachers} conversations={conversations} activeId={dmPeer} setActiveId={setDmPeer}
-          actions={dmActions} myId={authUser?.id}
+          actions={dmActions} myId={authUser?.id} topRight={learnerBell}
           trusted={Object.entries(teachRequests).filter(([, st]) => st === "accepted").map(([id]) => id)}
           onOpenProfile={(id) => { setDmPeer(null); setAppTab("map"); setSelectedId(id); }} />
       )}
