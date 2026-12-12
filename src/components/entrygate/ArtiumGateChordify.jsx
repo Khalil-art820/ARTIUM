@@ -400,7 +400,8 @@ export default function ArtiumGateChordify({
         </article>
 
         <article className="cg-card cg-list">
-          <h2>Explore <ArtiumWordmark className="cg-wm-inline" /></h2>
+          {/* "Artium" in the heading's own type, like "Explore" (owner, 2026-12-12). */}
+          <h2>Explore Artium</h2>
           <ul>
             {CARDS.map((card, i) => {
               // Open to musicians too since 2026-12-11 (owner): they can find a
@@ -430,7 +431,7 @@ export default function ArtiumGateChordify({
         {/* Why Artium: the same heading, rows, tiles and type as Explore, not
             tappable (no line between the rows since 2026-12-12). */}
         <article className="cg-card cg-list cg-trust-list" aria-label="Why Artium">
-          <h2>Why <InlineWord /></h2>
+          <h2>Why Artium</h2>
           <ul>
             {[
               { title: "Trusted Community", text: "Verified conservatory students",
