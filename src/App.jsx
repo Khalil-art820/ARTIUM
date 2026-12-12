@@ -23162,8 +23162,10 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
       <div className="lr-head" style={{ padding: "20px 20px 0", background: PAGE_BG }}>
         <p className="lr-count" style={{ fontSize: 13, color: C.ivoryDim, margin: "0 0 16px", textAlign: "center" }}>{allLearners.length !== 1 ? `${allLearners.length} active students` : `${allLearners.length} active student`}</p>
         {roomView === "students" && (<>
-        {/* Learner pill picker */}
-        {allLearners.length > 1 && (() => {
+        {/* Learner pill picker: shown from the first student (owner,
+            2026-12-12), like the learner's teacher chips, so its red dot is
+            always there to see. */}
+        {allLearners.length > 0 && (() => {
           const totalPages = Math.ceil(allLearners.length / PILLS_PER_PAGE);
           const safePage = Math.min(pillPage, totalPages - 1);
           const pageLearners = allLearners.slice(safePage * PILLS_PER_PAGE, (safePage + 1) * PILLS_PER_PAGE);
