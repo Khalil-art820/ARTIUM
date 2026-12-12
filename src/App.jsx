@@ -18470,6 +18470,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
   const [counterTime, setCounterTime] = useState({});
   const [showCounter, setShowCounter] = useState({});
   const [confirmCancelId, setConfirmCancelId] = useState(null);
+  const [confirmDeclineId, setConfirmDeclineId] = useState(null);
   const [selectedSessionId, setSelectedSessionId] = useState(null);
   // The links this teacher saved for this learner (lesson_room_links).
   const [zoomLink, setZoomLink] = useState("");
@@ -18893,6 +18894,12 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                         style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 13px", borderRadius: 8, background: "none", border: `1px solid ${C.inkLine}`, color: C.ivoryDim, fontSize: 12, cursor: "pointer" }}>
                         Suggest another time
                       </button>
+                      {!sel.paid && (
+                        <button className="lr-b lr-b-del" onClick={() => setConfirmDeclineId(sel.id)}
+                          style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 13px", borderRadius: 8, background: "none", border: `1px solid ${RED_C}`, color: RED_C, fontSize: 12, fontWeight: 600, cursor: "pointer" }}>
+                          Decline
+                        </button>
+                      )}
                       {/* A paid lesson the teacher moved: the learner can step out
                           with a full refund (2026-12-12; before, nobody could). */}
                       {sel.paid && (
@@ -19148,6 +19155,30 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
               <button onClick={() => { doCancelSession(confirmCancelId); setConfirmCancelId(null); }}
                 style={{ flex: 1, padding: "10px 0", borderRadius: 10, border: "none", background: RED_C, color: "#fff", fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
                 Yes, cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Decline an unpaid proposed time */}
+      {confirmDeclineId !== null && (
+        <div style={{ position: "fixed", inset: 0, background: "rgba(10,20,40,0.45)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 999 }}
+          onClick={() => setConfirmDeclineId(null)}>
+          <div style={{ background: SURF, borderRadius: 16, padding: "28px 28px 24px", maxWidth: 320, width: "90%", boxShadow: "0 8px 32px rgba(0,0,0,0.18)", textAlign: "center" }}
+            onClick={(e) => e.stopPropagation()}>
+            <p style={{ fontSize: 16, fontWeight: 700, color: C.inkText, margin: "0 0 8px" }}>Decline this time?</p>
+            <p style={{ fontSize: 13, color: C.ivoryDim, margin: "0 0 20px", lineHeight: 1.5 }}>
+              {`${(teacher?.name || "").split(" ")[0]} will be told you declined. They can propose another time.`}
+            </p>
+            <div style={{ display: "flex", gap: 10 }}>
+              <button onClick={() => setConfirmDeclineId(null)}
+                style={{ flex: 1, padding: "10px 0", borderRadius: 10, border: `1px solid ${C.inkLine}`, background: "none", color: C.inkText, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
+                Keep it
+              </button>
+              <button onClick={() => { cancelSession(confirmDeclineId); if (selectedSessionId === confirmDeclineId) setSelectedSessionId(null); setConfirmDeclineId(null); }}
+                style={{ flex: 1, padding: "10px 0", borderRadius: 10, border: "none", background: RED_C, color: "#fff", fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
+                Yes, decline
               </button>
             </div>
           </div>
@@ -23759,7 +23790,7 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                     )}
                     <div style={{ display: "flex", justifyContent: "space-between", width: "100%", alignItems: "center" }}>
                       <span className="lr-st" data-k={unpaidGone ? "gone" : isConfirmed && !waitPay ? "ok" : "wait"} style={{ fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", lineHeight: 1.15, color: unpaidGone ? RED_C : isConfirmed && !waitPay ? OK_C : AMBER_D }}>
-                        {unpaidGone ? "Cancelled" : waitPay ? "Waiting for payment" : isConfirmed ? (s.paid ? "Booked" : "Confirmed") : s.status === "student_counter" ? "Counter" : s.status === "no_show" ? "No-show" : "Pending"}
+                        {unpaidGone ? "Cancelled" : waitPay ? "Waiting for payment" : isConfirmed ? (s.paid ? "Booked" : "Confirmed") : s.status === "student_counter" || s.status === "student_proposed" ? "Counter" : s.status === "no_show" ? "No-show" : "Pending"}
                       </span>
                       {s.paid && <span className="lr-paid" style={{ fontSize: 9, fontWeight: 700, color: "#fff", background: OK_C, borderRadius: 20, padding: "2px 6px" }}>Paid</span>}
                     </div>
