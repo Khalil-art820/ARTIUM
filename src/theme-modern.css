@@ -1983,3 +1983,9 @@ html.theme-modern .lr-room .lr-detail .lr-b.lr-pay.is-locked svg{stroke:#9A9A9A}
 /* The teacher's locked Accept (no payment account yet, owner 2026-12-12). */
 html.theme-modern .lr-room .lr-b.lr-accept.is-locked{background:#F2F2F2 !important;border:1px solid #EBEBEB !important;color:#9A9A9A !important;opacity:1;cursor:not-allowed}
 html.theme-modern .lr-room .lr-b.lr-accept.is-locked svg{stroke:#9A9A9A}
+/* The right end of the Lessons pills row (owner, 2026-12-12): the search
+   button (My teachers) and the notifications button. */
+html.theme-modern .tm-side-tools{margin-left:auto;flex:none;display:inline-flex;align-items:center;gap:8px}
+html.theme-modern .tm-side-tools .tm-side-extra{margin-left:0}
+/* the bell keeps the header's own look (the double tick, no disc), sized to the row */
+html.theme-modern .tm-side-tools .artium-net-puck.tm-notif-btn{position:relative;width:36px;height:36px}

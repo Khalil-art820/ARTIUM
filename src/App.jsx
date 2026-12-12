@@ -3968,6 +3968,29 @@ export default function App() {
     },
   };
 
+  // The musician's notifications button inside the Lessons tab's pills row,
+  // on My students and My teachers (owner, 2026-12-12): that page has no top
+  // bar. The same bell as the app's header; its rows land on the right page
+  // whether it is opened from the teaching room or the learning one.
+  const lessonsBell = myProfile ? (
+    <NotificationBell
+      myProfile={myProfile}
+      puck
+      networkFeeds
+      hireCount={pianistAttentionCount}
+      hireIds={pianistAttentionIds}
+      onGoToLessonRoom={() => { setLessonsSide("students"); setSelectedStudentId(null); setAppTabPersist("lessons"); setScreen("app"); }}
+      onGoToSession={(lid, sid) => { setLessonsSide("students"); setSelectedStudentId(null); goToTeacherSession(lid, sid); }}
+      onGoToConcerts={() => { setConcertsSide("requests"); setSelectedStudentId(null); setAppTabPersist("concerts"); setScreen("app"); }}
+      onGoToPromote={(kind) => { setSelectedStudentId(null); setAppTabPersist("promote"); setPromoteFocus({ kind: kind || null, at: Date.now() }); setScreen("app"); }}
+      onGoToComposers={() => setScreen("composers")}
+      onGoToNews={() => {}}
+      authUser={authUser}
+      isAdmin={isAdmin}
+      onGoToAdmin={() => { setSelectedStudentId(null); setAppTabPersist("admin"); setScreen("app"); }}
+      onGoToPayment={isApprovedTeacher ? goToPaymentAccount : undefined}
+    />
+  ) : null;
   // Before the early returns below: it is a hook.
   const musicianSide = React.useMemo(() => (myProfile ? {
     teachers: students.filter((s) => s.id !== myProfile.id),
@@ -5803,6 +5826,7 @@ export default function App() {
           musicianBar={myProfile ? { items: musicianTabs, dots: tabDots, onTab: goToTab } : null}
           onShowStudents={myProfile ? openMyStudents : undefined}
           studentsDot={!!tabAttention.lessons}
+          lessonsBell={lessonsBell}
           teachRequests={teachRequests}
           onSendRequest={sendTeachRequest}
           conversations={conversations}
@@ -6248,7 +6272,7 @@ export default function App() {
               <SidePills items={[
                 { k: "students", label: "My students", on: true },
                 { k: "teachers", label: "My teachers", dot: musicianLearnerDot, onClick: () => openMyTeachers() },
-              ]} />
+              ]} extra={<span className="tm-side-tools">{lessonsBell}</span>} />
               {/* No top bar in the lessons room, as in Messages. */}
               <TeacherLessonRoom teacherId={myProfile.id} roomView={teacherRoomView} setRoomView={setTeacherRoomView} focus={teacherFocus}
                 onGoToPayment={isApprovedTeacher ? goToPaymentAccount : undefined}
@@ -17038,7 +17062,7 @@ function LearnerNotificationBell({ authUser, teachers, learnerSessionsByTeacher,
 }
 
 /* ---- Learner home: map + request + chat ---- */
-function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendRequest, conversations, activeChatId, setActiveChatId, onSend, onSendTo, dmActions, onBack, onUpdateProfile, onLogout, onDeleteAccount, memberCount, musicOn, onMusicToggle, avatarPhotoUrl, avatarName, initialTab = "map", authUser, lessonDot, onOpenProfile, tabRequest, musicianBar, onShowStudents, studentsDot }) {
+function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendRequest, conversations, activeChatId, setActiveChatId, onSend, onSendTo, dmActions, onBack, onUpdateProfile, onLogout, onDeleteAccount, memberCount, musicOn, onMusicToggle, avatarPhotoUrl, avatarName, initialTab = "map", authUser, lessonDot, onOpenProfile, tabRequest, musicianBar, onShowStudents, studentsDot, lessonsBell = null }) {
   const [appTab, setAppTab] = useState(initialTab);
   useEffect(() => { try { sessionStorage.setItem("artium_learner_tab", appTab); } catch {} }, [appTab]);
   const [selectedConsId, setSelectedConsId] = useState(null);
@@ -17694,7 +17718,12 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
             { k: "students", label: "My students", dot: studentsDot, onClick: onShowStudents },
             { k: "teachers", label: "My teachers", on: true },
           ]}
-          extra={activeLessonTeacher ? <button type="button" className="tm-side-extra" onClick={openSearchFromLessons} aria-label="Find a teacher" title="Find a teacher"><Search size={18} strokeWidth={2} /></button> : null}
+          extra={(
+            <span className="tm-side-tools">
+              {activeLessonTeacher && <button type="button" className="tm-side-extra" onClick={openSearchFromLessons} aria-label="Find a teacher" title="Find a teacher"><Search size={18} strokeWidth={2} /></button>}
+              {lessonsBell}
+            </span>
+          )}
         />
       )}
       {musicianBar && appTab === "lesson" && !selectedId && !activeLessonTeacher && (
