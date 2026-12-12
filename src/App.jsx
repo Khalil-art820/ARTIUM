@@ -12016,9 +12016,68 @@ function useNoShowBellRows(role, userId, enabled) {
 const roomStrHash = (t) => { let h = 5381; const x = String(t || ""); for (let i = 0; i < x.length; i++) h = ((h * 33) ^ x.charCodeAt(i)) >>> 0; return h.toString(36); };
 // A session still worth a "new" dot: up to 7 days after its start.
 const roomRecent = (s) => Date.now() < parisWallToMs(s.date, s.time || "00:00") + 7 * DAY_MS;
+// The rules, for one person, from data both a room and its name chips have:
+// sessions with them, the chat thread, confirmations, no-show rows, and (the
+// learner side) the agenda {session_id: content} and saved video links.
+function roomAttention({ role, other, sessions = [], msgs = [], priced = false, payReady = null, conf = {}, noShowRows = [], agenda = {}, links = {} }) {
+  if (!other) return { chatTodo: false, schedTodo: false, schedKeys: [], videoKeys: [] };
+  const mine = noShowRows.filter((r) => r.otherId === other);
+  const chatTodo = msgs.some((m) => m.from === "them" && !m.readAt);
+  if (role === "teacher") {
+    return {
+      chatTodo,
+      schedTodo: sessions.some((x) => x.status === "student_proposed" && !sessionTimePassed(x.date, x.time))
+        || sessions.some((x) => confirmWindowOpen(x) && conf[x.id]?.learner_confirmed_at && !conf[x.id]?.teacher_confirmed_at)
+        || mine.some((r) => r.type === "reply"),
+      schedKeys: [
+        ...sessions.filter((x) => x.status === "confirmed" && x.paid && roomRecent(x)).map((x) => `paid:${x.id}`),
+        ...sessions.filter((x) => x.status === "cancelled" && roomRecent(x)).map((x) => `cancel:${x.id}`),
+        ...mine.filter((r) => r.type !== "reply").map((r) => r.key),
+      ],
+      videoKeys: [],
+    };
+  }
+  return {
+    chatTodo,
+    schedTodo: sessions.some((x) => x.status === "teacher_proposed" && !sessionTimePassed(x.date, x.time))
+      || (payReady === true && sessions.some((x) => awaitingPayment(x, priced) && !(x.paymentDueAt && new Date(x.paymentDueAt).getTime() <= Date.now()) && !tooLateToPay(x.date, x.time)))
+      || sessions.some((x) => confirmWindowOpen(x) && conf[x.id]?.teacher_confirmed_at && !conf[x.id]?.learner_confirmed_at)
+      || mine.some((r) => r.type === "contested"),
+    schedKeys: [
+      ...sessions.filter((x) => x.status === "cancelled" && roomRecent(x)).map((x) => `cancel:${x.id}`),
+      ...Object.entries(agenda || {}).filter(([sid, txt]) => {
+        const x = sessions.find((y) => String(y.id) === String(sid));
+        return !!txt && !!x && roomRecent(x);
+      }).map(([sid, txt]) => `agenda:${sid}:${roomStrHash(typeof txt === "string" ? txt : JSON.stringify(txt))}`),
+      ...mine.filter((r) => r.type !== "contested").map((r) => r.key),
+    ],
+    videoKeys: [links.zoom && `zoom:${links.zoom}`, links.meet && `meet:${links.meet}`].filter(Boolean),
+  };
+}
+const roomSeenKey = (role, other, t) => `artium_room_seen_v1:${role}:${other}:${t}`;
+function roomReadSeen(role, other, t) {
+  if (!other) return [];
+  try { const v = JSON.parse(localStorage.getItem(roomSeenKey(role, other, t)) || "[]"); return Array.isArray(v) ? v : []; } catch { return []; }
+}
+const roomFresh = (keys, seenList) => (keys || []).some((k) => !seenList.includes(k));
+// A name chip's dot: anything in that person's room that would light a tab.
+function roomPersonDot(role, other, att) {
+  return !!(att.chatTodo || att.schedTodo
+    || roomFresh(att.schedKeys, roomReadSeen(role, other, "schedule"))
+    || roomFresh(att.videoKeys, roomReadSeen(role, other, "video")));
+}
+// Re-render name chips when a room marks a tab seen.
+function useRoomSeenTick() {
+  const [, setN] = useState(0);
+  useEffect(() => {
+    const bump = () => setN((n) => n + 1);
+    window.addEventListener("artium-room-seen", bump);
+    return () => window.removeEventListener("artium-room-seen", bump);
+  }, []);
+}
 function useRoomTabDots({ role, other, tab, chatTodo, schedTodo, schedKeys, videoKeys }) {
-  const storeKey = (t) => `artium_room_seen_v1:${role}:${other}:${t}`;
-  const readSeen = (t) => { if (!other) return []; try { const v = JSON.parse(localStorage.getItem(storeKey(t)) || "[]"); return Array.isArray(v) ? v : []; } catch { return []; } };
+  const storeKey = (t) => roomSeenKey(role, other, t);
+  const readSeen = (t) => roomReadSeen(role, other, t);
   const [seen, setSeen] = useState(() => ({ schedule: readSeen("schedule"), video: readSeen("video") }));
   useEffect(() => { setSeen({ schedule: readSeen("schedule"), video: readSeen("video") }); }, [role, other]); // eslint-disable-line react-hooks/exhaustive-deps
   const sk = JSON.stringify(schedKeys || []), vk = JSON.stringify(videoKeys || []);
@@ -12029,14 +12088,19 @@ function useRoomTabDots({ role, other, tab, chatTodo, schedTodo, schedKeys, vide
     if (JSON.stringify(cur) === JSON.stringify(seen[tab])) return;
     try { localStorage.setItem(storeKey(tab), JSON.stringify(cur)); } catch { /* private mode */ }
     setSeen((p) => ({ ...p, [tab]: cur }));
+    window.dispatchEvent(new Event("artium-room-seen"));
   }, [tab, other, sk, vk]); // eslint-disable-line react-hooks/exhaustive-deps
-  const fresh = (keys, seenList) => (keys || []).some((k) => !seenList.includes(k));
   return {
     chat: !!chatTodo && tab !== "chat",
-    schedule: tab !== "schedule" && (!!schedTodo || fresh(schedKeys, seen.schedule)),
-    video: tab !== "video" && fresh(videoKeys, seen.video),
+    schedule: tab !== "schedule" && (!!schedTodo || roomFresh(schedKeys, seen.schedule)),
+    video: tab !== "video" && roomFresh(videoKeys, seen.video),
   };
 }
+// The dot inside a name chip, after the name.
+const RoomChipDot = () => (
+  <span className="lr-pill-dot" aria-label="Needs your attention"
+    style={{ display: "inline-block", width: 7, height: 7, borderRadius: "50%", background: "#FF3B30", marginLeft: 6, verticalAlign: "middle", position: "relative", top: -1 }} />
+);
 const RoomTabDot = () => (
   <span className="lr-tab-dot" aria-label="Needs your attention"
     style={{ position: "absolute", top: -3, right: -6, width: 8, height: 8, borderRadius: "50%", background: "#FF3B30", boxShadow: "0 0 0 2px #FFFFFF" }} />
@@ -17061,6 +17125,47 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
     return () => { live = false; };
   }, [authUser?.id, teacherIdsKey]);
   const isPayReady = (id) => !!payReadyIds && payReadyIds.has(id);
+  // Name chip dots (owner, 2026-12-12): the room rules for every teacher, so
+  // also their agenda notes, saved video links, confirmations and no-show
+  // rows, read for the whole list while the lesson room is open.
+  const chipsOn = appTab === "lesson" && !!authUser?.id;
+  const allLearnerSessions = React.useMemo(() => Object.values(learnerSessionsByTeacher || {}).flat(), [learnerSessionsByTeacher]);
+  const [chipConf] = useSessionConfirmations(chipsOn ? allLearnerSessions : []);
+  const chipNoShow = useNoShowBellRows("learner", authUser?.id, chipsOn);
+  const [chipAgenda, setChipAgenda] = useState({});
+  const [chipLinks, setChipLinks] = useState({});
+  React.useEffect(() => {
+    if (!chipsOn) return;
+    let live = true;
+    async function load() {
+      try {
+        const [ag, lk] = await Promise.all([
+          supabase.from("agenda_notes").select("teacher_id, session_id, content").eq("learner_id", authUser.id),
+          supabase.from("lesson_room_links").select("teacher_id, zoom_url, meet_url").eq("learner_id", authUser.id),
+        ]);
+        if (!live) return;
+        if (!ag.error && Array.isArray(ag.data)) {
+          const byT = {};
+          ag.data.forEach((r) => { (byT[r.teacher_id] = byT[r.teacher_id] || {})[r.session_id] = r.content; });
+          setChipAgenda(byT);
+        }
+        if (!lk.error && Array.isArray(lk.data)) {
+          const byT = {};
+          lk.data.forEach((r) => { byT[r.teacher_id] = { zoom: validZoomUrl(r.zoom_url) ? r.zoom_url : "", meet: validMeetUrl(r.meet_url) ? r.meet_url : "" }; });
+          setChipLinks(byT);
+        }
+      } catch { /* tables not reachable */ }
+    }
+    load();
+    const t = setInterval(() => { if (!document.hidden) load(); }, 15000);
+    return () => { live = false; clearInterval(t); };
+  }, [chipsOn, authUser?.id]);
+  useRoomSeenTick();
+  const teacherChipDot = (t) => roomPersonDot("learner", t.id, roomAttention({
+    role: "learner", other: t.id, sessions: learnerSessionsByTeacher[t.id] || [], msgs: conversations[t.id] || [],
+    priced: !!(t.teaching?.open && t.teaching?.price), payReady: payReadyIds ? isPayReady(t.id) : null,
+    conf: chipConf, noShowRows: chipNoShow, agenda: chipAgenda[t.id] || {}, links: chipLinks[t.id] || {},
+  }));
   const selected = teachers.find((t) => t.id === selectedId);
   const status = selectedId ? teachRequests[selectedId] : undefined;
   const acceptedTeachers = teachers.filter((t) => teachRequests[t.id] === "accepted");
@@ -17713,6 +17818,7 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
                   <button key={t.id} className={`lr-pill${t.id === activeLessonTeacher.id ? " is-on" : ""}`} onClick={() => setActiveLessonTeacherId(t.id)}
                     style={{ padding: "6px 14px", borderRadius: 20, fontSize: 13, fontWeight: t.id === activeLessonTeacher.id ? 700 : 500, border: t.id === activeLessonTeacher.id ? `2px solid ${C.brass}` : "none", background: SURF, color: t.id === activeLessonTeacher.id ? C.ivory : C.ivoryDim, cursor: "pointer", boxShadow: MODERN ? HAIR_RING : "0 2px 8px rgba(0,0,0,0.10), 0 0 0 1px rgba(0,0,0,0.06)" }}>
                     {t.name.split(" ")[0]}
+                    {teacherChipDot(t) && <RoomChipDot />}
                   </button>
                 ))}
               </div>
@@ -18241,20 +18347,8 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
   const learnerPriced = !!(teacher?.teaching?.open && teacher?.teaching?.price);
   const tabDots = useRoomTabDots({
     role: "learner", other: teacher?.id, tab,
-    chatTodo: (messages || []).some((m) => m.from === "them" && !m.readAt),
-    schedTodo: sessions.some((x) => x.status === "teacher_proposed" && !sessionTimePassed(x.date, x.time))
-      || (teacherPayReady === true && sessions.some((x) => awaitingPayment(x, learnerPriced) && !(x.paymentDueAt && new Date(x.paymentDueAt).getTime() <= Date.now()) && !tooLateToPay(x.date, x.time)))
-      || sessions.some((x) => confirmWindowOpen(x) && confBySession[x.id]?.teacher_confirmed_at && !confBySession[x.id]?.learner_confirmed_at)
-      || roomNoShow.some((r) => r.otherId === teacher?.id && r.type === "contested"),
-    schedKeys: [
-      ...sessions.filter((x) => x.status === "cancelled" && roomRecent(x)).map((x) => `cancel:${x.id}`),
-      ...Object.entries(learnerAgenda || {}).filter(([sid, txt]) => {
-        const x = sessions.find((y) => String(y.id) === String(sid));
-        return !!txt && !!x && roomRecent(x);
-      }).map(([sid, txt]) => `agenda:${sid}:${roomStrHash(typeof txt === "string" ? txt : JSON.stringify(txt))}`),
-      ...roomNoShow.filter((r) => r.otherId === teacher?.id && r.type !== "contested").map((r) => r.key),
-    ],
-    videoKeys: [zoomLink && `zoom:${zoomLink}`, meetLink && `meet:${meetLink}`].filter(Boolean),
+    ...roomAttention({ role: "learner", other: teacher?.id, sessions, msgs: messages || [], priced: learnerPriced, payReady: teacherPayReady,
+      conf: confBySession, noShowRows: roomNoShow, agenda: learnerAgenda, links: { zoom: zoomLink, meet: meetLink } }),
   });
 
   // Start checkout for one session. No optimistic write: lesson_sessions.paid
@@ -22831,17 +22925,14 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
   const roomNoShow = useNoShowBellRows("teacher", tid, !!tid);
   const tabDots = useRoomTabDots({
     role: "teacher", other: activeLearner?.id, tab: roomView === "students" ? tab : roomView,
-    chatTodo: msgs.some((m) => m.from === "them" && !m.readAt),
-    schedTodo: sessions.some((x) => x.status === "student_proposed" && !sessionTimePassed(x.date, x.time))
-      || sessions.some((x) => confirmWindowOpen(x) && confBySession[x.id]?.learner_confirmed_at && !confBySession[x.id]?.teacher_confirmed_at)
-      || roomNoShow.some((r) => r.otherId === activeLearner?.id && r.type === "reply"),
-    schedKeys: [
-      ...sessions.filter((x) => x.status === "confirmed" && x.paid && roomRecent(x)).map((x) => `paid:${x.id}`),
-      ...sessions.filter((x) => x.status === "cancelled" && roomRecent(x)).map((x) => `cancel:${x.id}`),
-      ...roomNoShow.filter((r) => r.otherId === activeLearner?.id && r.type !== "reply").map((r) => r.key),
-    ],
-    videoKeys: [],
+    ...roomAttention({ role: "teacher", other: activeLearner?.id, sessions, msgs, conf: confBySession, noShowRows: roomNoShow }),
   });
+  useRoomSeenTick();
+  // A name chip's dot, for any of this teacher's students.
+  const learnerChipDot = (l) => roomPersonDot("teacher", l.id, roomAttention({
+    role: "teacher", other: l.id, sessions: sessionsByLearner[l.id] || [], msgs: (conversations || {})[l.id] || [],
+    conf: confBySession, noShowRows: roomNoShow,
+  }));
   const teacherThemCount = msgs.filter(m => m.from === "them").length;
   const teacherUnread = activeLearner ? Math.max(0, teacherThemCount - (lastSeenByLearner[activeLearner.id] || 0)) : 0;
   React.useEffect(() => {
@@ -23084,6 +23175,7 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                     <button className={`lr-pill${activeLearner?.id === l.id ? " is-on" : ""}`} onClick={() => { setActiveLearner(l); setSelectedSessionId(null); setTab("chat"); }}
                       style={{ padding: "6px 14px", borderRadius: 20, fontSize: 13, fontWeight: activeLearner?.id === l.id ? 700 : 500, border: activeLearner?.id === l.id ? `2px solid ${C.brass}` : "none", background: SURF, color: activeLearner?.id === l.id ? C.ivory : C.ivoryDim, cursor: "pointer", boxShadow: MODERN ? HAIR_RING : "0 2px 8px rgba(0,0,0,0.10), 0 0 0 1px rgba(0,0,0,0.06)" }}>
                       {l.name.split(" ")[0]}
+                      {learnerChipDot(l) && <RoomChipDot />}
                     </button>
                     <button className="lr-pillx" onClick={(e) => { e.stopPropagation(); setConfirmRemoveId(l.id); }}
                       style={{ position: "absolute", top: -7, right: -7, width: 18, height: 18, borderRadius: "50%", background: C.inkSoft, color: C.ivoryDim, border: `1.5px solid ${C.inkLine}`, fontSize: 11, fontWeight: 700, lineHeight: 1, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", padding: 0 }}
