@@ -35,6 +35,7 @@
 // already_reported (409), server_error (500).
 import Stripe from "https://esm.sh/stripe@14?target=deno";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { formatLessonDate } from "../_shared/lessonDate.ts";
 
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!, {
   apiVersion: "2024-06-20",
@@ -260,8 +261,8 @@ Deno.serve(async (req) => {
     // have deleted their account since (lesson_sessions.teacher_id is then null).
     if (lessonSession.teacher_id) {
       const body = claim.kind === "no_show_claim"
-        ? `The learner reported that the ${lessonSession.session_date} session didn't take place. The payment is on hold. You have 48 hours to reply in your Sessions: either say you didn't make it (the learner is refunded in full) or say you were there and add your side; the Artium team then decides. If you don't reply, the learner is refunded automatically.`
-        : `The learner reported that the ${lessonSession.session_date} session didn't take place, but you said the learner didn't come. The payment is on hold while the Artium team reviews it; you don't need to do anything.`;
+        ? `The learner reported that the ${formatLessonDate(lessonSession.session_date, lessonSession.session_time)} session didn't take place. The payment is on hold. You have 48 hours to reply in your Sessions: either say you didn't make it (the learner is refunded in full) or say you were there and add your side; the Artium team then decides. If you don't reply, the learner is refunded automatically.`
+        : `The learner reported that the ${formatLessonDate(lessonSession.session_date, lessonSession.session_time)} session didn't take place, but you said the learner didn't come. The payment is on hold while the Artium team reviews it; you don't need to do anything.`;
       const { error: dmError } = await adminClient.from("direct_messages").insert({
         sender_id: user.id,
         recipient_id: lessonSession.teacher_id,

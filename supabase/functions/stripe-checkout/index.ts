@@ -170,13 +170,21 @@ Deno.serve(async (req) => {
   );
 
   try {
-    const { kind, teacherId, sessionId, successUrl, cancelUrl } = await req.json();
+    const { kind, teacherId, sessionId, successUrl, cancelUrl, preflight } = await req.json();
+    // preflight: true = run the learner and teacher checks only, then answer
+    // { ok: true } (no payments row, no Checkout). No redirect URLs needed.
+    const isPreflight = preflight === true;
 
-    if (!isAllowedUrl(successUrl) || !isAllowedUrl(cancelUrl)) {
+    if (!isPreflight && (!isAllowedUrl(successUrl) || !isAllowedUrl(cancelUrl))) {
       return new Response(JSON.stringify({ error: "Invalid redirect URL" }), { status: 400, headers: { ...CORS, "Content-Type": "application/json" } });
     }
     if (kind !== "lesson" && kind !== "promotion") {
       return new Response(JSON.stringify({ error: "Invalid kind" }), { status: 400, headers: { ...CORS, "Content-Type": "application/json" } });
+    }
+
+    if (isPreflight && kind === "promotion") {
+      // Nothing to check ahead of a promotion payment.
+      return new Response(JSON.stringify({ ok: true }), { headers: { ...CORS, "Content-Type": "application/json" } });
     }
 
     const currency = "eur";
@@ -273,6 +281,12 @@ Deno.serve(async (req) => {
         return new Response(JSON.stringify({ error: "teacher_not_ready" }), { status: 400, headers: { ...CORS, "Content-Type": "application/json" } });
       }
 
+      // Preflight stops here: everything above holds whether or not the
+      // lesson is confirmed yet. The checks below need the confirmed lesson.
+      if (isPreflight) {
+        return new Response(JSON.stringify({ ok: true }), { headers: { ...CORS, "Content-Type": "application/json" } });
+      }
+
       // A lesson charge is always tied to one lesson_sessions row — an
       // untracked charge has nothing for the webhook to flip paid=true on and
       // nothing for cancel-session / report-no-show to refund against. The
@@ -361,9 +375,14 @@ Deno.serve(async (req) => {
           try {
             existingCheckout = await stripe.checkout.sessions.retrieve(row.checkout_session_id);
           } catch (retrieveErr) {
-            // Unknown to Stripe: nothing can be paid through it, so the row
-            // is dead; fall through to expire it.
             console.error("stripe-checkout retrieve failed for", row.checkout_session_id, retrieveErr?.message);
+            // Only "unknown to Stripe" means the row is dead (nothing can be
+            // paid through it; fall through to expire it). Any other failure
+            // is a hiccup: the page may well be live, so don't expire its row
+            // or open a second one.
+            if (retrieveErr?.code !== "resource_missing") {
+              return new Response(JSON.stringify({ error: "payment_in_progress" }), { status: 409, headers: { ...CORS, "Content-Type": "application/json" } });
+            }
           }
           if (existingCheckout?.status === "open") {
             if (existingCheckout.url) {
@@ -519,10 +538,11 @@ Deno.serve(async (req) => {
       throw createErr;
     }
 
-    await adminClient
+    const { error: linkError } = await adminClient
       .from("payments")
       .update({ checkout_session_id: session.id, updated_at: new Date().toISOString() })
       .eq("id", payment.id);
+    if (linkError) console.error("stripe-checkout could not store checkout_session_id for payment", payment.id, linkError.message);
 
     return new Response(JSON.stringify({ url: session.url }), {
       headers: { ...CORS, "Content-Type": "application/json" },

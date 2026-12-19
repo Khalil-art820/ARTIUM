@@ -156,6 +156,18 @@ try {
     window.history.replaceState({}, "", u.pathname + (u.search || "") + u.hash);
   }
 } catch {}
+// Returning from a successful Stripe checkout: remember it for this page load
+// only (it drives the lesson room's "Payment processing…" hint), and drop the
+// param from the URL so a reload doesn't bring the hint back.
+let PAYMENT_RETURNED = false;
+try {
+  const u = new URL(window.location.href);
+  if (u.searchParams.get("payment") === "success") {
+    PAYMENT_RETURNED = true;
+    u.searchParams.delete("payment");
+    window.history.replaceState({}, "", u.pathname + (u.search || "") + u.hash);
+  }
+} catch {}
 const dateLocale = () => DATE_LOCALES[currentLanguage()] || DATE_LOCALES[readLang()] || "en-GB";
 // The whole app in the visitor's language from the first paint on: the page
 // stays hidden (at most a second) until the dictionary is in.
@@ -11536,6 +11548,29 @@ function useLockedFee(session) {
   return locked;
 }
 
+// True while a lesson's payment is disputed with the bank (payments rows this
+// account can read): cancelling is refused by the server then, so the cancel
+// dialogs say so instead of offering it.
+function usePaymentDisputed(sessionId) {
+  const [disputed, setDisputed] = React.useState(false);
+  React.useEffect(() => {
+    setDisputed(false);
+    if (!sessionId) return;
+    let live = true;
+    (async () => {
+      try {
+        const { data, error } = await supabase.from("payments").select("status")
+          .eq("lesson_session_id", sessionId).eq("kind", "lesson");
+        if (!live || error || !Array.isArray(data)) return;
+        const liveRow = data.some((r) => ["paid", "partially_refunded", "refunded"].includes(r.status));
+        setDisputed(!liveRow && data.some((r) => r.status === "disputed"));
+      } catch { /* table not reachable: the server still refuses */ }
+    })();
+    return () => { live = false; };
+  }, [sessionId]);
+  return disputed;
+}
+
 // Session reviews visible to this account (RLS: the session's teacher and
 // learner), only the columns they may read: {lesson_session_id: [rows]}.
 // Reloads on its 20 s poll and whenever something here changes a review
@@ -11863,6 +11898,7 @@ async function cancelUnpaidLesson(id) {
 function reportNoShowErrMsg(status, code) {
   const c = String(code || "");
   if (c === "payment_disputed") return "This payment is being reviewed by the bank, so it can't be reported until the review is over.";
+  if (c === "booking_restricted") return "You've reached the limit for no-show reports for now. Please contact the Artium team.";
   if (SERVER_ERR_MSG[c]) return SERVER_ERR_MSG[c];
   if (status === 401 || /^Unauthorized/i.test(c)) return "Please sign in again to report this.";
   if (/hasn't started/i.test(c)) return "This lesson hasn't started yet.";
@@ -13297,11 +13333,12 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
               {noShowRows.map((r) => {
                 const first = confirmNames[r.otherId] ? String(confirmNames[r.otherId]).split(" ")[0] : "";
                 const day = sessionDayLabel(r.date, r.time);
+                const dayAt = r.time ? `${day}, ${sessionClock(r.date, r.time)}` : day;
                 const text = r.type === "reply"
                   ? (first ? `${first} reported you didn't show up on ${day}. Reply by ${reviewWhen(r.respondBy)}.` : `Your learner reported you didn't show up on ${day}. Reply by ${reviewWhen(r.respondBy)}.`)
                   : r.outcome === "teacher_right"
-                    ? `Artium decided on the report for ${day} in your favour: you'll be paid.`
-                    : `Artium decided on the report for ${day}: the learner was refunded.`;
+                    ? `Artium decided on the report for ${dayAt} in your favour: you'll be paid.`
+                    : `Artium decided on the report for ${dayAt}: the learner was refunded.`;
                 const bellText = r.type === "decided" && r.publicReason
                   ? <>{text}<br />Artium's explanation: <span data-no-translate="">{r.publicReason}</span></>
                   : text;
@@ -16980,6 +17017,25 @@ function useLearnerBellFeed({ authUser, teachers, learnerSessionsByTeacher, onGo
     return () => { live = false; clearInterval(id); };
   }, [authUser?.id, enabled]);
 
+  // Lessons whose payment was refunded in full (payments rows this account can
+  // read): a payment made while the teacher was cancelling is refunded by the
+  // server even though the lesson never showed as paid.
+  const [refundedSessionIds, setRefundedSessionIds] = React.useState([]);
+  React.useEffect(() => {
+    if (!enabled || !authUser?.id) return;
+    let live = true;
+    async function load() {
+      try {
+        const { data, error } = await supabase.from("payments").select("lesson_session_id")
+          .eq("kind", "lesson").eq("status", "refunded").not("lesson_session_id", "is", null);
+        if (live && !error && Array.isArray(data)) setRefundedSessionIds(data.map((r) => r.lesson_session_id));
+      } catch { /* defensive: table not reachable yet */ }
+    }
+    load();
+    const id = setInterval(load, 15000);
+    return () => { live = false; clearInterval(id); };
+  }, [authUser?.id, enabled]);
+
   // demo/preview learners have no rows to read
   if (!enabled || !authUser?.id) return { count: 0, hasRows: false, rows: null, acknowledgeAll: () => {} };
 
@@ -17005,7 +17061,7 @@ function useLearnerBellFeed({ authUser, teachers, learnerSessionsByTeacher, onGo
   // The teacher cancelled a lesson (2026-12-12); read like unpaidGone.
   const teacherGone = allSess
     .filter((s) => otherCancelShown(s, "learner") && !ackUnpaidIds.includes(s.id) && !hiddenSessionIds().includes(s.id))
-    .map((s) => ({ id: s.id, teacherId: s.teacherId, when: sessionWhen(s), paid: !!s.paid }));
+    .map((s) => ({ id: s.id, teacherId: s.teacherId, when: sessionWhen(s), paid: !!s.paid || refundedSessionIds.includes(s.id) }));
   const newAgendaRows = agendaRows.filter((r) => new Date(r.updated_at).getTime() > ackAgendaTs);
 
   const newPropCount = proposals.filter((p) => !ackPropIds.includes(p.id)).length;
@@ -17173,6 +17229,7 @@ function useLearnerBellFeed({ authUser, teachers, learnerSessionsByTeacher, onGo
                 const named = teachers.some((t) => t.id === r.otherId && t.name);
                 const first = named ? String(teacherName(r.otherId)).split(" ")[0] : "";
                 const day = sessionDayLabel(r.date, r.time);
+                const dayAt = r.time ? `${day}, ${sessionClock(r.date, r.time)}` : day;
                 const mainTitle = r.type === "contested"
                   ? (r.kind === "no_show_disputed" ? `Add your side for the lesson on ${day}.` : first ? `${first} says they were there. Add your side.` : "Your teacher says they were there. Add your side.")
                   : r.type === "noreply"
@@ -17180,8 +17237,8 @@ function useLearnerBellFeed({ authUser, teachers, learnerSessionsByTeacher, onGo
                   : r.type === "admitted"
                     ? (first ? `${first} confirmed they missed your lesson on ${day}. You're being refunded in full.` : `Your teacher confirmed they missed your lesson on ${day}. You're being refunded in full.`)
                     : r.outcome === "teacher_right"
-                      ? `Artium decided on your report for ${day}: the lesson took place`
-                      : `Artium decided on your report for ${day}: refunded`;
+                      ? `Artium decided on your report for ${dayAt}: the lesson took place`
+                      : `Artium decided on your report for ${dayAt}: refunded`;
                 const decidedBell = r.type === "decided";
                 const title = decidedBell && ((r.outcome === "teacher_right") || r.publicReason)
                   ? <>{mainTitle}{r.outcome === "teacher_right" && <><br />This counts as a warning on your account.</>}{r.publicReason && <><br />Artium's explanation: <span data-no-translate="">{r.publicReason}</span></>}</>
@@ -18504,6 +18561,8 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
     try {
       const raw = sessionStorage.getItem(`artium_pending_pay_${teacher.id}`);
       if (!raw) return null;
+      // Only the load that follows the return from Stripe shows the hint.
+      if (!PAYMENT_RETURNED) { sessionStorage.removeItem(`artium_pending_pay_${teacher.id}`); return null; }
       const [id, ts] = raw.split("|");
       if (!ts || Date.now() - Number(ts) > 31 * 60 * 1000) { sessionStorage.removeItem(`artium_pending_pay_${teacher.id}`); return null; }
       return id || null;
@@ -18547,6 +18606,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
   const [cancelBusy, setCancelBusy] = useState(false);
   const [cancelPreviewId, setCancelPreviewId] = useState(null);
   const lockedFee = useLockedFee(sessions.find((x) => x.id === cancelPreviewId));
+  const cancelDisputed = usePaymentDisputed(cancelPreviewId ?? confirmCancelId);
   const [confirmNoShowId, setConfirmNoShowId] = useState(null);
   const [noShowBusy, setNoShowBusy] = useState(false);
 
@@ -18583,7 +18643,18 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
   // checkout for that same session straight away. A teacher with no lesson
   // price (free lessons) just gets a plain accept.
   const teacherPriced = !!(teacher.teaching?.open && teacher.teaching?.price);
-  function approveSession(id) {
+  async function approveSession(id) {
+    // A priced, unpaid lesson: ask stripe-checkout first (preflight) whether a
+    // payment could start, so a restricted account is refused before the lesson
+    // is confirmed. An older function ignores the flag and answers with a url:
+    // also a success.
+    if (teacherPriced && !sessions.find((x) => x.id === id)?.paid) {
+      const pre = await callEdge("stripe-checkout", { kind: "lesson", teacherId: teacher.id, sessionId: id, preflight: true });
+      if (!(pre.ok && (pre.data?.ok || pre.data?.url))) {
+        window.alert(serverErrMsg(pre.code, "Payment couldn't start. Please try again."));
+        return;
+      }
+    }
     const next = sessions.map((s) => s.id === id ? { ...s, status: "confirmed" } : s);
     persistSessions(next);
     setSelectedSessionId(id);
@@ -18695,6 +18766,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
       const data = await res.json();
       if (!res.ok) throw new Error(serverErrMsg(data?.error, "Something went wrong. Please try again."));
       persistSessions(sessions.map((x) => x.id === id ? { ...x, status: "cancelled" } : x));
+      setSelectedSessionId(null);
       let msg = `Cancelled — €${euroAmount(data.refundedCents)} refunded.`;
       // The server counts this account's late cancellations in the trailing
       // 30 days and hands the count back — repeated ones eventually 403 a
@@ -19081,6 +19153,9 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
             <div style={{ background: SURF, borderRadius: 16, padding: "28px 28px 24px", maxWidth: 340, width: "90%", boxShadow: "0 8px 32px rgba(0,0,0,0.18)", textAlign: "center" }}
               onClick={(e) => e.stopPropagation()}>
               <p style={{ fontSize: 16, fontWeight: 700, color: C.inkText, margin: "0 0 8px" }}>Cancel this lesson?</p>
+              {cancelDisputed ? (
+                <p style={{ fontSize: 13, color: RED_C, margin: "0 0 16px", lineHeight: 1.5 }}>{SERVER_ERR_MSG.payment_disputed}</p>
+              ) : (<>
               <p style={{ fontSize: 13, color: C.ivoryDim, margin: "0 0 6px", lineHeight: 1.5 }}>
                 Your lesson starts in {formatTimeUntilLabel(msUntil)}
               </p>
@@ -19093,15 +19168,16 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                 </p>
               )}
               {tier === "full" && <div style={{ marginBottom: 16 }} />}
+              </>)}
               <div style={{ display: "flex", gap: 10 }}>
                 <button onClick={() => setCancelPreviewId(null)}
                   style={{ flex: 1, padding: "10px 0", borderRadius: 10, border: `1px solid ${C.inkLine}`, background: "none", color: C.inkText, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
                   Keep lesson
                 </button>
-                <button onClick={() => { doCancelSession(cancelPreviewId); setCancelPreviewId(null); }} disabled={cancelBusy}
+                {!cancelDisputed && <button onClick={() => { doCancelSession(cancelPreviewId); setCancelPreviewId(null); }} disabled={cancelBusy}
                   style={{ flex: 1, padding: "10px 0", borderRadius: 10, border: "none", background: RED_C, color: "#fff", fontSize: 13, fontWeight: 600, cursor: cancelBusy ? "not-allowed" : "pointer", opacity: cancelBusy ? 0.6 : 1 }}>
                   Cancel lesson
-                </button>
+                </button>}
               </div>
             </div>
           </div>
@@ -19144,18 +19220,20 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
             <p style={{ fontSize: 16, fontWeight: 700, color: C.inkText, margin: "0 0 8px" }}>Cancel this session?</p>
             <p style={{ fontSize: 13, color: C.ivoryDim, margin: "0 0 20px", lineHeight: 1.5 }}>
               {sessions.find((x) => x.id === confirmCancelId)?.paid
-                ? `Your teacher changed this lesson's time. If you cancel, you get a full refund of €${teacher?.teaching?.price || ""}.`
-                : "Are you sure you want to remove this proposal? This cannot be undone."}
+                ? (cancelDisputed ? SERVER_ERR_MSG.payment_disputed : `Your teacher changed this lesson's time. If you cancel, you get a full refund of €${teacher?.teaching?.price || ""}.`)
+                : sessions.find((x) => x.id === confirmCancelId)?.status === "confirmed"
+                  ? "Are you sure you want to remove this lesson? This cannot be undone."
+                  : "Are you sure you want to remove this proposal? This cannot be undone."}
             </p>
             <div style={{ display: "flex", gap: 10 }}>
               <button onClick={() => setConfirmCancelId(null)}
                 style={{ flex: 1, padding: "10px 0", borderRadius: 10, border: `1px solid ${C.inkLine}`, background: "none", color: C.inkText, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
                 Keep it
               </button>
-              <button onClick={() => { doCancelSession(confirmCancelId); setConfirmCancelId(null); }}
+              {!(cancelDisputed && sessions.find((x) => x.id === confirmCancelId)?.paid) && <button onClick={() => { doCancelSession(confirmCancelId); setConfirmCancelId(null); }}
                 style={{ flex: 1, padding: "10px 0", borderRadius: 10, border: "none", background: RED_C, color: "#fff", fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
                 Yes, cancel
-              </button>
+              </button>}
             </div>
           </div>
         </div>
@@ -21406,7 +21484,23 @@ const TRANSFER_REASON = {
   no_show_claim: "Learner reported a no-show — investigation open",
   no_show_disputed: "No-show reported after the teacher marked the learner absent — investigation open",
   early_fraud_warning: "Stripe flagged possible card fraud: check the payment in Stripe, then Refund, Release or Close without payout",
+  session_no_show: "Lesson was reported as a no-show and no decision has cleared it",
+  missing_charge: "The Stripe charge or the teacher's payout account is missing on this payment",
+  reversal_failed: "Taking back the teacher's share failed: it is retried automatically",
 };
+const TRANSFER_REASON_GENERIC = "Payout held: check this payment before releasing";
+// When the payout is due: the latest of release_at and the lesson start
+// (frozen at payment, or the live date and time) + 48 h 10 min. Null when the
+// row has no lesson time and no release_at.
+function payoutDueAt(r) {
+  const DELAY = (48 * 60 + 10) * 60000;
+  const ms = [];
+  if (r.release_at) ms.push(new Date(r.release_at).getTime());
+  if (r.lesson_start_at) ms.push(new Date(r.lesson_start_at).getTime() + DELAY);
+  if (r.session_date && r.session_time) ms.push(sessionInstant(r.session_date, r.session_time).getTime() + DELAY);
+  const ok = ms.filter((x) => Number.isFinite(x));
+  return ok.length ? new Date(Math.max(...ok)) : null;
+}
 function paymentChips(r) {
   const { st, ts, promo } = paymentState(r); const out = [];
   const notApp = ts === "not_applicable" && r.is_new_flow !== false && !promo;
@@ -21463,7 +21557,7 @@ const SETTLEMENT_TEXT = {
   needs_admin: ["Finish it by hand in Payments (Refund or Release)", "bad"],
 };
 const PARTY_LABEL = { learner: "learner", teacher: "teacher", deleted_account: "Deleted account" };
-function AdminSessionReviews({ card, onOpenPayment }) {
+function AdminSessionReviews({ card, onOpenPayment, refreshTick = 0 }) {
   const [rows, setRows] = useState(null);
   const [gone, setGone] = useState(false);
   const [resolveId, setResolveId] = useState(null);
@@ -21507,6 +21601,9 @@ function AdminSessionReviews({ card, onOpenPayment }) {
     } catch { setGone(true); }
   }
   React.useEffect(() => { load(); }, []);
+  // The parent's 30 s / focus refresh: skipped while a decision form is open or
+  // being saved, so nothing typed is lost.
+  React.useEffect(() => { if (refreshTick > 0 && !resolveId && !busy) load(); /* eslint-disable-next-line */ }, [refreshTick]);
   const isOutcomeKind = (k) => k === "no_show_contest" || k === "no_show_disputed" || k === "no_show_claim";
   async function resolve(id, kind) {
     if (isOutcomeKind(kind) && !outcome) { setMsg("Choose who was right."); return; }
@@ -21790,6 +21887,24 @@ function AdminPayments({ card }) {
     else { setWantId(null); setMsg("That payment couldn't be found."); }
     /* eslint-disable-next-line */
   }, [wantId, rows, filter, more]);
+  // Keep the section fresh: every 30 s and when the window regains focus. The
+  // list is only reloaded while nothing is open or being typed (no payment
+  // detail, no note form, no action running, no extra pages loaded, no pending
+  // "open payment"); the totals are safe to refresh any time.
+  const liveRef = React.useRef(null);
+  liveRef.current = () => {
+    if (document.hidden) return;
+    loadTotals();
+    if (openId || askNote || note || busy || wantId || rows === null || rows.length > PAGE) return;
+    loadRows(false);
+  };
+  const [reviewsTick, setReviewsTick] = useState(0);
+  React.useEffect(() => {
+    const run = () => { if (document.hidden) return; liveRef.current && liveRef.current(); setReviewsTick((n) => n + 1); };
+    const id = setInterval(run, 30000);
+    window.addEventListener("focus", run);
+    return () => { clearInterval(id); window.removeEventListener("focus", run); };
+  }, []);
 
   const open = rows && openId ? rows.find((r) => r.id === openId) : null;
   const fmtDate = (d) => (d ? new Date(d).toLocaleDateString("en-GB") : "—");
@@ -21800,7 +21915,12 @@ function AdminPayments({ card }) {
     const gross0 = Number(r.gross_amount_cents) || 0;
     const net = (Number(r.teacher_amount_cents) || 0) - (gross0 > 0 ? Math.round((Number(r.teacher_amount_cents) || 0) * (Number(r.refunded_cents) || 0) / gross0) : 0);
     let text;
-    if (action === "release") text = `Release the payout of ${adminEur(net)} to ${r.teacher_name}? It will be paid out by the next payout run.`;
+    if (action === "release") {
+      const due = payoutDueAt({ ...r, release_at: null });
+      text = due && due.getTime() > Date.now()
+        ? `Release the payout of ${adminEur(net)} to ${r.teacher_name}? It is paid at the first payout run after ${parisStamp(due)} (Paris time). If the reason for the hold still applies, it goes back on hold.`
+        : `Release the payout of ${adminEur(net)} to ${r.teacher_name}? It is paid at the next payout run. If the reason for the hold still applies, it goes back on hold.`;
+    }
     else if (action === "refund") text = r.kind === "promotion"
       ? `Refund ${adminEur(left)} to ${r.learner_name}? This is a promotion payment, so no teacher is affected.`
       : r.is_new_flow === false
@@ -21863,7 +21983,7 @@ function AdminPayments({ card }) {
         )}
       </div>
 
-      <AdminSessionReviews card={card} onOpenPayment={openPaymentById} />
+      <AdminSessionReviews card={card} onOpenPayment={openPaymentById} refreshTick={reviewsTick} />
 
       {open ? (() => {
         const s = paymentState(open);
@@ -21871,11 +21991,15 @@ function AdminPayments({ card }) {
         const lines = [
           ["Created", fmtDate(open.created_at)], ["Lesson", `${open.session_date ? fmtDate(open.session_date) : "—"} ${open.session_time || ""}${open.session_time ? " (Paris time)" : ""}`.trim()],
           ["Type", open.kind === "promotion" ? "Promotion" : "Lesson"], ["Teacher", open.teacher_name || "—"], ["Learner", open.learner_name || "—"],
-          ["Gross", adminEur(open.gross_amount_cents)], ["Artium commission", adminEur(open.commission_cents)], ["Teacher share", adminEur(open.teacher_amount_cents)],
+          ["Gross", adminEur(open.gross_amount_cents)], ["Artium commission", adminEur(open.commission_cents)], ["Teacher share", (() => {
+            const g = Number(open.gross_amount_cents) || 0, t = Number(open.teacher_amount_cents) || 0, rf = Number(open.refunded_cents) || 0;
+            const sent = ["transferred", "partially_reversed", "reversed"].includes(open.transfer_status);
+            return rf > 0 && !sent && g > 0 ? `${adminEur(t)} (${adminEur(t - Math.round(t * rf / g))} after refunds)` : adminEur(t);
+          })()],
           ["Refunded", adminEur(open.refunded_cents)], ["Taken back from teacher", adminEur(open.transfer_reversed_cents)],
-          ["Payout due", fmtDate(open.release_at)], ["Paid out", fmtDate(open.transferred_at)],
+          ["Payout due", (() => { const d = payoutDueAt(open); return d ? `${parisStamp(d)} (Paris time)` : "—"; })()], ["Paid out", fmtDate(open.transferred_at)],
           ["Payment status", String(open.status || "—")], ["Payout status", String(open.transfer_status || "—")],
-          ["Note", open.last_transfer_error ? (TRANSFER_REASON[open.last_transfer_error] || open.last_transfer_error) : "—"],
+          ["Note", open.last_transfer_error ? (TRANSFER_REASON[open.last_transfer_error] || TRANSFER_REASON_GENERIC) : "—"],
         ];
         return (
           <div style={{ ...card }}>
@@ -23084,6 +23208,7 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
   const [recurring, setRecurring] = useState("none");
   const [recurringCount, setRecurringCount] = useState(4);
   const [confirmCancelId, setConfirmCancelId] = useState(null);
+  const cancelDisputed = usePaymentDisputed(confirmCancelId);
   const [showCounter, setShowCounter] = useState({});
   const [counterDate, setCounterDate] = useState({});
   const [counterTime, setCounterTime] = useState({});
@@ -23300,10 +23425,16 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
     // The pickers hold the teacher's own local time; Paris wall time is what is stored.
     const { date: d, time: t } = localToParisWall(counterDate[id], counterTime[id]);
     if (sessionTimePassed(d, t)) { window.alert("That time has already passed — pick a date and time later than now."); return; }
+    const before = sessions.find((x) => x.id === id);
     setSessions((prev) => prev.map((s) => s.id === id ? { ...s, date: d, time: t, status: "teacher_proposed" } : s));
     setShowCounter((prev) => ({ ...prev, [id]: false }));
     supabase.from("lesson_sessions").update({ session_date: d, session_time: t, status: "teacher_proposed", proposed_by: "teacher" }).eq("id", id).then(({ error }) => {
-      if (error) { console.error("proposeNewTime", error.message); window.alert(sessionErrMsg(error.message, "Something went wrong. Please try again.")); }
+      if (error) {
+        console.error("proposeNewTime", error.message);
+        // The move was refused: put the card back as it was.
+        if (before) setSessions((prev) => prev.map((s) => s.id === id ? before : s));
+        window.alert(sessionErrMsg(error.message, "Something went wrong. Please try again."));
+      }
     });
   }
 
@@ -23599,20 +23730,24 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
           </div>
           <div style={{ padding: "0 20px 32px" }}>
             {Object.entries(byMonth).map(([monthKey, sessions]) => {
-              const earnedCents = sessions.reduce((sum, s) => {
-                const pay = paymentsBySession[s.id];
-                if (pay?.status === "paid") return sum + pay.teacher_amount_cents;
-                // A partial refund reverses the transfer proportionally to
-                // how the original charge was split — this recomputes that
-                // same ratio purely for display, the server/Stripe already
-                // did the real, authoritative split.
-                if (pay?.status === "partially_refunded" && pay.gross_amount_cents > 0) {
-                  const clawback = Math.round(pay.refunded_cents * pay.teacher_amount_cents / pay.gross_amount_cents);
-                  return sum + pay.teacher_amount_cents - clawback;
+              // "Earned" is money actually sent to the teacher (transfers made,
+              // minus what was taken back); money still to come is shown apart.
+              // Both read my_lesson_payouts(); nothing shows if it is missing.
+              let earnedCents = 0, toComeCents = 0;
+              sessions.forEach((s) => {
+                const row = payoutsBySession[s.id];
+                if (!row) return;
+                const teacherC = Number(row.teacher_amount_cents) || 0;
+                const grossC = Number(row.gross_amount_cents) || 0;
+                const refundedC = Number(row.refunded_cents) || 0;
+                // A refund takes back the same share of the teacher's part as of the charge.
+                const share = grossC > 0 ? Math.round(teacherC * refundedC / grossC) : 0;
+                if (["transferred", "partially_reversed", "reversed"].includes(row.transfer_status)) {
+                  earnedCents += Math.max(0, teacherC - Math.max(Number(row.transfer_reversed_cents) || 0, share));
+                } else if (["none", "scheduled", "processing"].includes(row.transfer_status) && ["paid", "partially_refunded"].includes(row.payment_status)) {
+                  toComeCents += Math.max(0, teacherC - share);
                 }
-                if (!pay && s.status === "confirmed" && s.paid) return sum + s.student.price * 100;
-                return sum;
-              }, 0);
+              });
               const [y, m] = monthKey.split("-");
               const monthLabel = new Date(Number(y), Number(m) - 1, 1).toLocaleDateString(dateLocale(), { month: "long", year: "numeric" });
               const isOpen = !!openMonths[monthKey];
@@ -23622,7 +23757,7 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                     style={{ width: "100%", display: "flex", justifyContent: "space-between", alignItems: "center", padding: "11px 16px", background: C.inkSoft, border: "none", cursor: "pointer" }}>
                     <span style={{ fontSize: 13, fontWeight: 700, color: C.ivory }}>{monthLabel}</span>
                     <span style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                      {earnedCents > 0 && <span style={{ fontSize: 12, fontWeight: 700, color: OK_C }}>€{euroAmount(earnedCents)} earned</span>}
+                      {(earnedCents > 0 || toComeCents > 0) && <span style={{ fontSize: 12, fontWeight: 700, color: OK_C }}>{earnedCents > 0 && <span>€{euroAmount(earnedCents)} earned</span>}{earnedCents > 0 && toComeCents > 0 && " · "}{toComeCents > 0 && <span>€{euroAmount(toComeCents)} to come</span>}</span>}
                       <span style={{ fontSize: 11, color: C.ivoryDim }}>{sessions.length !== 1 ? `${sessions.length} sessions` : `${sessions.length} session`}</span>
                       <span style={{ fontSize: 14, color: C.ivoryDim }}>{isOpen ? "▲" : "▼"}</span>
                     </span>
@@ -24075,7 +24210,8 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
               const late = !!cs?.paid && timeUntil(cs) < CANCEL_FULL_H * 60 * 60 * 1000;
               return (
                 <p style={{ fontSize: 13, color: C.ivoryDim, margin: "0 0 20px", lineHeight: 1.5 }}>
-                  {!cs?.paid ? "Are you sure you want to cancel? This cannot be undone."
+                  {cs?.paid && cancelDisputed ? SERVER_ERR_MSG.payment_disputed
+                    : !cs?.paid ? "Are you sure you want to cancel? This cannot be undone."
                     : late ? "Your student gets a full refund. Cancelling less than 24 hours before the lesson is recorded on your account."
                     : "Your student gets a full refund. This cannot be undone."}
                 </p>
@@ -24086,10 +24222,10 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                 style={{ flex: 1, padding: "10px 0", borderRadius: 10, border: `1px solid ${C.inkLine}`, background: "none", color: C.inkText, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
                 Keep it
               </button>
-              <button onClick={() => { doCancelSession(confirmCancelId); setSelectedSessionId(null); setConfirmCancelId(null); }}
+              {!(cancelDisputed && sessions.find((x) => x.id === confirmCancelId)?.paid) && <button onClick={() => { doCancelSession(confirmCancelId); setSelectedSessionId(null); setConfirmCancelId(null); }}
                 style={{ flex: 1, padding: "10px 0", borderRadius: 10, border: "none", background: RED_C, color: "#fff", fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
                 Yes, cancel
-              </button>
+              </button>}
             </div>
           </div>
         </div>

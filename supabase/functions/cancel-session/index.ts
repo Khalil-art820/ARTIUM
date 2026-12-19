@@ -7,6 +7,7 @@
 // server_error (500).
 import Stripe from "https://esm.sh/stripe@14?target=deno";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { formatLessonDate } from "../_shared/lessonDate.ts";
 
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!, {
   apiVersion: "2024-06-20",
@@ -188,6 +189,43 @@ async function settleTransferAfterRefund(adminClient: ReturnType<typeof createCl
   }
 }
 
+// Closes the Stripe Checkout pages still open for a cancelled unpaid lesson, so
+// the learner can't pay on a page they left open. Best effort: the webhook
+// still refunds a payment that lands anyway, so a failure here is only logged.
+async function expireOpenCheckouts(adminClient: ReturnType<typeof createClient>, sessionId: string) {
+  try {
+    const { data: rows } = await adminClient
+      .from("payments")
+      .select("id, checkout_session_id")
+      .eq("lesson_session_id", sessionId)
+      .eq("kind", "lesson")
+      .eq("status", "pending")
+      .not("checkout_session_id", "is", null);
+    for (const row of rows ?? []) {
+      try {
+        const checkout = await stripe.checkout.sessions.retrieve(row.checkout_session_id);
+        if (checkout.status === "open") {
+          await stripe.checkout.sessions.expire(row.checkout_session_id);
+        } else if (checkout.status === "complete") {
+          // Paid (or settling): leave the row to the webhook.
+          continue;
+        }
+        // Expired by us or already by Stripe: the row is dead. Guarded so a
+        // row the webhook just marked paid is never touched.
+        await adminClient
+          .from("payments")
+          .update({ status: "expired", updated_at: new Date().toISOString() })
+          .eq("id", row.id)
+          .eq("status", "pending");
+      } catch (err) {
+        console.error("cancel-session: checkout expiry failed for payment", row.id, (err as Error)?.message);
+      }
+    }
+  } catch (err) {
+    console.error("cancel-session: checkout expiry lookup failed for session", sessionId, (err as Error)?.message);
+  }
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: CORS });
@@ -263,9 +301,10 @@ Deno.serve(async (req) => {
         sender_id: user.id,
         recipient_id: isTeacher ? lessonSession.learner_id : lessonSession.teacher_id,
         body: isTeacher
-          ? `This lesson on ${lessonSession.session_date} was cancelled by your teacher.`
-          : `This lesson on ${lessonSession.session_date} was cancelled by your student.`,
+          ? `This lesson on ${formatLessonDate(lessonSession.session_date, lessonSession.session_time)} was cancelled by your teacher.`
+          : `This lesson on ${formatLessonDate(lessonSession.session_date, lessonSession.session_time)} was cancelled by your student.`,
       });
+      await expireOpenCheckouts(adminClient, sessionId);
       return json({ refundedCents: 0, status: "cancelled_unpaid" });
     }
 
@@ -480,7 +519,7 @@ Deno.serve(async (req) => {
 
     const otherPartyId = isTeacher ? lessonSession.learner_id : lessonSession.teacher_id;
     const refundEuros = (refundCents / 100).toFixed(2);
-    const dateLabel = lessonSession.session_date;
+    const dateLabel = formatLessonDate(lessonSession.session_date, lessonSession.session_time);
     let body: string;
     if (isTeacher) {
       body = `This session on ${dateLabel} was cancelled by your teacher. €${refundEuros} has been refunded to you.`;
