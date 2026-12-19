@@ -23861,6 +23861,9 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
             <RoomTabs />
           </div>
           <div style={{ padding: "0 20px 32px" }}>
+            {/* The same "Your balance" card as Settings → Payment account
+                (all students; hidden when there is no payment account). */}
+            <TeacherBalanceCard profileId={teacherId} />
             {Object.entries(byMonth).map(([monthKey, sessions]) => {
               // "Earned" is money actually sent to the teacher (transfers made,
               // minus what was taken back); money still to come is shown apart.
