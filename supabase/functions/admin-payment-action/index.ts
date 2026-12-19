@@ -23,6 +23,15 @@
 //   close_no_payout  held -> not_applicable: the admin decides to neither pay
 //                    nor refund (rare, e.g. a fraud review). Needs note (1..200
 //                    characters), stored in the audit entry.
+//   withdraw_summary POST { action: 'withdraw_summary' } (no payment_id). Read-only, no audit row.
+//                    Response { ok, action, currency: 'eur', available_cents, pending_cents (platform
+//                    Stripe balance, eur), owed_cents, owed_count (new-flow lessons, status paid /
+//                    partially_refunded / disputed, transfer_status none / scheduled / processing /
+//                    held / failed: gross - refunded, still refundable or payable to the teacher),
+//                    safe_cents = max(0, min(available, available + pending - owed)),
+//                    short_cents = max(0, owed - (available + pending)),
+//                    payout_interval: the platform's payout schedule or null if unreadable }.
+//                    Balance or DB read failure -> server_error (500).
 //   evidence_url     POST { action: 'evidence_url', review_id, path } (no payment_id). Path must be
 //                    {review_id}/{uploader_id}/{uuid}.{ext} of THAT review (else invalid_path, 400).
 //                    Audit 'dispute.evidence_viewed' is written BEFORE signing. Response { url }:
@@ -92,7 +101,7 @@ function json(body: unknown, status = 200) {
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const ACTIONS = ["release", "refund", "close_no_payout", "resolve_review", "evidence_url"];
+const ACTIONS = ["release", "refund", "close_no_payout", "resolve_review", "evidence_url", "withdraw_summary"];
 const EVIDENCE_PATH_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(png|jpg|jpeg|webp|pdf)$/i;
 const SETTLED = ["paid", "partially_refunded"];
 
@@ -131,6 +140,64 @@ Deno.serve(async (req) => {
     const action = body?.action;
     const paymentId = body?.payment_id;
     if (typeof action !== "string" || !ACTIONS.includes(action)) return json({ error: "invalid_action" }, 400);
+
+    if (action === "withdraw_summary") {
+      // Read-only: no audit row (nothing changes, and no file content is exposed).
+      const sumEur = (list: Array<{ currency: string; amount: number }> | undefined) =>
+        (list ?? []).filter((b) => b.currency === "eur").reduce((s, b) => s + b.amount, 0);
+      let availableCents: number;
+      let pendingCents: number;
+      try {
+        const balance = await stripe.balance.retrieve();
+        availableCents = sumEur(balance.available);
+        pendingCents = sumEur(balance.pending);
+      } catch {
+        console.error("admin-payment-action balance read failed");
+        return json({ error: "server_error" }, 500);
+      }
+
+      // Money not yet Artium's: new-flow lessons whose teacher payout isn't final.
+      let owedCents = 0;
+      let owedCount = 0;
+      const PAGE = 1000;
+      for (let from = 0; ; from += PAGE) {
+        const { data: rows, error: owedError } = await adminClient
+          .from("payments")
+          .select("gross_amount_cents, refunded_cents")
+          .eq("kind", "lesson")
+          .not("teacher_account_id", "is", null)
+          .in("status", ["paid", "partially_refunded", "disputed"])
+          .in("transfer_status", ["none", "scheduled", "processing", "held", "failed"])
+          .order("id")
+          .range(from, from + PAGE - 1);
+        if (owedError) throw new Error("owed read failed");
+        for (const r of rows ?? []) {
+          owedCents += (r.gross_amount_cents ?? 0) - (r.refunded_cents ?? 0);
+          owedCount += 1;
+        }
+        if (!rows || rows.length < PAGE) break;
+      }
+
+      // The platform's own payout schedule; a failure here must not fail the action.
+      let payoutInterval: string | null = null;
+      try {
+        const acct = await stripe.accounts.retrieve();
+        const iv = acct?.settings?.payouts?.schedule?.interval;
+        payoutInterval = typeof iv === "string" ? iv : null;
+      } catch {
+        console.error("admin-payment-action payout schedule read failed");
+      }
+
+      const safeCents = Math.max(0, Math.min(availableCents, availableCents + pendingCents - owedCents));
+      const shortCents = Math.max(0, owedCents - (availableCents + pendingCents));
+      return json({
+        ok: true, action, currency: "eur",
+        available_cents: availableCents, pending_cents: pendingCents,
+        owed_cents: owedCents, owed_count: owedCount,
+        safe_cents: safeCents, short_cents: shortCents,
+        payout_interval: payoutInterval,
+      });
+    }
 
     if (action === "evidence_url") {
       const reviewId = body?.review_id;

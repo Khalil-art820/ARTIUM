@@ -21853,6 +21853,20 @@ function AdminPayments({ card }) {
   const reqRef = React.useRef(0);
   const totReqRef = React.useRef(0);
   const PAGE = 200;
+  // "Safe to withdraw now": live Stripe balance minus money not yet Artium's.
+  // null = loading, "hide" = server not deployed yet (an older admin-payment-action
+  // answers invalid_action, 400, or not_found, 404), "err" = failed.
+  const [wd, setWd] = useState(null);
+  const wdReqRef = React.useRef(0);
+  async function loadWithdraw() {
+    const my = ++wdReqRef.current;
+    const r = await callEdge("admin-payment-action", { action: "withdraw_summary" });
+    if (my !== wdReqRef.current) return;
+    if (r.ok && r.data && r.data.ok) setWd(r.data);
+    else if ((r.status === 400 && r.code === "invalid_action") || (r.status === 404 && r.code === "not_found")) setWd("hide");
+    else setWd((prev) => (prev && typeof prev === "object" ? prev : "err"));
+  }
+  React.useEffect(() => { loadWithdraw(); /* eslint-disable-next-line */ }, []);
 
   async function loadTotals() {
     if (!from || !to) return;
@@ -21896,7 +21910,7 @@ function AdminPayments({ card }) {
   const liveRef = React.useRef(null);
   liveRef.current = () => {
     if (document.hidden) return;
-    loadTotals();
+    loadTotals(); loadWithdraw();
     if (openId || askNote || note || busy || wantId || rows === null || rows.length > PAGE) return;
     loadRows(false);
   };
@@ -21948,10 +21962,10 @@ function AdminPayments({ card }) {
         setNote(""); setAskNote(false);
         if (action === "refund") {
           setRefunded((m) => ({ ...m, [r.id]: true }));
-          setTimeout(() => { loadRows(false); loadTotals(); }, 3000);
-          setTimeout(() => { loadRows(false); loadTotals(); }, 8000);
+          setTimeout(() => { loadRows(false); loadTotals(); loadWithdraw(); }, 3000);
+          setTimeout(() => { loadRows(false); loadTotals(); loadWithdraw(); }, 8000);
         }
-        await Promise.all([loadRows(false), loadTotals()]);
+        await Promise.all([loadRows(false), loadTotals(), loadWithdraw()]);
       }
     } catch { setMsg(PAYMENT_ERRORS.server_error); }
     setBusy(false);
@@ -21965,8 +21979,29 @@ function AdminPayments({ card }) {
   ] : [];
   const dateInput = { padding: "7px 10px", borderRadius: 10, border: `1px solid ${C.inkLine}`, background: warm("0.03"), color: C.ivory, fontSize: 13 };
 
+  const wdOk = wd && typeof wd === "object" ? wd : null;
+  const wdInterval = wdOk && wdOk.payout_interval && wdOk.payout_interval !== "manual" ? String(wdOk.payout_interval) : "";
+  const wdLine = { margin: "4px 0 0", fontSize: 13, color: C.ivoryDim };
+  const wdWarn = { margin: "8px 0 0", fontSize: 13, color: RED_C };
+
   return (
     <>
+      {wd !== "hide" && (
+        <div style={{ ...card }}>
+          <p style={{ margin: "0 0 4px", fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600, color: C.ivory }}>Safe to withdraw now</p>
+          {wd === "err" ? <p className="text-sm" style={{ color: C.ivoryDim }}>Couldn't load the Stripe balance. Try again later.</p>
+            : !wdOk ? <p className="text-sm" style={{ color: C.ivoryDim }}>Loading…</p> : (
+            <>
+              <p style={{ margin: "2px 0 0", fontSize: 28, fontWeight: 700, color: C.ivory }}>{adminEur(wdOk.safe_cents)}</p>
+              <p style={wdLine}>In Stripe: {adminEur(wdOk.available_cents)} available, {adminEur(wdOk.pending_cents)} on the way</p>
+              <p style={wdLine}>Not yours yet: {adminEur(wdOk.owed_cents)} from {Number(wdOk.owed_count) || 0} {Number(wdOk.owed_count) === 1 ? "lesson" : "lessons"} not finished or not yet paid out to the teacher</p>
+              <p style={{ margin: "8px 0 0", fontSize: 11.5, color: C.ivoryDim }}>Counted from Stripe's real balance, so Stripe's fees, refunds and disputes are already included. Your commission on a lesson becomes yours once the teacher's payout is sent.</p>
+              {Number(wdOk.short_cents) > 0 && <p style={wdWarn}>Short by {adminEur(wdOk.short_cents)}: money that belongs to teachers or students has already left Stripe, probably through automatic payouts to your bank.</p>}
+              {wdInterval && <p style={wdWarn}>Automatic payouts are on ({wdInterval}): Stripe sends your balance to your bank by itself, including teachers' money. Switch to Manual payouts in Stripe &gt; Settings &gt; Payouts.</p>}
+            </>
+          )}
+        </div>
+      )}
       <div style={{ ...card }}>
         <p style={{ margin: "0 0 4px", fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600, color: C.ivory }}>Payments</p>
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", margin: "8px 0 12px", fontSize: 13, color: C.ivoryDim }}>
