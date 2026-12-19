@@ -2090,5 +2090,21 @@
  "✕ Only YouTube, Facebook, Google Drive, Dropbox or Instagram links are accepted": "✕ Solo se aceptan enlaces de YouTube, Facebook, Google Drive, Dropbox o Instagram",
  "🔒 Cancel locked (": "🔒 Cancelación bloqueada (",
  "🔒 Modify locked (": "🔒 Modificación bloqueada (",
- "🔒 Unlocks once your video is approved": "🔒 Se desbloquea cuando se apruebe tu vídeo"
+ "🔒 Unlocks once your video is approved": "🔒 Se desbloquea cuando se apruebe tu vídeo",
+ "Your balance": "Tu saldo",
+ "Waiting at Artium: {0}": "En espera en Artium: {0}",
+ "Next payout: {0} on {1}": "Próximo pago: {0} el {1}",
+ "On hold: {0} (1 lesson). Open the lesson to see why.": "En pausa: {0} (1 clase). Abre la clase para ver el motivo.",
+ "On hold: {0} ({1} lessons). Open the lesson to see why.": "En pausa: {0} ({1} clases). Abre la clase para ver el motivo.",
+ "In your Stripe account: {0}": "En tu cuenta de Stripe: {0}",
+ "Stripe sends it to your bank automatically": "Stripe lo envía a tu banco automáticamente",
+ "Stripe sends it to your bank automatically (daily)": "Stripe lo envía a tu banco automáticamente (diario)",
+ "Stripe sends it to your bank automatically (weekly)": "Stripe lo envía a tu banco automáticamente (semanal)",
+ "Stripe sends it to your bank automatically (monthly)": "Stripe lo envía a tu banco automáticamente (mensual)",
+ "On its way to your bank: {0}, expected {1}": "De camino a tu banco: {0}, previsto el {1}",
+ "Recent payouts to your bank": "Pagos recientes a tu banco",
+ "failed: check your bank details in Stripe": "fallido: revisa tus datos bancarios en Stripe",
+ "on its way": "en camino",
+ "Amounts are after Artium's commission and any refunds.": "Los importes son después de la comisión de Artium y de cualquier reembolso.",
+ "Couldn't load your Stripe balance right now.": "No se pudo cargar tu saldo de Stripe en este momento."
 }

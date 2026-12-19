@@ -16201,6 +16201,100 @@ function TeachingPayoutsPanel({ profileId, onOpenPayment }) {
   );
 }
 
+/* ---- Settings → Payment account: "Your balance" ---- */
+// Two halves. "Waiting at Artium" comes from my_lesson_payouts(); the Stripe
+// half from the teacher-balance edge function. Until that function is deployed
+// the call 404s: the Stripe half is then left out without any error text.
+function TeacherBalanceCard({ profileId }) {
+  const [hasRow, setHasRow] = useState(false);
+  const [rows, setRows] = useState(null);       // my_lesson_payouts rows, null = loading
+  const [stripe, setStripe] = useState(null);   // teacher-balance data
+  const [stripeErr, setStripeErr] = useState(false);
+  const [noAccount, setNoAccount] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    let live = true;
+    const load = async () => {
+      try {
+        const [acc, pay, bal] = await Promise.all([
+          supabase.from("teacher_payout_accounts").select("profile_id").eq("profile_id", profileId).maybeSingle(),
+          supabase.rpc("my_lesson_payouts"),
+          callEdge("teacher-balance", {}),
+        ]);
+        if (!live) return;
+        setHasRow(!acc.error && !!acc.data);
+        setRows(!pay.error && Array.isArray(pay.data) ? pay.data : []);
+        setNoAccount(bal.ok && bal.data?.has_account === false);
+        if (bal.ok && bal.data?.has_account) { setStripe(bal.data); setStripeErr(false); }
+        else if (bal.ok) { setStripe(null); setStripeErr(false); }
+        else { setStripe(null); setStripeErr(bal.status !== 404); }
+      } catch { /* defensive: show what we have */ }
+      if (live) setLoaded(true);
+    };
+    load();
+    window.addEventListener("focus", load);
+    return () => { live = false; window.removeEventListener("focus", load); };
+  }, [profileId]);
+  if (!hasRow || noAccount) return null;
+  const loc = dateLocale();
+  const eur = (c) => new Intl.NumberFormat(loc, { style: "currency", currency: "EUR" }).format((Number(c) || 0) / 100);
+  const when = (iso) => { const d = iso ? new Date(iso) : null; return d && !Number.isNaN(d.getTime()) ? d.toLocaleString(loc, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : ""; };
+  const day = (iso) => { const d = iso ? new Date(iso) : null; return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString(loc, { day: "numeric", month: "short" }) : ""; };
+  const net = (r) => {
+    const gross = Number(r.gross_amount_cents) || 0, share = Number(r.teacher_amount_cents) || 0;
+    return share - (gross > 0 ? Math.round(share * (Number(r.refunded_cents) || 0) / gross) : 0);
+  };
+  const list = rows || [];
+  const paid = (r) => r.payment_status === "paid" || r.payment_status === "partially_refunded";
+  const waiting = list.filter((r) => paid(r) && ["none", "scheduled", "processing"].includes(r.transfer_status));
+  const hold = list.filter((r) => r.transfer_status === "held" || r.transfer_status === "failed" || r.payment_status === "disputed");
+  const waitingSum = waiting.reduce((s, r) => s + net(r), 0);
+  const holdSum = hold.reduce((s, r) => s + net(r), 0);
+  const next = waiting.filter((r) => r.transfer_status === "scheduled" && r.release_at && !Number.isNaN(new Date(r.release_at).getTime()))
+    .sort((a, b) => new Date(a.release_at) - new Date(b.release_at))[0];
+  const nextRows = waiting.filter((r) => r.transfer_status === "scheduled" && r.release_at && next && r.release_at === next.release_at);
+  const interval = stripe?.schedule?.interval;
+  const intervalNote = interval === "daily" ? "Stripe sends it to your bank automatically (daily)"
+    : interval === "weekly" ? "Stripe sends it to your bank automatically (weekly)"
+    : interval === "monthly" ? "Stripe sends it to your bank automatically (monthly)"
+    : "Stripe sends it to your bank automatically";
+  const payouts = (stripe?.payouts || []).slice(0, 5);
+  const line = { margin: "6px 0 0", fontSize: 13, color: C.inkText, lineHeight: 1.5 };
+  const small = { margin: "2px 0 0", fontSize: 12, color: C.ivoryDim, lineHeight: 1.45 };
+  return (
+    <div style={{ marginBottom: 16, padding: "12px 14px", borderRadius: 10, border: `1px solid ${C.inkLine}`, background: warm("0.05") }}>
+      <p style={{ margin: 0, fontSize: 12, fontWeight: 700, color: C.brassLabel, textTransform: "uppercase", letterSpacing: "0.06em" }}>Your balance</p>
+      {!loaded ? <p style={small}>Loading…</p> : <>
+        <p style={{ ...line, fontWeight: 700 }}>{`Waiting at Artium: ${eur(waitingSum)}`}</p>
+        {next && <p style={small}>{`Next payout: ${eur(nextRows.reduce((s, r) => s + net(r), 0))} on ${when(next.release_at)}`}</p>}
+        {hold.length > 0 && <p style={{ ...small, color: RED_C }}>{hold.length === 1
+          ? `On hold: ${eur(holdSum)} (1 lesson). Open the lesson to see why.`
+          : `On hold: ${eur(holdSum)} (${hold.length} lessons). Open the lesson to see why.`}</p>}
+        {stripe && <>
+          <p style={{ ...line, marginTop: 12, fontWeight: 700 }}>{`In your Stripe account: ${eur((Number(stripe.available_cents) || 0) + (Number(stripe.pending_cents) || 0))}`}</p>
+          <p style={small}>{intervalNote}</p>
+          {Number(stripe.in_transit_cents) > 0 && <p style={line}>{`On its way to your bank: ${eur(stripe.in_transit_cents)}, expected ${day(stripe.next_arrival)}`}</p>}
+          {payouts.length > 0 && <>
+            <p style={{ ...small, marginTop: 12, fontWeight: 700 }}>Recent payouts to your bank</p>
+            {payouts.map((p, i) => (
+              <div key={i} style={{ display: "flex", gap: 8, justifyContent: "space-between", marginTop: 3, fontSize: 12.5, color: p.status === "failed" ? RED_C : C.inkText }}>
+                <span>{day(p.arrival)}</span>
+                <span style={{ textAlign: "right" }}>
+                  {p.status === "failed" ? <span style={{ marginRight: 8 }}>failed: check your bank details in Stripe</span>
+                    : (p.status === "pending" || p.status === "in_transit") ? <span style={{ marginRight: 8, color: C.ivoryDim }}>on its way</span> : null}
+                  <span style={{ fontWeight: 600 }}>{eur(p.amount_cents)}</span>
+                </span>
+              </div>
+            ))}
+          </>}
+        </>}
+        {stripeErr && <p style={small}>Couldn't load your Stripe balance right now.</p>}
+        <p style={{ ...small, marginTop: 12, fontSize: 11.5 }}>Amounts are after Artium's commission and any refunds.</p>
+      </>}
+    </div>
+  );
+}
+
 /* ---- Settings → Payment account ---- */
 // A full page for an approved teacher's payout setup. It hosts the same
 // TeachingPayoutsPanel Edit profile → Teaching shows (one piece of logic), with
@@ -16213,6 +16307,7 @@ function PaymentAccountPage({ profileId, compliance, authEmail, onDone, onProfil
   return (
     <main style={{ maxWidth: 560, margin: "0 auto", padding: "22px 16px 96px", color: C.inkText }}>
       <TeacherStatusBanner profileId={profileId} compliance={compliance} hidePayout />
+      <TeacherBalanceCard profileId={profileId} />
       <PayoutSection profileId={profileId} compliance={compliance} authEmail={authEmail} countries={countries} deps={deps}
         onDone={onDone} onProfileSaved={onProfileSaved} />
     </main>

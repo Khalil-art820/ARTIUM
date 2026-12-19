@@ -2090,5 +2090,21 @@
  "✕ Only YouTube, Facebook, Google Drive, Dropbox or Instagram links are accepted": "✕ Only YouTube, Facebook, Google Drive, Dropbox or Instagram links are accepted",
  "🔒 Cancel locked (": "🔒 Cancel locked (",
  "🔒 Modify locked (": "🔒 Modify locked (",
- "🔒 Unlocks once your video is approved": "🔒 Unlocks once your video is approved"
+ "🔒 Unlocks once your video is approved": "🔒 Unlocks once your video is approved",
+ "Your balance": "Your balance",
+ "Waiting at Artium: {0}": "Waiting at Artium: {0}",
+ "Next payout: {0} on {1}": "Next payout: {0} on {1}",
+ "On hold: {0} (1 lesson). Open the lesson to see why.": "On hold: {0} (1 lesson). Open the lesson to see why.",
+ "On hold: {0} ({1} lessons). Open the lesson to see why.": "On hold: {0} ({1} lessons). Open the lesson to see why.",
+ "In your Stripe account: {0}": "In your Stripe account: {0}",
+ "Stripe sends it to your bank automatically": "Stripe sends it to your bank automatically",
+ "Stripe sends it to your bank automatically (daily)": "Stripe sends it to your bank automatically (daily)",
+ "Stripe sends it to your bank automatically (weekly)": "Stripe sends it to your bank automatically (weekly)",
+ "Stripe sends it to your bank automatically (monthly)": "Stripe sends it to your bank automatically (monthly)",
+ "On its way to your bank: {0}, expected {1}": "On its way to your bank: {0}, expected {1}",
+ "Recent payouts to your bank": "Recent payouts to your bank",
+ "failed: check your bank details in Stripe": "failed: check your bank details in Stripe",
+ "on its way": "on its way",
+ "Amounts are after Artium's commission and any refunds.": "Amounts are after Artium's commission and any refunds.",
+ "Couldn't load your Stripe balance right now.": "Couldn't load your Stripe balance right now."
 }

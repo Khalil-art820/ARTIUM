@@ -2090,5 +2090,21 @@
  "✕ Only YouTube, Facebook, Google Drive, Dropbox or Instagram links are accepted": "✕ Alleen links van YouTube, Facebook, Google Drive, Dropbox of Instagram worden geaccepteerd",
  "🔒 Cancel locked (": "🔒 Annuleren vergrendeld (",
  "🔒 Modify locked (": "🔒 Wijzigen vergrendeld (",
- "🔒 Unlocks once your video is approved": "🔒 Ontgrendelt zodra je video is goedgekeurd"
+ "🔒 Unlocks once your video is approved": "🔒 Ontgrendelt zodra je video is goedgekeurd",
+ "Your balance": "Je saldo",
+ "Waiting at Artium: {0}": "Wacht bij Artium: {0}",
+ "Next payout: {0} on {1}": "Volgende uitbetaling: {0} op {1}",
+ "On hold: {0} (1 lesson). Open the lesson to see why.": "In de wacht: {0} (1 les). Open de les om te zien waarom.",
+ "On hold: {0} ({1} lessons). Open the lesson to see why.": "In de wacht: {0} ({1} lessen). Open de les om te zien waarom.",
+ "In your Stripe account: {0}": "In je Stripe-account: {0}",
+ "Stripe sends it to your bank automatically": "Stripe stuurt het automatisch naar je bank",
+ "Stripe sends it to your bank automatically (daily)": "Stripe stuurt het automatisch naar je bank (dagelijks)",
+ "Stripe sends it to your bank automatically (weekly)": "Stripe stuurt het automatisch naar je bank (wekelijks)",
+ "Stripe sends it to your bank automatically (monthly)": "Stripe stuurt het automatisch naar je bank (maandelijks)",
+ "On its way to your bank: {0}, expected {1}": "Onderweg naar je bank: {0}, verwacht op {1}",
+ "Recent payouts to your bank": "Recente uitbetalingen naar je bank",
+ "failed: check your bank details in Stripe": "mislukt: controleer je bankgegevens in Stripe",
+ "on its way": "onderweg",
+ "Amounts are after Artium's commission and any refunds.": "Bedragen zijn na Artiums commissie en eventuele terugbetalingen.",
+ "Couldn't load your Stripe balance right now.": "Je Stripe-saldo kon nu niet worden geladen."
 }
