@@ -43,6 +43,11 @@
 //     backoff, 8 tries); after that, reverse by hand in the Stripe Dashboard and
 //     clear the column.
 //
+// Also checked at release time (step 4): a fraud warning on the charge holds the
+// payout as 'early_fraud_warning' even if the webhook never saw it (it can arrive
+// just before checkout.session.completed). Only an admin Release logged AFTER the
+// newest warning (admin_audit_log payment.admin_release) lets it through.
+//
 // Never trusted from the database: whether a lesson is due (live start read each
 // time, malformed times fail closed), refunds and disputes (read from Stripe).
 //
@@ -462,6 +467,19 @@ async function processOne(p: Payment): Promise<Outcome> {
     // 4. Stripe's figures for the charge.
     const charge = await stripe.charges.retrieve(p.charge_id);
     if (await hasOpenDispute(charge)) return await hold(p, "dispute_open");
+    // Safety net: a fraud warning that reached the row too late to freeze it
+    // still stops the payout, unless an admin released it after the warning.
+    const warnings = await stripe.radar.earlyFraudWarnings.list({ charge: charge.id, limit: 10 });
+    if (warnings.data.length) {
+      const newestMs = Math.max(...warnings.data.map((w) => w.created)) * 1000;
+      const { data: adminRelease, error: releaseError } = await adminClient.from("admin_audit_log")
+        .select("id")
+        .eq("action", "payment.admin_release").eq("entity", "payments").eq("entity_id", p.id)
+        .gt("created_at", new Date(newestMs).toISOString())
+        .limit(1);
+      if (releaseError) return await release(p, new Date(Date.now() + 5 * 60 * 1000));
+      if (!adminRelease?.length) return await hold(p, "early_fraud_warning", "payment.early_fraud_warning");
+    }
     const amount = p.teacher_amount_cents - share(p.teacher_amount_cents, p.gross_amount_cents, charge.amount_refunded);
     if (amount <= 0) {
       await adminClient.from("payments")

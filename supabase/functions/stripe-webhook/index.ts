@@ -60,6 +60,13 @@ async function cancelSessionIfUnfunded(lessonSessionId: string | null | undefine
 // release-transfers sends the teacher's share 48 hours + 10 minutes after the lesson starts.
 // transfer_status: scheduled -> processing -> transferred -> (partially_)reversed.
 // Old-flow payments ('not_applicable') keep Stripe's reverse_transfer behaviour.
+//
+// Events can arrive in any order: a fraud warning or dispute may land before
+// checkout.session.completed, when no row has the payment intent yet. So
+// scheduleTransfer looks for both on the charge: an open dispute marks the row
+// 'disputed' + held 'dispute_open', a fraud warning holds it 'early_fraud_warning'.
+// charge.dispute.closed (any outcome but lost) re-reads Stripe's refund total, since
+// charge.refunded only records refunded_cents (not the status) on a disputed row.
 
 // Lesson start (Paris wall clock) -> UTC. Same conversion as report-no-show /
 // cancel-session; keep the three in step.
@@ -118,9 +125,19 @@ async function scheduleTransfer(match: { paymentId?: string; sessionId?: string 
   }
   if (!paymentIntentId) throw new Error("paid lesson without payment intent");
 
-  const intent = await stripe.paymentIntents.retrieve(paymentIntentId);
+  const intent = await stripe.paymentIntents.retrieve(paymentIntentId, { expand: ["latest_charge"] });
+  const charge = typeof intent.latest_charge === "string" || !intent.latest_charge ? null : intent.latest_charge;
   const chargeId = typeof intent.latest_charge === "string" ? intent.latest_charge : intent.latest_charge?.id;
   if (!chargeId) throw new Error("paid lesson without charge");
+
+  // A dispute or fraud warning can arrive before this event (the webhook found
+  // no row to mark then), so look for one now. Open dispute wins over a warning.
+  let openDispute = false;
+  if (charge?.disputed) {
+    const disputes = await stripe.disputes.list({ charge: chargeId, limit: 10 });
+    openDispute = disputes.data.some((d) => ["needs_response", "under_review", "warning_needs_response", "warning_under_review"].includes(d.status));
+  }
+  const fraudWarning = openDispute ? null : (await stripe.radar.earlyFraudWarnings.list({ charge: chargeId, limit: 1 })).data[0] ?? null;
 
   const { data: lesson } = p.lesson_session_id
     ? await adminClient.from("lesson_sessions").select("session_date, session_time").eq("id", p.lesson_session_id).maybeSingle()
@@ -144,8 +161,36 @@ async function scheduleTransfer(match: { paymentId?: string; sessionId?: string 
   // A release time already in the past is fine: the next cron run pays it.
   // lesson_start_at is the start as it was when paid: a reschedule can only
   // delay the payout, never bring it before this + 48 h 10 min.
+  const times = { charge_id: chargeId, release_at: releaseAt.toISOString(), lesson_start_at: new Date(startMs).toISOString(), updated_at: new Date().toISOString() };
+  if (openDispute) {
+    // Same marks charge.dispute.created would have set; dispute.closed resolves them.
+    const { data: marked } = await adminClient.from("payments")
+      .update({ ...times, status: "disputed", transfer_status: "held", last_transfer_error: "dispute_open" })
+      .eq("id", p.id).eq("transfer_status", "none").in("status", ["paid", "partially_refunded"])
+      .select("id");
+    if (marked?.length) await audit("payment.transfer_blocked", p.id, { reason: "dispute_open", found_at: "payment_completed" });
+    return;
+  }
+  if (fraudWarning) {
+    // Only an admin lifts this hold (Release / Refund / Close without payout).
+    const { data: marked } = await adminClient.from("payments")
+      .update({ ...times, transfer_status: "held", last_transfer_error: "early_fraud_warning" })
+      .eq("id", p.id).eq("transfer_status", "none")
+      .select("id");
+    if (marked?.length) {
+      await audit("payment.early_fraud_warning", p.id, {
+        warning_id: fraudWarning.id,
+        fraud_type: fraudWarning.fraud_type,
+        actionable: fraudWarning.actionable,
+        transfer_status: "held",
+        was_transfer_status: "none",
+        found_at: "payment_completed",
+      });
+    }
+    return;
+  }
   await adminClient.from("payments")
-    .update({ charge_id: chargeId, transfer_status: "scheduled", release_at: releaseAt.toISOString(), lesson_start_at: new Date(startMs).toISOString(), updated_at: new Date().toISOString() })
+    .update({ ...times, transfer_status: "scheduled" })
     .eq("id", p.id).eq("transfer_status", "none");
 }
 
@@ -499,6 +544,14 @@ Deno.serve(async (req) => {
             .eq("payment_intent_id", paymentIntentId)
             // An open dispute keeps its marker until charge.dispute.closed.
             .neq("status", "disputed");
+          // A disputed row keeps its status but still records the refund, so
+          // charge.dispute.closed (which re-reads Stripe anyway) and the admin
+          // screens never see a stale 0.
+          await adminClient
+            .from("payments")
+            .update({ refunded_cents: charge.amount_refunded, updated_at: new Date().toISOString() })
+            .eq("payment_intent_id", paymentIntentId)
+            .eq("status", "disputed");
 
           // A refund issued from the Stripe dashboard must not leave a live
           // paid session behind: once the whole charge is back, the lesson
@@ -642,12 +695,41 @@ Deno.serve(async (req) => {
             .eq("payment_intent_id", paymentIntentId)
             .maybeSingle();
           const newFlow = !!row?.teacher_account_id;
-          if (dispute.status === "won" || dispute.status === "warning_closed") {
-            // Funds stay with us (a closed warning never became a dispute).
-            // If part of the charge had been refunded before, it still is.
+          // Every outcome except lost: Stripe's own refund figures decide, not the
+          // row's (a refund made while the dispute was open may not be on it).
+          const notLost = dispute.status === "won" || dispute.status === "warning_closed" || dispute.status === "charge_refunded";
+          let stripeRefunded = row?.refunded_cents ?? 0;
+          let fullyRefunded = false;
+          if (notLost && row) {
+            const disputedChargeId = typeof dispute.charge === "string" ? dispute.charge : dispute.charge?.id;
+            const charge = await stripe.charges.retrieve(disputedChargeId);
+            stripeRefunded = charge.amount_refunded;
+            fullyRefunded = charge.amount_refunded >= charge.amount;
+          }
+          if (notLost && fullyRefunded) {
+            // Everything went back to the learner: never re-queue the payout.
             await adminClient
               .from("payments")
-              .update({ status: (row?.refunded_cents ?? 0) > 0 ? "partially_refunded" : "paid", updated_at: new Date().toISOString() })
+              .update({ status: "refunded", refunded_cents: stripeRefunded, updated_at: new Date().toISOString() })
+              .eq("payment_intent_id", paymentIntentId)
+              .in("status", ["disputed", "paid", "partially_refunded"]);
+            if (newFlow) {
+              if (["none", "scheduled", "held", "failed"].includes(row!.transfer_status)) {
+                await adminClient.from("payments")
+                  .update({ transfer_status: "not_applicable", updated_at: new Date().toISOString() })
+                  .eq("id", row!.id).in("transfer_status", ["none", "scheduled", "held", "failed"]);
+              } else if (["transferred", "partially_reversed"].includes(row!.transfer_status)) {
+                await syncTransferReversal(row as TransferRow, { refundedCents: stripeRefunded });
+              }
+            }
+            // The money is gone, so the lesson can't stay a live paid one.
+            await cancelSessionIfUnfunded(row?.lesson_session_id);
+          } else if (notLost) {
+            // Funds stay with us (a closed warning never became a dispute).
+            // Any refund Stripe shows (even a partial one made as a settlement) stays.
+            await adminClient
+              .from("payments")
+              .update({ status: stripeRefunded > 0 ? "partially_refunded" : "paid", refunded_cents: stripeRefunded, updated_at: new Date().toISOString() })
               .eq("payment_intent_id", paymentIntentId)
               .eq("status", "disputed");
             if (newFlow) {
@@ -688,22 +770,6 @@ Deno.serve(async (req) => {
                   .select("id");
                 if (requeued?.length) await audit("payment.dispute_won_requeued", row!.id, { dispute_id: dispute.id });
                 else await audit("payment.dispute_won_needs_review", row!.id, { dispute_id: dispute.id, transfer_status: "reversed" });
-              }
-            }
-          } else if (dispute.status === "charge_refunded") {
-            // We refunded the charge ourselves to settle it.
-            await adminClient
-              .from("payments")
-              .update({ status: "refunded", updated_at: new Date().toISOString() })
-              .eq("payment_intent_id", paymentIntentId)
-              .in("status", ["disputed", "paid", "partially_refunded"]);
-            if (newFlow) {
-              if (["none", "scheduled", "held", "failed"].includes(row!.transfer_status)) {
-                await adminClient.from("payments")
-                  .update({ transfer_status: "not_applicable", updated_at: new Date().toISOString() })
-                  .eq("id", row!.id).in("transfer_status", ["none", "scheduled", "held", "failed"]);
-              } else if (["transferred", "partially_reversed"].includes(row!.transfer_status)) {
-                await syncTransferReversal(row as TransferRow, { full: true });
               }
             }
           } else if (dispute.status === "lost") {

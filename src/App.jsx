@@ -12057,12 +12057,12 @@ function TeacherNoShowPanel({ session, review, learnerName, uid, compact, style 
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [note, setNote] = useState("");
+  const [side, setSide] = useState("");
+  const [sideFiles, setSideFiles] = useState([]);
   if (!review || !CLAIM_KINDS.includes(review.kind)) return null;
   const nm = learnerName ? String(learnerName).split(" ")[0] : "";
   const label = compact ? null : noShowLabel(session, [review], "teacher", learnerName);
   const canReply = canReplyNoShow(review);
-  const [side, setSide] = useState("");
-  const [sideFiles, setSideFiles] = useState([]);
   const awaitingAdmin = review.stage === "awaiting_admin";
   // A contested claim already carries the teacher's message; only the disputed case asks for it here.
   const needsSide = awaitingAdmin && !review.teacher_message_at && !(review.kind === "no_show_claim" && review.teacher_reply === "contested");
