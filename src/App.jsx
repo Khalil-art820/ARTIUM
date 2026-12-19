@@ -18646,11 +18646,13 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
   async function approveSession(id) {
     // A priced, unpaid lesson: ask stripe-checkout first (preflight) whether a
     // payment could start, so a restricted account is refused before the lesson
-    // is confirmed. An older function ignores the flag and answers with a url:
-    // also a success.
+    // is confirmed. Only a refusal that would also stop the payment blocks the
+    // accept; anything else (an older function without preflight answers
+    // invalid_session for a lesson not yet confirmed, a network blip) falls
+    // through to the usual flow, which reports its own errors.
     if (teacherPriced && !sessions.find((x) => x.id === id)?.paid) {
       const pre = await callEdge("stripe-checkout", { kind: "lesson", teacherId: teacher.id, sessionId: id, preflight: true });
-      if (!(pre.ok && (pre.data?.ok || pre.data?.url))) {
+      if (!pre.ok && ["booking_restricted", "teacher_not_ready"].includes(pre.code)) {
         window.alert(serverErrMsg(pre.code, "Payment couldn't start. Please try again."));
         return;
       }
