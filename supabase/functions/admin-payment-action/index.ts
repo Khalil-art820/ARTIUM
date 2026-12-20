@@ -32,6 +32,16 @@
 //                    short_cents = max(0, owed - (available + pending)),
 //                    payout_interval: the platform's payout schedule or null if unreadable }.
 //                    Balance or DB read failure -> server_error (500).
+//   set_payout_schedule  POST { action: 'set_payout_schedule', interval: 'manual' | 'daily' } (no
+//                    payment_id). Sets the payout schedule of EVERY teacher connected account
+//                    (teacher_payout_accounts.stripe_account_id) through the Stripe API: 'manual' for the
+//                    locked flow (the teacher's share stays on their Stripe balance until Artium pays it
+//                    out), 'daily' to go back. Safe to repeat. Audit 'payout_schedule.set' (entity
+//                    'teacher_payout_accounts', entity id 'all') is written BEFORE any account is touched;
+//                    the per-account outcome follows as 'payout_schedule.set_result' (best effort).
+//                    Response { ok, action, interval, total, updated, failed, results: [{ account_id,
+//                    ok, error? }] } where error is a Stripe error code (never Stripe's text). One
+//                    account failing never stops the others. invalid_interval (400) for anything else.
 //   evidence_url     POST { action: 'evidence_url', review_id, path } (no payment_id). Path must be
 //                    {review_id}/{uploader_id}/{uuid}.{ext} of THAT review (else invalid_path, 400).
 //                    Audit 'dispute.evidence_viewed' is written BEFORE signing. Response { url }:
@@ -101,7 +111,7 @@ function json(body: unknown, status = 200) {
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const ACTIONS = ["release", "refund", "close_no_payout", "resolve_review", "evidence_url", "withdraw_summary"];
+const ACTIONS = ["release", "refund", "close_no_payout", "resolve_review", "evidence_url", "withdraw_summary", "set_payout_schedule"];
 const EVIDENCE_PATH_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(png|jpg|jpeg|webp|pdf)$/i;
 const SETTLED = ["paid", "partially_refunded"];
 
@@ -197,6 +207,65 @@ Deno.serve(async (req) => {
         safe_cents: safeCents, short_cents: shortCents,
         payout_interval: payoutInterval,
       });
+    }
+
+    if (action === "set_payout_schedule") {
+      const interval = body?.interval;
+      if (interval !== "manual" && interval !== "daily") return json({ error: "invalid_interval" }, 400);
+
+      const accountIds: string[] = [];
+      const PAGE = 1000;
+      for (let from = 0; ; from += PAGE) {
+        const { data: rows, error: accountsError } = await adminClient
+          .from("teacher_payout_accounts")
+          .select("stripe_account_id")
+          .not("stripe_account_id", "is", null)
+          .order("profile_id")
+          .range(from, from + PAGE - 1);
+        if (accountsError) throw new Error("accounts read failed");
+        for (const r of rows ?? []) accountIds.push(r.stripe_account_id as string);
+        if (!rows || rows.length < PAGE) break;
+      }
+
+      // Audit BEFORE any account is touched: no record, no change.
+      const { error: scheduleAuditError } = await adminClient.rpc("write_audit_log", {
+        p_action: "payout_schedule.set",
+        p_entity: "teacher_payout_accounts",
+        p_entity_id: "all",
+        p_changes: { by: user.id, interval, accounts: accountIds.length },
+      });
+      if (scheduleAuditError) {
+        console.error("admin-payment-action audit failed", "payout_schedule.set");
+        throw new Error("audit write failed");
+      }
+
+      // A few at a time; one failing account (restricted, deleted, access
+      // revoked) is recorded and the rest carry on.
+      const results: { account_id: string; ok: boolean; error?: string }[] = [];
+      const CONCURRENCY = 5;
+      for (let i = 0; i < accountIds.length; i += CONCURRENCY) {
+        const batch = accountIds.slice(i, i + CONCURRENCY);
+        const done = await Promise.all(batch.map(async (accountId) => {
+          try {
+            await stripe.accounts.update(accountId, { settings: { payouts: { schedule: { interval } } } });
+            return { account_id: accountId, ok: true };
+          } catch (err) {
+            const code = (err as Stripe.errors.StripeError)?.code ?? "error";
+            console.error("admin-payment-action payout schedule failed", code);
+            return { account_id: accountId, ok: false, error: code };
+          }
+        }));
+        results.push(...done);
+      }
+      const updated = results.filter((r) => r.ok).length;
+      const { error: resultAuditError } = await adminClient.rpc("write_audit_log", {
+        p_action: "payout_schedule.set_result",
+        p_entity: "teacher_payout_accounts",
+        p_entity_id: "all",
+        p_changes: { by: user.id, interval, updated, failed: results.length - updated, failed_accounts: results.filter((r) => !r.ok).map((r) => ({ account_id: r.account_id, error: r.error })) },
+      });
+      if (resultAuditError) console.error("admin-payment-action audit failed", "payout_schedule.set_result");
+      return json({ ok: true, action, interval, total: results.length, updated, failed: results.length - updated, results });
     }
 
     if (action === "evidence_url") {

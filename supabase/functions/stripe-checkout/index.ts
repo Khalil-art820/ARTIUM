@@ -1,5 +1,6 @@
 import Stripe from "https://esm.sh/stripe@14?target=deno";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { readChargeFlow } from "../_shared/chargeFlow.ts";
 
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!, {
   apiVersion: "2024-06-20",
@@ -203,6 +204,8 @@ Deno.serve(async (req) => {
     // Late-cancellation fee fixed at booking (lesson payments only).
     let lateFeePct: number | null = null;
     let productName: string;
+    // Locked flow (see _shared/chargeFlow.ts), decided once per lesson payment.
+    let locked = false;
 
     if (kind === "lesson") {
       if (!teacherId) {
@@ -281,10 +284,63 @@ Deno.serve(async (req) => {
         return new Response(JSON.stringify({ error: "teacher_not_ready" }), { status: 400, headers: { ...CORS, "Content-Type": "application/json" } });
       }
 
+      // Locked flow (platform_settings 'charge_flow'; see _shared/chargeFlow.ts):
+      // a destination charge puts the teacher's share on the teacher's own
+      // Stripe balance at once, so the account must be able to receive
+      // transfers, and must be on manual payouts: on any other schedule the
+      // money would be paid out to the teacher's bank on its own, and the lock
+      // would be gone. Read live from Stripe: payout_status above only says
+      // charges + payouts are enabled. In separate mode none of this runs.
+      const flow = await readChargeFlow(adminClient);
+      locked = flow.mode === "locked";
+      if (locked) {
+        let account: Stripe.Account;
+        try {
+          account = await stripe.accounts.retrieve(payout.stripe_account_id);
+        } catch (acctErr) {
+          console.error("stripe-checkout connected account read failed", acctErr?.code ?? "error");
+          return new Response(JSON.stringify({ error: "server_error" }), { status: 500, headers: { ...CORS, "Content-Type": "application/json" } });
+        }
+        if (account.capabilities?.transfers !== "active") {
+          return new Response(JSON.stringify({ error: "teacher_not_ready" }), { status: 400, headers: { ...CORS, "Content-Type": "application/json" } });
+        }
+        // An account still on a schedule (created before the switch, and not yet
+        // moved by admin-payment-action) is put on manual right here before a
+        // real payment; if that fails the payment is refused. Preflight only reads.
+        if (!isPreflight && account.settings?.payouts?.schedule?.interval !== "manual") {
+          try {
+            await stripe.accounts.update(payout.stripe_account_id, { settings: { payouts: { schedule: { interval: "manual" } } } });
+          } catch (schedErr) {
+            console.error("stripe-checkout could not set manual payouts", schedErr?.code ?? "error");
+            return new Response(JSON.stringify({ error: "teacher_not_ready" }), { status: 400, headers: { ...CORS, "Content-Type": "application/json" } });
+          }
+        }
+      }
+
       // Preflight stops here: everything above holds whether or not the
       // lesson is confirmed yet. The checks below need the confirmed lesson.
       if (isPreflight) {
-        return new Response(JSON.stringify({ ok: true }), { headers: { ...CORS, "Content-Type": "application/json" } });
+        if (!locked) {
+          return new Response(JSON.stringify({ ok: true }), { headers: { ...CORS, "Content-Type": "application/json" } });
+        }
+        // Locked flow: tell the app when payment opens (null = open now, or
+        // unknown). Never a refusal: a far-ahead lesson can still be approved.
+        let paymentOpensAt: string | null = null;
+        if (typeof sessionId === "string" && UUID_RE.test(sessionId)) {
+          const { data: preSession } = await adminClient
+            .from("lesson_sessions")
+            .select("session_date, session_time")
+            .eq("id", sessionId)
+            .eq("teacher_id", teacherId)
+            .eq("learner_id", user.id)
+            .maybeSingle();
+          if (preSession) {
+            const preStartMs = parisWallClockToUtc(preSession.session_date, preSession.session_time).getTime();
+            const opensMs = preStartMs - flow.windowDays * 24 * 60 * 60 * 1000;
+            if (Number.isFinite(opensMs) && opensMs > Date.now()) paymentOpensAt = new Date(opensMs).toISOString();
+          }
+        }
+        return new Response(JSON.stringify({ ok: true, payment_opens_at: paymentOpensAt }), { headers: { ...CORS, "Content-Type": "application/json" } });
       }
 
       // A lesson charge is always tied to one lesson_sessions row — an
@@ -326,6 +382,18 @@ Deno.serve(async (req) => {
       sessionDueMs = lessonSession.payment_due_at ? Date.parse(lessonSession.payment_due_at) : null;
       if (!(startMs - Date.now() >= MIN_LEAD_MS)) {
         return new Response(JSON.stringify({ error: "session_too_soon", code: "session_too_soon" }), { status: 400, headers: { ...CORS, "Content-Type": "application/json" } });
+      }
+
+      // Locked flow: the money is held for the teacher on Stripe, which must pay
+      // it out within 90 days, so a lesson can be paid only from windowDays
+      // before it starts. Refused before any payments row exists. The lesson
+      // stays confirmed and unpaid until the window opens (the payment deadline
+      // above is unchanged).
+      if (locked) {
+        const opensMs = startMs - flow.windowDays * 24 * 60 * 60 * 1000;
+        if (opensMs > Date.now()) {
+          return new Response(JSON.stringify({ error: "payment_not_open", code: "payment_not_open", opens_at: new Date(opensMs).toISOString() }), { status: 409, headers: { ...CORS, "Content-Type": "application/json" } });
+        }
       }
 
       // Country gate on the paying learner. A null country_code (every
@@ -443,6 +511,19 @@ Deno.serve(async (req) => {
       sessionParams.payment_intent_data = {
         transfer_group: `lesson_${sessionId}`,
       };
+      if (locked) {
+        // Locked flow: a destination charge. Stripe moves the teacher's share
+        // (amount minus Artium's fee) to the teacher's account as soon as the
+        // charge settles, and the account's manual payouts keep it there until
+        // Artium releases it. No on_behalf_of: Artium stays the merchant and
+        // the statement name. application_fee_amount is the same commission as
+        // the separate flow (omitted when 0: nothing to take).
+        sessionParams.payment_intent_data = {
+          ...sessionParams.payment_intent_data,
+          transfer_data: { destination: payout.stripe_account_id },
+          ...(commissionCents > 0 ? { application_fee_amount: commissionCents } : {}),
+        };
+      }
     } else {
       // One paid promotion per account. The UI hides the button once paid,
       // but the ledger is the enforcement: a crafted request gets refused too.
@@ -480,6 +561,9 @@ Deno.serve(async (req) => {
         // Set only on the new flow; release-transfers pays this account. Null
         // marks a destination charge (old flow) or a promotion.
         teacher_account_id: teacherAccountId,
+        // Locked flow only; separate-flow rows keep the column's default
+        // ('separate'), so that insert is unchanged.
+        ...(kind === "lesson" && locked ? { charge_flow: "locked" } : {}),
         kind,
         currency,
         gross_amount_cents: grossCents,

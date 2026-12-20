@@ -61,6 +61,15 @@ async function cancelSessionIfUnfunded(lessonSessionId: string | null | undefine
 // transfer_status: scheduled -> processing -> transferred -> (partially_)reversed.
 // Old-flow payments ('not_applicable') keep Stripe's reverse_transfer behaviour.
 //
+// LOCKED flow (payments.charge_flow = 'locked', see _shared/chargeFlow.ts): the
+// charge is a destination charge, so Stripe has ALREADY moved the teacher's
+// share to the teacher's account (charge.transfer, stored in transfer_id) and
+// release-transfers must never create another transfer for it. scheduleTransfer
+// records the charge, that transfer and the release time, runs the same
+// completion-time dispute / fraud-warning checks, and leaves the row 'scheduled'
+// for the (later) payout-release step. transfer_status 'transferred' is NOT used
+// for it: nothing has been paid out to the teacher's bank yet.
+//
 // Events can arrive in any order: a fraud warning or dispute may land before
 // checkout.session.completed, when no row has the payment intent yet. So
 // scheduleTransfer looks for both on the charge: an open dispute marks the row
@@ -111,7 +120,7 @@ async function audit(action: string, entityId: string, changes: Record<string, u
 async function scheduleTransfer(match: { paymentId?: string; sessionId?: string }, paymentIntentId: string | undefined) {
   const { data: p } = await adminClient
     .from("payments")
-    .select("id, kind, status, teacher_account_id, transfer_status, lesson_session_id")
+    .select("id, kind, status, teacher_account_id, transfer_status, lesson_session_id, charge_flow")
     .match(match.paymentId ? { id: match.paymentId } : { checkout_session_id: match.sessionId })
     .maybeSingle();
   if (!p || p.kind !== "lesson" || p.transfer_status !== "none") return;
@@ -130,6 +139,15 @@ async function scheduleTransfer(match: { paymentId?: string; sessionId?: string 
   const chargeId = typeof intent.latest_charge === "string" ? intent.latest_charge : intent.latest_charge?.id;
   if (!chargeId) throw new Error("paid lesson without charge");
 
+  // Locked flow: the destination charge's automatic transfer to the teacher.
+  // Stripe creates it with the charge, so a missing one is a hiccup: throw and
+  // let Stripe retry rather than store a row release could mistake for unpaid.
+  const locked = p.charge_flow === "locked";
+  const chargeTransfer = charge?.transfer;
+  const lockedTransferId = locked ? (typeof chargeTransfer === "string" ? chargeTransfer : chargeTransfer?.id ?? null) : null;
+  if (locked && !lockedTransferId) throw new Error("locked payment without destination transfer");
+  const lockedCols = locked ? { transfer_id: lockedTransferId } : {};
+
   // A dispute or fraud warning can arrive before this event (the webhook found
   // no row to mark then), so look for one now. Open dispute wins over a warning.
   let openDispute = false;
@@ -144,7 +162,7 @@ async function scheduleTransfer(match: { paymentId?: string; sessionId?: string 
     : { data: null };
   if (!lesson) {
     // No start time to count from: an admin must look at it.
-    await adminClient.from("payments").update({ charge_id: chargeId, transfer_status: "held", updated_at: new Date().toISOString() })
+    await adminClient.from("payments").update({ charge_id: chargeId, ...lockedCols, transfer_status: "held", updated_at: new Date().toISOString() })
       .eq("id", p.id).eq("transfer_status", "none");
     await audit("payment.transfer_blocked", p.id, { reason: "no_session" });
     return;
@@ -152,7 +170,7 @@ async function scheduleTransfer(match: { paymentId?: string; sessionId?: string 
   const startMs = parisWallClockToUtc(lesson.session_date, lesson.session_time).getTime();
   if (!Number.isFinite(startMs)) {
     // A malformed time can't be counted from: an admin must look at it.
-    await adminClient.from("payments").update({ charge_id: chargeId, transfer_status: "held", updated_at: new Date().toISOString() })
+    await adminClient.from("payments").update({ charge_id: chargeId, ...lockedCols, transfer_status: "held", updated_at: new Date().toISOString() })
       .eq("id", p.id).eq("transfer_status", "none");
     await audit("payment.transfer_blocked", p.id, { reason: "bad_session_time" });
     return;
@@ -161,7 +179,7 @@ async function scheduleTransfer(match: { paymentId?: string; sessionId?: string 
   // A release time already in the past is fine: the next cron run pays it.
   // lesson_start_at is the start as it was when paid: a reschedule can only
   // delay the payout, never bring it before this + 48 h 10 min.
-  const times = { charge_id: chargeId, release_at: releaseAt.toISOString(), lesson_start_at: new Date(startMs).toISOString(), updated_at: new Date().toISOString() };
+  const times = { charge_id: chargeId, ...lockedCols, release_at: releaseAt.toISOString(), lesson_start_at: new Date(startMs).toISOString(), updated_at: new Date().toISOString() };
   if (openDispute) {
     // Same marks charge.dispute.created would have set; dispute.closed resolves them.
     const { data: marked } = await adminClient.from("payments")
@@ -348,7 +366,7 @@ Deno.serve(async (req) => {
         const { data: updatedRows, error: paidError } = await (paymentId
           ? paidQuery.eq("id", paymentId)
           : paidQuery.eq("checkout_session_id", session.id)
-        ).select("id, lesson_session_id, teacher_account_id");
+        ).select("id, lesson_session_id, teacher_account_id, charge_flow");
 
         if (paidError) {
           if (paidError.code === "23505") {
@@ -361,11 +379,13 @@ Deno.serve(async (req) => {
             // charge and keeps reverse_transfer.
             const { data: dupRow } = await adminClient
               .from("payments")
-              .select("teacher_account_id")
+              .select("teacher_account_id, charge_flow")
               .match(paymentId ? { id: paymentId } : { checkout_session_id: session.id })
               .maybeSingle();
             if (paymentIntentId) {
-              await stripe.refunds.create(dupRow?.teacher_account_id
+              // A locked-flow duplicate IS a destination charge (the teacher's
+              // account already holds the share): it needs reverse_transfer too.
+              await stripe.refunds.create(dupRow?.teacher_account_id && dupRow.charge_flow !== "locked"
                 ? { payment_intent: paymentIntentId }
                 : { payment_intent: paymentIntentId, reverse_transfer: true, refund_application_fee: true });
             }
@@ -387,17 +407,20 @@ Deno.serve(async (req) => {
         {
           let lessonSessionId: string | null | undefined = updatedRows?.[0]?.lesson_session_id;
           let paidRowId: string | undefined = updatedRows?.[0]?.id;
-          let paidRowAccount: string | null | undefined = updatedRows?.[0]?.teacher_account_id;
+          // A plain platform charge (separate flow) has a teacher_account_id and
+          // is refunded plainly; a destination charge (old flow: no account id;
+          // locked flow: charge_flow 'locked') needs reverse_transfer.
+          let paidRowAccount: string | null | undefined = updatedRows?.[0]?.charge_flow === "locked" ? null : updatedRows?.[0]?.teacher_account_id;
           if (!updatedRows || updatedRows.length === 0) {
             const { data: existingRow } = await adminClient
               .from("payments")
-              .select("id, lesson_session_id, teacher_account_id, status, payment_intent_id")
+              .select("id, lesson_session_id, teacher_account_id, charge_flow, status, payment_intent_id")
               .match(paymentId ? { id: paymentId } : { checkout_session_id: session.id })
               .maybeSingle();
             lessonSessionId = existingRow && existingRow.status === "paid" && existingRow.payment_intent_id === (paymentIntentId || null)
               ? existingRow.lesson_session_id : null;
             paidRowId = existingRow?.id;
-            paidRowAccount = existingRow?.teacher_account_id;
+            paidRowAccount = existingRow?.charge_flow === "locked" ? null : existingRow?.teacher_account_id;
           }
           // The money arrived on a session that is already cancelled (the
           // unpaid-lesson job got there first: an async payment, or a Checkout

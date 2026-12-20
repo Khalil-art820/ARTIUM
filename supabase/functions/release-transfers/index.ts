@@ -48,6 +48,14 @@
 // just before checkout.session.completed). Only an admin Release logged AFTER the
 // newest warning (admin_audit_log payment.admin_release) lets it through.
 //
+// LOCKED-FLOW payments (payments.charge_flow = 'locked', destination charges, see
+// _shared/chargeFlow.ts) are NEVER touched by the transfer path below: Stripe already
+// moved the teacher's share to the teacher's account when the learner paid, so a
+// transfer here would pay the teacher twice. Three guards, all on charge_flow:
+// the due-selection, the claim in processOne, and scheduleMissed. Such a row sits
+// 'scheduled' (release_at set by the webhook) until the payout-release step, which
+// is a separate, later piece of work.
+//
 // Never trusted from the database: whether a lesson is due (live start read each
 // time, malformed times fail closed), refunds and disputes (read from Stripe).
 //
@@ -71,6 +79,8 @@
 //      anything that arrived meanwhile is reversed straight away.
 import Stripe from "https://esm.sh/stripe@14?target=deno";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { readChargeFlow } from "../_shared/chargeFlow.ts";
+import { formatLessonDate } from "../_shared/lessonDate.ts";
 
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!, {
   apiVersion: "2024-06-20",
@@ -397,6 +407,8 @@ async function processOne(p: Payment): Promise<Outcome> {
     .update({ transfer_status: "processing", updated_at: new Date().toISOString() })
     .eq("id", p.id)
     .eq("transfer_status", "scheduled")
+    // Never claim a locked-flow row: its teacher share is already on the teacher's account.
+    .eq("charge_flow", "separate")
     .select("id")
     .maybeSingle();
   if (claimError || !claimed) return "skipped";
@@ -587,6 +599,9 @@ async function scheduleMissed() {
     .eq("kind", "lesson")
     .eq("transfer_status", "none")
     .not("teacher_account_id", "is", null)
+    // A locked-flow row is scheduled by the webhook alone (it also stores the
+    // destination transfer); it is never rescued here.
+    .eq("charge_flow", "separate")
     .in("status", ["paid", "partially_refunded"])
     .lt("created_at", new Date(Date.now() - STUCK_AFTER_MS).toISOString())
     .order("updated_at", { ascending: true })
@@ -654,6 +669,60 @@ async function retryReversals(): Promise<number> {
   return done;
 }
 
+// Locked flow only: tell the learner, once, that payment is open for a lesson
+// accepted further ahead than the payment window (stripe-checkout refuses it
+// until start - window_days). Piggybacks on this every-minute run: the same
+// shared code formats the date and writes the chat message the other automatic
+// notices use (cancel-session), no second cron. Never throws into the run.
+//
+// The first writer wins: payment_window_notified_at is set first, with a
+// conditional update, and the message follows, so two overlapping runs can't
+// send two. If the message fails the mark is cleared again (retried next run).
+// Only sessions whose window opened in the last 3 days are looked at: after a
+// switch to 'locked', lessons whose window was already open are not announced.
+// A session touched after its window opened was confirmed inside the window (the
+// learner went straight to Checkout), so it is marked without a message.
+async function notifyPaymentWindows(): Promise<void> {
+  const flow = await readChargeFlow(adminClient);
+  if (flow.mode !== "locked") return;
+  const DAY = 24 * 60 * 60 * 1000;
+  const nowMs = Date.now();
+  const { data: rows, error } = await adminClient
+    .from("lesson_sessions")
+    .select("id, teacher_id, learner_id, session_date, session_time, updated_at")
+    .eq("status", "confirmed")
+    .eq("paid", false)
+    .is("payment_window_notified_at", null)
+    // A priced lesson that can still be paid (payment_due_at is null for free ones).
+    .not("payment_due_at", "is", null)
+    .gt("payment_due_at", new Date(nowMs).toISOString())
+    .gte("session_date", new Date(nowMs + (flow.windowDays - 3) * DAY).toISOString().slice(0, 10))
+    .lte("session_date", new Date(nowMs + (flow.windowDays + 1) * DAY).toISOString().slice(0, 10))
+    .order("session_date", { ascending: true })
+    .limit(50);
+  if (error) { console.error("release-transfers: payment-window select failed"); return; }
+  for (const r of rows ?? []) {
+    const startMs = parisWallClockToUtc(r.session_date, r.session_time).getTime();
+    const opensMs = startMs - flow.windowDays * DAY;
+    if (!Number.isFinite(opensMs) || opensMs > nowMs || opensMs < nowMs - 3 * DAY) continue;
+    const confirmedInWindow = !!r.updated_at && Date.parse(r.updated_at) >= opensMs;
+    const { data: claimed } = await adminClient.from("lesson_sessions")
+      .update({ payment_window_notified_at: new Date().toISOString() })
+      .eq("id", r.id).is("payment_window_notified_at", null)
+      .select("id");
+    if (!claimed?.length || confirmedInWindow) continue;
+    const { error: sendError } = await adminClient.from("direct_messages").insert({
+      sender_id: r.teacher_id,
+      recipient_id: r.learner_id,
+      body: `Payment is now open for your lesson on ${formatLessonDate(r.session_date, r.session_time)}. Open your Sessions to pay and secure it.`,
+    });
+    if (sendError) {
+      console.error("release-transfers: payment-window message failed for session", r.id);
+      await adminClient.from("lesson_sessions").update({ payment_window_notified_at: null }).eq("id", r.id);
+    }
+  }
+}
+
 Deno.serve(async (req) => {
   if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
 
@@ -679,6 +748,8 @@ Deno.serve(async (req) => {
       .select("id, lesson_session_id, teacher_account_id, teacher_profile_id, charge_id, currency, gross_amount_cents, teacher_amount_cents, transfer_attempts, release_at, lesson_start_at")
       .eq("kind", "lesson")
       .eq("transfer_status", "scheduled")
+      // Locked-flow rows wait for the payout-release step; never transfer for them.
+      .eq("charge_flow", "separate")
       .lte("release_at", new Date().toISOString())
       .in("status", ["paid", "partially_refunded"])
       .order("release_at", { ascending: true })
@@ -692,6 +763,9 @@ Deno.serve(async (req) => {
     }
 
     if (Date.now() - startedAt <= RUN_BUDGET_MS) counts.reversals = await retryReversals();
+    if (Date.now() - startedAt <= RUN_BUDGET_MS) {
+      try { await notifyPaymentWindows(); } catch (err) { console.error("release-transfers: payment-window notices failed", errorCode(err)); }
+    }
   } catch (err) {
     console.error("release-transfers failed", (err as Error)?.message);
     return json({ error: "server_error", ...counts }, 500);
