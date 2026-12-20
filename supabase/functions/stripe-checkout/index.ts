@@ -1,6 +1,7 @@
 import Stripe from "https://esm.sh/stripe@14?target=deno";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { readChargeFlow } from "../_shared/chargeFlow.ts";
+import { markOldFlowPayoutsOwed } from "../_shared/lockedFlow.ts";
 
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!, {
   apiVersion: "2024-06-20",
@@ -206,6 +207,9 @@ Deno.serve(async (req) => {
     let productName: string;
     // Locked flow (see _shared/chargeFlow.ts), decided once per lesson payment.
     let locked = false;
+    // The connected account to put on manual payouts just before the payment row is
+    // created (set in the lesson branch when it is on any other schedule).
+    let healManualFor: string | null = null;
 
     if (kind === "lesson") {
       if (!teacherId) {
@@ -305,16 +309,10 @@ Deno.serve(async (req) => {
           return new Response(JSON.stringify({ error: "teacher_not_ready" }), { status: 400, headers: { ...CORS, "Content-Type": "application/json" } });
         }
         // An account still on a schedule (created before the switch, and not yet
-        // moved by admin-payment-action) is put on manual right here before a
-        // real payment; if that fails the payment is refused. Preflight only reads.
-        if (!isPreflight && account.settings?.payouts?.schedule?.interval !== "manual") {
-          try {
-            await stripe.accounts.update(payout.stripe_account_id, { settings: { payouts: { schedule: { interval: "manual" } } } });
-          } catch (schedErr) {
-            console.error("stripe-checkout could not set manual payouts", schedErr?.code ?? "error");
-            return new Response(JSON.stringify({ error: "teacher_not_ready" }), { status: 400, headers: { ...CORS, "Content-Type": "application/json" } });
-          }
-        }
+        // moved by admin-payment-action) is put on manual before a real payment,
+        // but only once every other check has passed (see just before the payments
+        // insert below): a refused request must not change a teacher's account.
+        if (!isPreflight && account.settings?.payouts?.schedule?.interval !== "manual") healManualFor = payout.stripe_account_id;
       }
 
       // Preflight stops here: everything above holds whether or not the
@@ -552,6 +550,20 @@ Deno.serve(async (req) => {
     }
 
     const teacherAmountCents = grossCents - commissionCents;
+
+    // Locked flow: the teacher's account goes to manual payouts now, after the
+    // session, window and country checks, just before the payment row exists. If
+    // Stripe refuses, the payment is refused. Their recent separate-flow transfers
+    // get paid out by release-transfers (see markOldFlowPayoutsOwed).
+    if (healManualFor) {
+      try {
+        await stripe.accounts.update(healManualFor, { settings: { payouts: { schedule: { interval: "manual" } } } });
+        await markOldFlowPayoutsOwed(adminClient, healManualFor);
+      } catch (schedErr) {
+        console.error("stripe-checkout could not set manual payouts", schedErr?.code ?? "error");
+        return new Response(JSON.stringify({ error: "teacher_not_ready" }), { status: 400, headers: { ...CORS, "Content-Type": "application/json" } });
+      }
+    }
 
     const { data: payment, error: paymentError } = await adminClient
       .from("payments")

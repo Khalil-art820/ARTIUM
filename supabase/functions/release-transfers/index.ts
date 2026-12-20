@@ -88,7 +88,7 @@ import Stripe from "https://esm.sh/stripe@14?target=deno";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { readChargeFlow } from "../_shared/chargeFlow.ts";
 import { formatLessonDate } from "../_shared/lessonDate.ts";
-import { lockedNetCents, takeBackShare, type LockedRow } from "../_shared/lockedFlow.ts";
+import { lockedNetCents, lockedReservedCents, takeBackShare, type LockedRow } from "../_shared/lockedFlow.ts";
 
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!, {
   apiVersion: "2024-06-20",
@@ -346,16 +346,26 @@ async function recordTransfer(p: Payment, transfer: Stripe.Transfer): Promise<bo
 
 // ---- Locked flow: the payout that releases a payment ----------------------
 // A payout already made on the teacher's account for this payment (a run that
-// died after Stripe accepted it, before the save). Only payouts created since the
-// payment became due count: an older one belongs to an earlier release of the same
-// row (a won dispute re-queues it) and must not stand in for the new one.
+// died, or lost Stripe's answer, after the payout was accepted). Matched on the
+// payment id in the payout's metadata and on it not having failed, whatever the
+// row's release_at now says (a failed attempt pushes it forward). A payout that
+// the row already records (payout_id) is the previous release and is skipped:
+// a row is only ever re-queued for a new payout once the old one failed or was
+// cancelled. Looks back 100 days, 5 pages of 100.
 async function findPayout(p: Payment): Promise<Stripe.Payout | null> {
-  const sinceMs = (p.release_at ? new Date(p.release_at).getTime() : Date.now()) - 60 * 1000;
-  const list = await stripe.payouts.list(
-    { limit: 100, created: { gte: Math.floor(sinceMs / 1000) } },
-    { stripeAccount: p.teacher_account_id },
-  );
-  return list.data.find((x) => x.metadata?.payment_id === p.id && x.status !== "failed" && x.status !== "canceled") ?? null;
+  const since = Math.floor((Date.now() - 100 * 24 * 60 * 60 * 1000) / 1000);
+  let startingAfter: string | undefined;
+  for (let page = 0; page < 5; page++) {
+    const list = await stripe.payouts.list(
+      { limit: 100, created: { gte: since }, ...(startingAfter ? { starting_after: startingAfter } : {}) },
+      { stripeAccount: p.teacher_account_id },
+    );
+    const hit = list.data.find((x) => x.metadata?.payment_id === p.id && x.status !== "failed" && x.status !== "canceled" && x.id !== p.payout_id);
+    if (hit) return hit;
+    if (!list.has_more || !list.data.length) return null;
+    startingAfter = list.data[list.data.length - 1].id;
+  }
+  return null;
 }
 
 // Record the payout (released = 'transferred'; payout.* webhooks keep payout_status
@@ -413,6 +423,18 @@ async function payOutOldFlowShare(paymentId: string, accountId: string, transfer
     const t = await stripe.transfers.retrieve(transferId);
     const net = t.amount - t.amount_reversed;
     if (net <= 0) { await clearOwed(); return; }
+    // Never pay out money that isn't this transfer's: only what the balance holds
+    // beyond the locked-flow shares still waiting for release. Short of that (the
+    // funds are still settling, or this transfer was already paid out by the old
+    // automatic schedule) = not yet: leave the row marked, the sweep tries again.
+    const balance = await stripe.balance.retrieve({}, { stripeAccount: accountId });
+    const available = balance.available.filter((b) => b.currency === t.currency).reduce((sum, b) => sum + b.amount, 0);
+    if (available - await lockedReservedCents(adminClient, accountId) < net) {
+      await adminClient.from("payments")
+        .update({ payout_failure_code: "payout_owed", updated_at: new Date().toISOString() })
+        .eq("id", paymentId);
+      return;
+    }
     const payout = await stripe.payouts.create(
       { amount: net, currency: t.currency, metadata: { payment_id: paymentId, kind: "separate_transfer" } },
       { stripeAccount: accountId, idempotencyKey: `sep-payout-${paymentId}-${net}` },
@@ -440,6 +462,7 @@ async function payoutOwedSweep() {
     .select("id, teacher_account_id, transfer_id, transferred_at")
     .eq("charge_flow", "separate")
     .eq("payout_failure_code", "payout_owed")
+    .is("payout_id", null)
     .in("transfer_status", ["transferred", "partially_reversed"])
     .not("transfer_id", "is", null)
     .lt("updated_at", new Date(Date.now() - 15 * 60 * 1000).toISOString())

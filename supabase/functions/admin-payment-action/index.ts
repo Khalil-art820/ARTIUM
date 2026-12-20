@@ -38,10 +38,10 @@
 //                    Locked-flow payments are NOT counted as owed: their money is on the teacher's
 //                    own Stripe account, not in Artium's balance.
 //                    cushion_cents (platform_settings 'withdraw_cushion_cents', {"cents": n},
-//                    default 30000 when missing or invalid) is kept back from the safe amount:
+//                    default 0 when the row is missing or invalid; set it when going live) is kept back from the safe amount:
 //                    safe_cents = max(0, min(available, available + pending - owed - cushion)),
 //                    old_locked: locked payments whose charge is older than 75 days and not
-//                    yet paid out (Stripe's 90-day limit): [{ payment_id, age_days,
+//                    yet paid out (Stripe's 90-day limit): [{ payment_id, teacher_name, created_at, age_days,
 //                    transfer_status, last_transfer_error, amount_cents }] (max 50),
 //                    short_cents = max(0, owed - (available + pending)),
 //                    payout_interval: the platform's payout schedule or null if unreadable }.
@@ -56,6 +56,13 @@
 //                    Response { ok, action, interval, total, updated, failed, results: [{ account_id,
 //                    ok, error? }] } where error is a Stripe error code (never Stripe's text). One
 //                    account failing never stops the others. invalid_interval (400) for anything else.
+//                    'daily' would let an account pay its WHOLE balance out by itself, locked-flow
+//                    shares included, so it is refused per account (error 'locked_money_waiting',
+//                    counted in `refused`) while a locked payment (paid / partially refunded /
+//                    disputed) of that account is still unpaid (transfer_status none, scheduled,
+//                    processing, held, failed), unless the request carries { force: true }.
+//                    Going to 'manual' also marks that account's separate-flow transfers of the
+//                    last 3 days that have no payout yet, so release-transfers pays them out.
 //   evidence_url     POST { action: 'evidence_url', review_id, path } (no payment_id). Path must be
 //                    {review_id}/{uploader_id}/{uuid}.{ext} of THAT review (else invalid_path, 400).
 //                    Audit 'dispute.evidence_viewed' is written BEFORE signing. Response { url }:
@@ -108,7 +115,7 @@
 import Stripe from "https://esm.sh/stripe@14?target=deno";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { settleReview } from "../_shared/noShowSettlement.ts";
-import { lockedNetCents, takeBackShare, type LockedRow } from "../_shared/lockedFlow.ts";
+import { lockedNetCents, markOldFlowPayoutsOwed, takeBackShare, type LockedRow } from "../_shared/lockedFlow.ts";
 
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!, {
   apiVersion: "2024-06-20",
@@ -216,7 +223,7 @@ Deno.serve(async (req) => {
       }
 
       // A fixed cushion kept back from what is safe to withdraw (editable in the database).
-      let cushionCents = 30000;
+      let cushionCents = 0;
       {
         const { data: cushionRow } = await adminClient
           .from("platform_settings").select("value").eq("key", "withdraw_cushion_cents").maybeSingle();
@@ -229,7 +236,7 @@ Deno.serve(async (req) => {
       const oldCutoff = new Date(Date.now() - 75 * 24 * 60 * 60 * 1000).toISOString();
       const { data: oldRows, error: oldError } = await adminClient
         .from("payments")
-        .select("id, created_at, transfer_status, last_transfer_error, teacher_amount_cents, refunded_cents, gross_amount_cents")
+        .select("id, created_at, teacher_profile_id, transfer_status, last_transfer_error, teacher_amount_cents, refunded_cents, gross_amount_cents")
         .eq("kind", "lesson")
         .eq("charge_flow", "locked")
         .in("status", ["paid", "partially_refunded"])
@@ -239,8 +246,17 @@ Deno.serve(async (req) => {
         .order("created_at", { ascending: true })
         .limit(50);
       if (oldError) throw new Error("old locked read failed");
+      const teacherIds = [...new Set((oldRows ?? []).map((r) => r.teacher_profile_id).filter(Boolean))] as string[];
+      const names = new Map<string, string>();
+      if (teacherIds.length) {
+        const { data: profs, error: profError } = await adminClient.from("profiles").select("id, name").in("id", teacherIds);
+        if (profError) throw new Error("teacher names read failed");
+        for (const pr of profs ?? []) names.set(pr.id, pr.name ?? "");
+      }
       const oldLocked = (oldRows ?? []).map((r) => ({
         payment_id: r.id,
+        teacher_name: (r.teacher_profile_id && names.get(r.teacher_profile_id)) || null,
+        created_at: r.created_at,
         age_days: Math.floor((Date.now() - new Date(r.created_at).getTime()) / (24 * 60 * 60 * 1000)),
         transfer_status: r.transfer_status,
         last_transfer_error: r.last_transfer_error,
@@ -262,6 +278,26 @@ Deno.serve(async (req) => {
     if (action === "set_payout_schedule") {
       const interval = body?.interval;
       if (interval !== "manual" && interval !== "daily") return json({ error: "invalid_interval" }, 400);
+      const force = body?.force === true;
+
+      // Accounts that still hold locked money (see the header): never set to daily.
+      const lockedAccounts = new Set<string>();
+      if (interval === "daily" && !force) {
+        for (let from = 0; ; from += 1000) {
+          const { data: lockedRows, error: lockedError } = await adminClient
+            .from("payments")
+            .select("teacher_account_id")
+            .eq("charge_flow", "locked")
+            .in("status", ["paid", "partially_refunded", "disputed"])
+            .in("transfer_status", ["none", "scheduled", "processing", "held", "failed"])
+            .not("teacher_account_id", "is", null)
+            .order("id")
+            .range(from, from + 999);
+          if (lockedError) throw new Error("locked accounts read failed");
+          for (const r of lockedRows ?? []) lockedAccounts.add(r.teacher_account_id as string);
+          if (!lockedRows || lockedRows.length < 1000) break;
+        }
+      }
 
       const accountIds: string[] = [];
       const PAGE = 1000;
@@ -282,7 +318,7 @@ Deno.serve(async (req) => {
         p_action: "payout_schedule.set",
         p_entity: "teacher_payout_accounts",
         p_entity_id: "all",
-        p_changes: { by: user.id, interval, accounts: accountIds.length },
+        p_changes: { by: user.id, interval, force, accounts: accountIds.length, refused_for_locked_money: accountIds.filter((a) => lockedAccounts.has(a)).length },
       });
       if (scheduleAuditError) {
         console.error("admin-payment-action audit failed", "payout_schedule.set");
@@ -296,8 +332,10 @@ Deno.serve(async (req) => {
       for (let i = 0; i < accountIds.length; i += CONCURRENCY) {
         const batch = accountIds.slice(i, i + CONCURRENCY);
         const done = await Promise.all(batch.map(async (accountId) => {
+          if (lockedAccounts.has(accountId)) return { account_id: accountId, ok: false, error: "locked_money_waiting" };
           try {
             await stripe.accounts.update(accountId, { settings: { payouts: { schedule: { interval } } } });
+            if (interval === "manual") await markOldFlowPayoutsOwed(adminClient, accountId);
             return { account_id: accountId, ok: true };
           } catch (err) {
             const code = (err as Stripe.errors.StripeError)?.code ?? "error";
@@ -308,14 +346,15 @@ Deno.serve(async (req) => {
         results.push(...done);
       }
       const updated = results.filter((r) => r.ok).length;
+      const refused = results.filter((r) => r.error === "locked_money_waiting").length;
       const { error: resultAuditError } = await adminClient.rpc("write_audit_log", {
         p_action: "payout_schedule.set_result",
         p_entity: "teacher_payout_accounts",
         p_entity_id: "all",
-        p_changes: { by: user.id, interval, updated, failed: results.length - updated, failed_accounts: results.filter((r) => !r.ok).map((r) => ({ account_id: r.account_id, error: r.error })) },
+        p_changes: { by: user.id, interval, updated, failed: results.length - updated - refused, refused, failed_accounts: results.filter((r) => !r.ok).map((r) => ({ account_id: r.account_id, error: r.error })) },
       });
       if (resultAuditError) console.error("admin-payment-action audit failed", "payout_schedule.set_result");
-      return json({ ok: true, action, interval, total: results.length, updated, failed: results.length - updated, results });
+      return json({ ok: true, action, interval, total: results.length, updated, failed: results.length - updated - refused, refused, results });
     }
 
     if (action === "evidence_url") {
@@ -490,7 +529,10 @@ Deno.serve(async (req) => {
           { idempotencyKey: `admin-refund-${p.id}-${p.refunded_cents}` },
         );
       } catch (err) {
+        // A locked payment's refund reverses the teacher's share; Stripe may refuse it
+        // (the teacher's balance can't cover it). Nothing moved: say why in the audit.
         console.error("admin-payment-action refund failed", (err as Stripe.errors.StripeError)?.code ?? "error");
+        await audit("admin_refund_failed", { code: (err as Stripe.errors.StripeError)?.code ?? "error", charge_flow: p.charge_flow });
         return json({ error: "server_error" }, 500);
       }
       await audit("admin_refund", { amount_cents: remaining, refunded_before_cents: p.refunded_cents, transfer_status: p.transfer_status, old_flow: oldFlow });
@@ -512,7 +554,16 @@ Deno.serve(async (req) => {
         await audit("admin_close_share_taken_back", { amount_cents: taken });
       } catch (err) {
         console.error("admin-payment-action close reversal failed", (err as Stripe.errors.StripeError)?.code ?? "error");
+        await audit("admin_close_reversal_failed", { code: (err as Stripe.errors.StripeError)?.code ?? "error" });
         return json({ error: "server_error" }, 500);
+      }
+      // The reversal took a moment: look at the row again. If it moved on meanwhile
+      // (released, refunded, disputed) it is no longer closable; the money is already
+      // back with Artium, so say so in the audit for whoever looks.
+      const { data: again } = await adminClient.from("payments").select("transfer_status, status").eq("id", p.id).maybeSingle();
+      if (again?.transfer_status !== "held" || !SETTLED.includes(again.status)) {
+        await audit("admin_close_state_changed_after_reversal", { transfer_status: again?.transfer_status ?? null, status: again?.status ?? null });
+        return json({ error: "not_closable" }, 409);
       }
     }
     const { data: closed, error: closeError } = await adminClient

@@ -93,20 +93,68 @@ export async function takeBackShare(stripe: Stripe, p: LockedRow, amount: number
 }
 
 // Gives the teacher's share back (a won dispute): a new transfer tied to the
-// charge, marked so shareTransfers finds it.
+// charge, marked so shareTransfers finds it. Stripe's docs cap the sum of the
+// transfers made from one source_transaction at the charge amount and say nothing
+// about reversed amounts, so a give-back right after the original transfer was
+// reversed may be refused. Then it is retried without source_transaction (paid
+// from Artium's available balance). If that fails too the error is thrown for the
+// caller to turn into a visible Admin state.
 export async function giveBackShare(stripe: Stripe, p: LockedRow & { currency: string | null }, amount: number, key: string): Promise<void> {
   if (amount <= 0) return;
-  await stripe.transfers.create(
-    {
-      amount,
-      currency: p.currency || "eur",
-      destination: p.teacher_account_id,
-      source_transaction: p.charge_id!,
-      transfer_group: `lesson_${p.lesson_session_id}`,
-      metadata: { payment_id: p.id, session_id: p.lesson_session_id ?? "", kind: "giveback" },
-    },
-    { idempotencyKey: key },
-  );
+  const params = {
+    amount,
+    currency: p.currency || "eur",
+    destination: p.teacher_account_id,
+    transfer_group: `lesson_${p.lesson_session_id}`,
+    metadata: { payment_id: p.id, session_id: p.lesson_session_id ?? "", kind: "giveback" },
+  };
+  try {
+    await stripe.transfers.create({ ...params, source_transaction: p.charge_id! }, { idempotencyKey: key });
+  } catch (err) {
+    if (!isBusinessStripeError(err)) throw err;
+    await stripe.transfers.create(params, { idempotencyKey: `${key}-nosrc` });
+  }
+}
+
+// A Stripe refusal (invalid request, card, permission): retrying the same call
+// won't help, so callers park the payment in a visible Admin state. Anything else
+// (network, rate limit, Stripe 5xx) is worth a retry and is rethrown.
+export function isBusinessStripeError(err: unknown): boolean {
+  const type = (err as { type?: string })?.type;
+  return type === "StripeInvalidRequestError" || type === "StripeCardError" || type === "StripePermissionError";
+}
+
+// What the teacher's account holds that is NOT theirs to pay out yet: the share of
+// locked payments still waiting for release (database figures, net of refunds).
+// An old-flow payout must never dip into this.
+export async function lockedReservedCents(db: SupabaseClient, accountId: string): Promise<number> {
+  const { data, error } = await db.from("payments")
+    .select("teacher_amount_cents, gross_amount_cents, refunded_cents")
+    .eq("teacher_account_id", accountId)
+    .eq("charge_flow", "locked")
+    .in("status", ["paid", "partially_refunded", "disputed"])
+    .in("transfer_status", ["none", "scheduled", "processing", "held", "failed"]);
+  if (error) throw new Error("reserved read failed");
+  return (data ?? []).reduce((sum, r) => sum + Math.max(0,
+    r.teacher_amount_cents - (r.gross_amount_cents > 0 ? Math.round(r.teacher_amount_cents * r.refunded_cents / r.gross_amount_cents) : 0)), 0);
+}
+
+// An account has just gone to manual payouts: separate-flow transfers made in the
+// last 3 days may still be sitting in its balance (the old automatic schedule
+// pays within a day or two, so older ones are gone). Mark them with the
+// 'payout_owed' marker so release-transfers' sweep pays them out. The sweep
+// pays only what the balance really holds beyond the locked shares, so a row
+// that was already paid out automatically simply never finds the money and
+// gives up after 14 days. Idempotent.
+export async function markOldFlowPayoutsOwed(db: SupabaseClient, accountId: string) {
+  await db.from("payments")
+    .update({ payout_failure_code: "payout_owed", updated_at: new Date().toISOString() })
+    .eq("teacher_account_id", accountId)
+    .eq("charge_flow", "separate")
+    .in("transfer_status", ["transferred", "partially_reversed"])
+    .is("payout_id", null)
+    .is("payout_failure_code", null)
+    .gt("transferred_at", new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString());
 }
 
 // A full refund of a locked payment before it was paid out: nothing will ever
