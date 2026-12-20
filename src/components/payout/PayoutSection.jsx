@@ -175,9 +175,7 @@ function StatusView({ profile: p, account, compliance, countries, deps, onContin
               ? <>IBAN •••• {account.payout_method_last4}{account.payout_method_bank ? <span style={{ display: "block", fontWeight: 500, color: PO.textSecondary }}>{account.payout_method_bank}</span> : null}</>
               : <span style={{ fontWeight: 500, color: PO.textSecondary }}>Not connected yet</span>}
           </Row>
-          <div style={{ padding: "8px 0 14px" }}>
-            <button type="button" className="po-link" style={{ fontSize: 15 }} onClick={onUpdate}>Update</button>
-          </div>
+          <div style={{ paddingBottom: 8 }} />
         </div>
       </section>
 
@@ -188,8 +186,10 @@ function StatusView({ profile: p, account, compliance, countries, deps, onContin
         {paperMsg && <p role="alert" style={{ margin: "6px 0 0 29px", fontSize: 13, color: PO.error }}>{paperMsg}</p>}
       </details>
 
+      {/* "Update" takes the place of the old "Done" button (owner, 2026-12-20):
+          the back arrow at the top already closes the page. */}
       <div style={{ marginTop: 20 }}>
-        <Button onClick={onDone}>Done</Button>
+        <Button onClick={onUpdate}>Update</Button>
       </div>
     </div>
   );
