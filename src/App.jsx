@@ -16293,8 +16293,8 @@ function TeacherBalanceCard({ profileId, variant = "page" }) {
   const onWay = arr(stripe?.payouts_on_the_way), paidOut = arr(stripe?.payouts_paid), failedOut = arr(stripe?.payouts_failed);
   const lockedMode = !!stripe && (stripe.manual_payouts === true || lockedCents > 0 || (Number(stripe.locked_count) || 0) > 0 || onWay.length > 0 || paidOut.length > 0 || failedOut.length > 0);
   // In locked mode those lessons are the "Locked" amount below, not "Waiting at Artium".
-  const waiting = list.filter((r) => paid(r) && ["none", "scheduled", "processing"].includes(r.transfer_status) && !(lockedMode && r.charge_flow === "locked"));
-  const hold = list.filter((r) => r.transfer_status === "held" || r.transfer_status === "failed" || r.payment_status === "disputed");
+  const waiting = list.filter((r) => paid(r) && ["none", "scheduled", "processing"].includes(r.transfer_status) && r.charge_flow !== "locked");
+  const hold = list.filter((r) => r.charge_flow !== "locked" && (r.transfer_status === "held" || r.transfer_status === "failed" || r.payment_status === "disputed"));
   const waitingSum = waiting.reduce((s, r) => s + net(r), 0);
   const holdSum = hold.reduce((s, r) => s + net(r), 0);
   const next = waiting.filter((r) => r.transfer_status === "scheduled" && r.release_at && !Number.isNaN(new Date(r.release_at).getTime()))
@@ -16325,6 +16325,9 @@ function TeacherBalanceCard({ profileId, variant = "page" }) {
         {lockedMode && <>
           <p style={{ ...line, marginTop: waiting.length > 0 ? 12 : 6, fontWeight: 700 }}>{`Locked: ${eur(lockedCents)}`}</p>
           <p style={small}>{stripe.locked_next_release ? `Next release: ${when(stripe.locked_next_release)}` : "Locked until the lesson's release date"}</p>
+          {Number(stripe.locked_on_hold_count) > 0 && <p style={{ ...small, color: warn }}>{Number(stripe.locked_on_hold_count) === 1
+            ? `Of which on hold: ${eur(stripe.locked_on_hold_cents)} (1 lesson). Open the lesson to see why.`
+            : `Of which on hold: ${eur(stripe.locked_on_hold_cents)} (${Number(stripe.locked_on_hold_count)} lessons). Open the lesson to see why.`}</p>}
           <p style={{ ...line, marginTop: 12, fontWeight: 700 }}>{`On its way to your bank: ${eur(onWay.reduce((t, p) => t + (Number(p.amount_cents) || 0), 0))}`}</p>
           {onWay.map((p, i) => (
             <div key={i} style={{ display: "flex", gap: 8, justifyContent: "space-between", marginTop: 3, fontSize: 13.5, color: PO.text }}>

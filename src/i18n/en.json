@@ -2122,5 +2122,7 @@
  "Locked until {0}": "Locked until {0}",
  "Payout failed — check your bank details": "Payout failed — check your bank details",
  "Paid to your bank": "Paid to your bank",
- "On its way to your bank (arrives {0})": "On its way to your bank (arrives {0})"
+ "On its way to your bank (arrives {0})": "On its way to your bank (arrives {0})",
+ "Of which on hold: {0} (1 lesson). Open the lesson to see why.": "Of which on hold: {0} (1 lesson). Open the lesson to see why.",
+ "Of which on hold: {0} ({1} lessons). Open the lesson to see why.": "Of which on hold: {0} ({1} lessons). Open the lesson to see why."
 }

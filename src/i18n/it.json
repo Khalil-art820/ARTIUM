@@ -2122,5 +2122,7 @@
  "Locked until {0}": "Bloccato fino al {0}",
  "Payout failed — check your bank details": "Pagamento non riuscito: controlla i dati bancari",
  "Paid to your bank": "Pagato alla tua banca",
- "On its way to your bank (arrives {0})": "In arrivo alla tua banca (arriva il {0})"
+ "On its way to your bank (arrives {0})": "In arrivo alla tua banca (arriva il {0})",
+ "Of which on hold: {0} (1 lesson). Open the lesson to see why.": "Di cui in sospeso: {0} (1 lezione). Apri la lezione per vedere il motivo.",
+ "Of which on hold: {0} ({1} lessons). Open the lesson to see why.": "Di cui in sospeso: {0} ({1} lezioni). Apri la lezione per vedere il motivo."
 }

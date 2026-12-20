@@ -2122,5 +2122,7 @@
  "Locked until {0}": "Vergrendeld tot {0}",
  "Payout failed — check your bank details": "Uitbetaling mislukt: controleer je bankgegevens",
  "Paid to your bank": "Uitbetaald aan je bank",
- "On its way to your bank (arrives {0})": "Onderweg naar je bank (aankomst {0})"
+ "On its way to your bank (arrives {0})": "Onderweg naar je bank (aankomst {0})",
+ "Of which on hold: {0} (1 lesson). Open the lesson to see why.": "Waarvan in de wacht: {0} (1 les). Open de les om te zien waarom.",
+ "Of which on hold: {0} ({1} lessons). Open the lesson to see why.": "Waarvan in de wacht: {0} ({1} lessen). Open de les om te zien waarom."
 }
