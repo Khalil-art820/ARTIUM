@@ -2566,8 +2566,10 @@ function useMusicianLearnerAttention(myId, students) {
         ]);
         const charges = (tid) => { const t = students.find((x) => x.id === tid); return !!(t?.teaching?.open && t?.teaching?.price); };
         const dueGone = (r) => !!r.payment_due_at && new Date(r.payment_due_at).getTime() <= Date.now();
+        const pw = await loadPaymentWindow();
+        const notOpen = (r) => payNotOpen(pw, { date: r.session_date, time: r.session_time });
         const action = (sess || []).some((r) => !sessionTimePassed(r.session_date, r.session_time) && (
-          r.status === "teacher_proposed" || (r.status === "confirmed" && !r.paid && charges(r.teacher_id) && !dueGone(r))));
+          r.status === "teacher_proposed" || (r.status === "confirmed" && !r.paid && charges(r.teacher_id) && !dueGone(r) && !notOpen(r))));
         let unread = false;
         const teacherIds = (reqs || []).map((r) => r.teacher_id).filter(Boolean);
         if (!action && teacherIds.length) {
@@ -2606,8 +2608,9 @@ function useTabAttention({ authUser, myProfile, learnerProfile, students }) {
           const { data: sess } = await supabase.from("lesson_sessions")
             .select("teacher_id, session_date, session_time, status, paid").eq("learner_id", me);
           const charges = (tid) => { const t = students.find((x) => x.id === tid); return !!(t?.teaching?.open && t?.teaching?.price); };
+          const pw = await loadPaymentWindow();
           const sessionAction = (sess || []).some((r) => !sessionTimePassed(r.session_date, r.session_time) && (
-            r.status === "teacher_proposed" || (r.status === "confirmed" && !r.paid && charges(r.teacher_id))));
+            r.status === "teacher_proposed" || (r.status === "confirmed" && !r.paid && charges(r.teacher_id) && !payNotOpen(pw, { date: r.session_date, time: r.session_time }))));
           if (live) setState({ messages: false, promote: false, lessons: sessionAction || unreadFrom.size > 0 });
           return;
         }
@@ -11438,7 +11441,7 @@ function CardRemoveX({ onRemove }) {
 // Short status for cards, chips and My Planning tables (null: use the caller's own).
 function payStatusLabel(s, priced, role) {
   if (s.status === "cancelled" && s.cancelReason === "unpaid") return role === "teacher" ? "Cancelled — not paid" : "Cancelled — not paid in time";
-  if (awaitingPayment(s, priced)) return "Waiting for payment";
+  if (awaitingPayment(s, priced)) return role !== "teacher" && payNotOpen(_payWin, s) ? `Payment opens on ${payOpenDate(payOpensMs(_payWin, s))}` : "Waiting for payment";
   if (s.status === "confirmed" && s.paid) return "Booked";
   return null;
 }
@@ -12306,7 +12309,7 @@ const roomRecent = (s) => Date.now() < parisWallToMs(s.date, s.time || "00:00") 
 // The rules, for one person, from data both a room and its name chips have:
 // sessions with them, the chat thread, confirmations, no-show rows, and (the
 // learner side) the agenda {session_id: content} and saved video links.
-function roomAttention({ role, other, sessions = [], msgs = [], priced = false, payReady = null, conf = {}, noShowRows = [], agenda = {}, links = {} }) {
+function roomAttention({ role, other, sessions = [], msgs = [], priced = false, payReady = null, conf = {}, noShowRows = [], agenda = {}, links = {}, payWin = null }) {
   if (!other) return { chatTodo: false, schedTodo: false, schedKeys: [], videoKeys: [] };
   const mine = noShowRows.filter((r) => r.otherId === other);
   const chatTodo = msgs.some((m) => m.from === "them" && !m.readAt);
@@ -12331,7 +12334,7 @@ function roomAttention({ role, other, sessions = [], msgs = [], priced = false, 
       // even while the Pay button is locked (the teacher's payout account
       // isn't verified yet): the same rule as the Lessons tab and the My
       // teachers pill, so a dot there always has its tab here (owner, 2026-12-12).
-      || sessions.some((x) => awaitingPayment(x, priced) && !(x.paymentDueAt && new Date(x.paymentDueAt).getTime() <= Date.now()) && !tooLateToPay(x.date, x.time))
+      || sessions.some((x) => awaitingPayment(x, priced) && !(x.paymentDueAt && new Date(x.paymentDueAt).getTime() <= Date.now()) && !tooLateToPay(x.date, x.time) && !payNotOpen(payWin, x))
       || sessions.some((x) => confirmWindowOpen(x) && conf[x.id]?.teacher_confirmed_at && !conf[x.id]?.learner_confirmed_at)
       || mine.some((r) => r.type === "contested"),
     schedKeys: [
@@ -18762,10 +18765,11 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
   // Red dots on the tabs (see useRoomTabDots): what waits on the learner here.
   const roomNoShow = useNoShowBellRows("learner", authUser?.id, !!authUser?.id && !!teacher?.id);
   const learnerPriced = !!(teacher?.teaching?.open && teacher?.teaching?.price);
+  const payWin = usePaymentWindow();
   const tabDots = useRoomTabDots({
     role: "learner", other: teacher?.id, tab,
     ...roomAttention({ role: "learner", other: teacher?.id, sessions, msgs: messages || [], priced: learnerPriced, payReady: teacherPayReady,
-      conf: confBySession, noShowRows: roomNoShow, agenda: learnerAgenda, links: { zoom: zoomLink, meet: meetLink } }),
+      conf: confBySession, noShowRows: roomNoShow, agenda: learnerAgenda, links: { zoom: zoomLink, meet: meetLink }, payWin }),
   });
 
   // Start checkout for one session. No optimistic write: lesson_sessions.paid
@@ -18773,7 +18777,6 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
   // which session we're paying for so the "processing" hint survives the round
   // trip to Stripe and back. On failure the session stays confirmed + unpaid
   // ("Waiting for payment") with the error and the Pay button in its panel.
-  const payWin = usePaymentWindow();
   function startPay(sessionId) {
     try { sessionStorage.setItem(`artium_pending_pay_${teacher.id}`, `${sessionId}|${Date.now()}`); } catch {}
     setPendingPayId(sessionId);
@@ -19054,7 +19057,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                     )}
                     <div style={{ display: "flex", justifyContent: "space-between", width: "100%", alignItems: "center" }}>
                       <span className="lr-st" data-k={unpaidGone ? "gone" : isConfirmed && !waitPay ? "ok" : "wait"} style={{ fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", lineHeight: 1.15, color: unpaidGone ? RED_C : isConfirmed && !waitPay ? OK_C : AMBER_D }}>
-                        {unpaidGone ? "Cancelled" : waitPay ? "Waiting for payment" : isConfirmed ? (s.paid ? "Booked" : "Confirmed") : s.status === "no_show" ? "No-show" : "Awaiting"}
+                        {unpaidGone ? "Cancelled" : waitPay ? (payNotOpen(payWin, s) ? `Payment opens on ${payOpenDate(payOpensMs(payWin, s))}` : "Waiting for payment") : isConfirmed ? (s.paid ? "Booked" : "Confirmed") : s.status === "no_show" ? "No-show" : "Awaiting"}
                       </span>
                       {s.paid && <span className="lr-paid" style={{ fontSize: 9, fontWeight: 700, color: "#fff", background: OK_C, borderRadius: 20, padding: "2px 6px" }}>Paid</span>}
                     </div>
@@ -19084,7 +19087,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                   {sel.proposedBy === "student" && !isConfirmed && sel.status !== "cancelled" && <p style={{ fontSize: 11, color: C.brassLabel, margin: "0 0 10px" }}>Your counter-proposal — awaiting teacher</p>}
                   {awaitingPayment(sel, teacherPriced) && (
                     <p style={{ fontSize: 12, fontWeight: 600, color: AMBER_D, margin: "0 0 10px" }}>
-                      {sel.paymentDueAt ? `Waiting for your payment — pay by ${dueWhen(sel)}` : "Waiting for your payment"}
+                      {payNotOpen(payWin, sel) ? `Payment opens on ${payOpenDate(payOpensMs(payWin, sel))}` : sel.paymentDueAt ? `Waiting for your payment — pay by ${dueWhen(sel)}` : "Waiting for your payment"}
                     </p>
                   )}
                   {sel.status === "cancelled" && sel.cancelReason === "unpaid" && (
