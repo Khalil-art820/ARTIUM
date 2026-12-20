@@ -313,12 +313,20 @@ async function parkIfRefused(paymentId: string, reason: string, fn: () => Promis
     if (!isBusinessStripeError(err)) throw err;
     const code = (err as { code?: string })?.code ?? "refused";
     console.error("locked flow step refused by Stripe", reason, code);
+    const now = new Date().toISOString();
     await adminClient.from("payments")
-      .update({ transfer_status: "held", last_transfer_error: reason, updated_at: new Date().toISOString() })
+      .update({ transfer_status: "held", last_transfer_error: reason, updated_at: now })
       .eq("id", paymentId).in("transfer_status", ["scheduled", "failed"]);
+    // Already held: replace only a hold this step explains better (none, or 'dispute_open'),
+    // never another reason (fraud warning, no-show, ...).
     await adminClient.from("payments")
-      .update({ last_transfer_error: reason, updated_at: new Date().toISOString() })
-      .eq("id", paymentId).eq("transfer_status", "held").is("last_transfer_error", null);
+      .update({ last_transfer_error: reason, updated_at: now })
+      .eq("id", paymentId).eq("transfer_status", "held").or("last_transfer_error.is.null,last_transfer_error.eq.dispute_open");
+    // Already paid out: the status stays 'transferred' (so nothing can ever pay it
+    // again) and only the reason is set; admin_payments' attention filter lists it.
+    await adminClient.from("payments")
+      .update({ last_transfer_error: reason, updated_at: now })
+      .eq("id", paymentId).in("transfer_status", ["transferred", "partially_reversed"]);
     await audit("payment.share_move_refused", paymentId, { reason, code });
   }
 }
@@ -330,7 +338,8 @@ async function lockedAfterRefund(nf: LockedPayment, charge: Stripe.Charge, fully
   const net = await lockedNetCents(stripe, nf, charge);
   const entitled = fullyRefunded ? 0 : entitledCents(nf, charge.amount_refunded);
   if (net - entitled > TOLERANCE_CENTS) {
-    await parkIfRefused(nf.id, "share_reversal_failed", async () => {
+    // Its own reason (not 'share_reversal_failed'): a won dispute must not re-queue it.
+    await parkIfRefused(nf.id, "refund_reversal_failed", async () => {
       const taken = await takeBackShare(stripe, nf, net - entitled, `lk-refund-${nf.id}-${charge.amount_refunded}`);
       await audit("payment.refund_share_taken_back", nf.id, { amount_cents: taken, refunded_cents: charge.amount_refunded });
     });
@@ -418,6 +427,11 @@ async function lockedAfterDisputeWon(nf: LockedPayment, disputeId: string, refun
       if (requeued?.length) await audit("payment.dispute_won_requeued", nf.id, { dispute_id: disputeId });
       else await audit("payment.dispute_won_needs_review", nf.id, { dispute_id: disputeId, transfer_status: "reversed" });
     }
+  } else if (["transferred", "partially_reversed"].includes(nf.transfer_status) && nf.last_transfer_error === "share_reversal_failed") {
+    // The dispute's reversal had been refused, so the share never left the teacher: nothing to restore.
+    await adminClient.from("payments")
+      .update({ last_transfer_error: null, updated_at: now })
+      .eq("id", nf.id).in("transfer_status", ["transferred", "partially_reversed"]).eq("last_transfer_error", "share_reversal_failed");
   } else if (nf.transfer_status === "held" && (!nf.last_transfer_error || ["dispute_open", "share_reversal_failed"].includes(nf.last_transfer_error))) {
     const keepAt = nf.release_at && new Date(nf.release_at).getTime() > Date.now() ? nf.release_at : now;
     await adminClient.from("payments")

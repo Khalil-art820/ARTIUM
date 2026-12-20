@@ -88,7 +88,7 @@ import Stripe from "https://esm.sh/stripe@14?target=deno";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { readChargeFlow } from "../_shared/chargeFlow.ts";
 import { formatLessonDate } from "../_shared/lessonDate.ts";
-import { lockedNetCents, lockedReservedCents, takeBackShare, type LockedRow } from "../_shared/lockedFlow.ts";
+import { entitledCents, lockedNetCents, lockedReservedCents, takeBackShare, type LockedRow } from "../_shared/lockedFlow.ts";
 
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!, {
   apiVersion: "2024-06-20",
@@ -412,7 +412,9 @@ async function recordPayout(p: Payment, payout: Stripe.Payout): Promise<boolean>
 // too. A teacher on a normal (automatic) schedule is not touched: only the one
 // account read happens. A failure marks the row payout_failure_code = 'payout_owed'
 // (the column is free on these rows until a payout fails) and payoutOwedSweep
-// retries it, for 14 days, whenever the balance is still settling.
+// retries it, for 3 days, whenever the balance is still settling. It never pays a
+// transfer once the account has made an AUTOMATIC payout since the transfer (the old
+// schedule has then probably paid it already): that row is closed as 'payout_auto_paid'.
 async function payOutOldFlowShare(paymentId: string, accountId: string, transferId: string, _sessionId: string | null) {
   const clearOwed = () => adminClient.from("payments")
     .update({ payout_failure_code: null, updated_at: new Date().toISOString() })
@@ -423,6 +425,22 @@ async function payOutOldFlowShare(paymentId: string, accountId: string, transfer
     const t = await stripe.transfers.retrieve(transferId);
     const net = t.amount - t.amount_reversed;
     if (net <= 0) { await clearOwed(); return; }
+    // Already paid by the old automatic schedule? Any automatic payout (not failed or
+    // cancelled) made on the account since this transfer counts as "yes": on the side of
+    // NOT paying a second time. 'payout_auto_paid' (not null) also keeps
+    // markOldFlowPayoutsOwed from marking the row again.
+    const { data: self } = await adminClient.from("payments").select("transferred_at").eq("id", paymentId).maybeSingle();
+    if (self?.transferred_at) {
+      const since = Math.floor(new Date(self.transferred_at).getTime() / 1000);
+      const recent = await stripe.payouts.list({ limit: 100, created: { gte: since } }, { stripeAccount: accountId });
+      if (recent.data.some((x) => x.automatic === true && x.status !== "failed" && x.status !== "canceled")) {
+        await adminClient.from("payments")
+          .update({ payout_failure_code: "payout_auto_paid", updated_at: new Date().toISOString() })
+          .eq("id", paymentId);
+        await audit("payment.payout_already_automatic", paymentId, { reason: "automatic_payout_since_transfer" });
+        return;
+      }
+    }
     // Never pay out money that isn't this transfer's: only what the balance holds
     // beyond the locked-flow shares still waiting for release. Short of that (the
     // funds are still settling, or this transfer was already paid out by the old
@@ -469,9 +487,9 @@ async function payoutOwedSweep() {
     .order("updated_at", { ascending: true })
     .limit(10);
   for (const r of rows ?? []) {
-    if (r.transferred_at && Date.now() - new Date(r.transferred_at).getTime() > 14 * 24 * 60 * 60 * 1000) {
+    if (r.transferred_at && Date.now() - new Date(r.transferred_at).getTime() > 3 * 24 * 60 * 60 * 1000) {
       await adminClient.from("payments").update({ payout_failure_code: "payout_gave_up", updated_at: new Date().toISOString() }).eq("id", r.id);
-      await audit("payment.payout_gave_up", r.id, { reason: "owed_over_14_days" });
+      await audit("payment.payout_gave_up", r.id, { reason: "owed_over_3_days" });
       continue;
     }
     await payOutOldFlowShare(r.id, r.teacher_account_id, r.transfer_id, null);
@@ -651,8 +669,11 @@ async function processOne(p: Payment): Promise<Outcome> {
       if (!adminRelease?.length) return await hold(p, "early_fraud_warning", "payment.early_fraud_warning");
     }
     // Locked: what the teacher really holds for this payment, from Stripe.
+    // Capped at the teacher's entitlement after refunds: a refund whose share could not
+    // be reversed (held 'refund_reversal_failed') leaves more on the teacher's account
+    // than they are owed, and that excess must never be paid out.
     const amount = locked
-      ? await lockedNetCents(stripe, p as unknown as LockedRow, charge)
+      ? Math.min(await lockedNetCents(stripe, p as unknown as LockedRow, charge), entitledCents(p, charge.amount_refunded))
       : p.teacher_amount_cents - share(p.teacher_amount_cents, p.gross_amount_cents, charge.amount_refunded);
     if (amount <= 0) {
       await adminClient.from("payments")
