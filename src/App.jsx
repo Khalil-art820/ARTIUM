@@ -16287,7 +16287,13 @@ function TeacherBalanceCard({ profileId, variant = "page" }) {
   };
   const list = rows || [];
   const paid = (r) => r.payment_status === "paid" || r.payment_status === "partially_refunded";
-  const waiting = list.filter((r) => paid(r) && ["none", "scheduled", "processing"].includes(r.transfer_status));
+  // Locked-flow money (teacher-balance fields are optional: without them the card is as before).
+  const arr = (v) => (Array.isArray(v) ? v : []);
+  const lockedCents = Number(stripe?.locked_cents) || 0;
+  const onWay = arr(stripe?.payouts_on_the_way), paidOut = arr(stripe?.payouts_paid), failedOut = arr(stripe?.payouts_failed);
+  const lockedMode = !!stripe && (stripe.manual_payouts === true || lockedCents > 0 || (Number(stripe.locked_count) || 0) > 0 || onWay.length > 0 || paidOut.length > 0 || failedOut.length > 0);
+  // In locked mode those lessons are the "Locked" amount below, not "Waiting at Artium".
+  const waiting = list.filter((r) => paid(r) && ["none", "scheduled", "processing"].includes(r.transfer_status) && !(lockedMode && r.charge_flow === "locked"));
   const hold = list.filter((r) => r.transfer_status === "held" || r.transfer_status === "failed" || r.payment_status === "disputed");
   const waitingSum = waiting.reduce((s, r) => s + net(r), 0);
   const holdSum = hold.reduce((s, r) => s + net(r), 0);
@@ -16311,12 +16317,31 @@ function TeacherBalanceCard({ profileId, variant = "page" }) {
       ...(room ? { boxShadow: HAIR_RING } : { border: `1px solid ${PO.cardBorder}`, boxShadow: PO.cardShadow }) }}>
       <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: PO.text }}>Your balance</h3>
       {!loaded ? <p style={small}>Loading…</p> : <>
-        <p style={{ ...line, fontWeight: 700 }}>{`Waiting at Artium: ${eur(waitingSum)}`}</p>
+        {(!lockedMode || waiting.length > 0) && <p style={{ ...line, fontWeight: 700 }}>{`Waiting at Artium: ${eur(waitingSum)}`}</p>}
         {next && <p style={small}>{`Next payout: ${eur(nextRows.reduce((s, r) => s + net(r), 0))} on ${when(next.release_at)}`}</p>}
         {hold.length > 0 && <p style={{ ...small, color: warn }}>{hold.length === 1
           ? `On hold: ${eur(holdSum)} (1 lesson). Open the lesson to see why.`
           : `On hold: ${eur(holdSum)} (${hold.length} lessons). Open the lesson to see why.`}</p>}
-        {stripe && <>
+        {lockedMode && <>
+          <p style={{ ...line, marginTop: waiting.length > 0 ? 12 : 6, fontWeight: 700 }}>{`Locked: ${eur(lockedCents)}`}</p>
+          <p style={small}>{stripe.locked_next_release ? `Next release: ${when(stripe.locked_next_release)}` : "Locked until the lesson's release date"}</p>
+          <p style={{ ...line, marginTop: 12, fontWeight: 700 }}>{`On its way to your bank: ${eur(onWay.reduce((t, p) => t + (Number(p.amount_cents) || 0), 0))}`}</p>
+          {onWay.map((p, i) => (
+            <div key={i} style={{ display: "flex", gap: 8, justifyContent: "space-between", marginTop: 3, fontSize: 13.5, color: PO.text }}>
+              <span>{p.arrival ? `Arrives ${day(p.arrival)}` : "Arrival date to come"}</span>
+              <span style={{ fontWeight: 600 }}>{eur(p.amount_cents)}</span>
+            </div>
+          ))}
+          <p style={{ ...line, marginTop: 12, fontWeight: 700 }}>Paid</p>
+          {paidOut.length === 0 ? <p style={small}>No payouts yet</p> : paidOut.map((p, i) => (
+            <div key={i} style={{ display: "flex", gap: 8, justifyContent: "space-between", marginTop: 3, fontSize: 13.5, color: PO.text }}>
+              <span>{day(p.arrival)}</span>
+              <span style={{ fontWeight: 600 }}>{eur(p.amount_cents)}</span>
+            </div>
+          ))}
+          {failedOut.length > 0 && <p style={{ ...small, marginTop: 12, color: warn }}>A payout to your bank failed — check your bank details</p>}
+        </>}
+        {stripe && !lockedMode && <>
           <p style={{ ...line, marginTop: 12, fontWeight: 700 }}>{`In your Stripe account: ${eur((Number(stripe.available_cents) || 0) + (Number(stripe.pending_cents) || 0))}`}</p>
           <p style={small}>{intervalNote}</p>
           {Number(stripe.in_transit_cents) > 0 && <p style={line}>{`On its way to your bank: ${eur(stripe.in_transit_cents)}, expected ${day(stripe.next_arrival)}`}</p>}
@@ -21680,7 +21705,24 @@ function paymentChips(r) {
     const t = r.is_new_flow === false ? (st === "refunded" ? null : "Paid at booking (before Nov 2026)") : st === "refunded" ? "Refunded, no payout" : st === "partially_refunded" ? "Partly refunded, no payout" : "Closed without payout";
     if (t) out.push(adminChip(t, "n"));
   }
+  // Locked flow: where the money is on its way to the teacher's bank.
+  const lp = lockedPayoutLabel(r);
+  if (lp) out.push(adminChip(lp[2], lp[1]));
   return out;
+}
+// Locked-flow rows only (charge_flow 'locked'): [label, tone] or null.
+function lockedPayoutLabel(r) {
+  if (!r || r.charge_flow !== "locked") return null;
+  const ts = r.transfer_status, ps = r.payout_status;
+  if (ts === "held" && r.last_transfer_error === "payout_failed") return ["Payout failed", "bad", "Payout: Failed"];
+  if (ts === "scheduled" || ts === "processing") return ["Locked", "n", "Payout: Locked"];
+  if (ts === "transferred" || ts === "partially_reversed") {
+    if (ps === "paid") return ["Paid out", "ok", "Payout: Paid out"];
+    if (ps === "failed" || ps === "canceled") return ["Payout failed", "bad", "Payout: Failed"];
+    if (ps === "pending" || ps === "in_transit") return ["On its way", "n", "Payout: On its way"];
+    return ["On its way", "n", "Payout: On its way"];
+  }
+  return null;
 }
 const PAYMENT_ERRORS = {
   forbidden: "You don't have permission to do that.",
@@ -21695,6 +21737,7 @@ const PAYMENT_ERRORS = {
   awaiting_teacher: "The teacher still has time to reply. You can decide after their reply or once their 48 hours are over.",
   not_closable: "This payment can't be closed in its current state.",
   server_error: "Something went wrong on our side. Nothing was changed. Try again in a moment.",
+  invalid_interval: "That payout schedule isn't valid.",
 };
 
 // Lesson reviews: a teacher says the learner didn't come, contests a no-show
@@ -22025,6 +22068,20 @@ function AdminPayments({ card }) {
   }
   React.useEffect(() => { loadWithdraw(); /* eslint-disable-next-line */ }, []);
 
+  // Payout schedule of every teacher account: Manual (locked flow) or Daily.
+  const [schedBusy, setSchedBusy] = useState(false);
+  const [schedAsk, setSchedAsk] = useState(null);   // "manual" | "daily" while waiting for confirmation
+  const [schedRes, setSchedRes] = useState(null);   // { interval, total, updated, failed } or { error }
+  async function setSchedule(interval) {
+    setSchedBusy(true); setSchedRes(null); setSchedAsk(null);
+    const r = await callEdge("admin-payment-action", { action: "set_payout_schedule", interval });
+    if (r.ok && r.data && r.data.ok) {
+      const results = Array.isArray(r.data.results) ? r.data.results : [];
+      setSchedRes({ interval, total: Number(r.data.total) || 0, updated: Number(r.data.updated) || 0, failed: Number(r.data.failed) || 0, bad: results.filter((x) => !x.ok) });
+    } else setSchedRes({ error: PAYMENT_ERRORS[r.code] || PAYMENT_ERRORS.server_error });
+    setSchedBusy(false);
+  }
+
   async function loadTotals() {
     if (!from || !to) return;
     const my = ++totReqRef.current;
@@ -22153,12 +22210,54 @@ function AdminPayments({ card }) {
               <p style={wdLine}>In Stripe: {adminEur(wdOk.available_cents)} available, {adminEur(wdOk.pending_cents)} on the way</p>
               <p style={wdLine}>Not yours yet: {adminEur(wdOk.owed_cents)} from {Number(wdOk.owed_count) || 0} {Number(wdOk.owed_count) === 1 ? "lesson" : "lessons"} not finished or not yet paid out to the teacher</p>
               <p style={{ margin: "8px 0 0", fontSize: 11.5, color: C.ivoryDim }}>Counted from Stripe's real balance, so Stripe's fees, refunds and disputes are already included. Your commission on a lesson becomes yours once the teacher's payout is sent.</p>
+              {Number(wdOk.cushion_cents) > 0 && <p style={wdLine}>{`Kept as a cushion for refunds: ${adminEur(wdOk.cushion_cents)}`}</p>}
+              {Array.isArray(wdOk.old_locked) && wdOk.old_locked.length > 0 && (
+                <div style={{ marginTop: 8 }}>
+                  <p style={{ ...wdWarn, margin: 0 }}>Stripe must pay these out within 90 days</p>
+                  {wdOk.old_locked.map((o) => {
+                    const pr = (rows || []).find((x) => x.id === o.payment_id);
+                    const dt = Number.isFinite(Number(o.age_days)) ? new Date(Date.now() - Number(o.age_days) * 86400000).toLocaleDateString("en-GB") : "—";
+                    return (
+                      <p key={o.payment_id} style={{ margin: "3px 0 0", fontSize: 13, color: C.ivory }}>
+                        {dt} · {pr?.teacher_name || "Teacher not in the loaded list"} · {adminEur(o.amount_cents)}
+                      </p>
+                    );
+                  })}
+                </div>
+              )}
               {Number(wdOk.short_cents) > 0 && <p style={wdWarn}>Short by {adminEur(wdOk.short_cents)}: money that belongs to teachers or students has already left Stripe, probably through automatic payouts to your bank.</p>}
               {wdInterval && <p style={wdWarn}>Automatic payouts are on ({wdInterval}): Stripe sends your balance to your bank by itself, including teachers' money. Switch to Manual payouts in Stripe &gt; Settings &gt; Payouts.</p>}
             </>
           )}
         </div>
       )}
+      <div style={{ ...card }}>
+        <p style={{ margin: "0 0 4px", fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600, color: C.ivory }}>Teacher payout schedule</p>
+        <p style={wdLine}>Manual keeps each teacher's money locked in their own Stripe account until Artium pays it out. Daily is Stripe's automatic schedule. Applies to all teacher accounts.</p>
+        {!schedAsk ? (
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+            <button disabled={schedBusy} onClick={() => { setSchedAsk("manual"); setSchedRes(null); }} style={adminBtn(false)}>Set all to Manual</button>
+            <button disabled={schedBusy} onClick={() => { setSchedAsk("daily"); setSchedRes(null); }} style={adminBtn(false)}>Set all back to Daily</button>
+          </div>
+        ) : (
+          <div style={{ marginTop: 10 }}>
+            <p className="text-sm" style={{ margin: "0 0 8px", color: C.ivory }}>
+              {schedAsk === "manual" ? "Set payouts to Manual on every teacher account? Teachers will no longer be paid to their bank automatically by Stripe." : "Set payouts back to Daily on every teacher account?"}
+            </p>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button disabled={schedBusy} onClick={() => setSchedule(schedAsk)} style={adminBtn(true)}>Confirm</button>
+              <button disabled={schedBusy} onClick={() => setSchedAsk(null)} style={adminBtn(false)}>Cancel</button>
+            </div>
+          </div>
+        )}
+        {schedBusy && <p style={wdLine}>Updating…</p>}
+        {schedRes && (schedRes.error ? <p style={wdWarn}>{schedRes.error}</p> : (
+          <>
+            <p style={{ ...wdLine, color: schedRes.failed ? RED_C : OK_C }}>{`Updated ${schedRes.updated} of ${schedRes.total} accounts`}</p>
+            {schedRes.bad.slice(0, 20).map((b, i) => <p key={i} style={{ ...wdLine, color: RED_C }}>{String(b.account_id)}: {String(b.error || "error")}</p>)}
+          </>
+        ))}
+      </div>
       <div style={{ ...card }}>
         <p style={{ margin: "0 0 4px", fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600, color: C.ivory }}>Payments</p>
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", margin: "8px 0 12px", fontSize: 13, color: C.ivoryDim }}>
@@ -22194,6 +22293,12 @@ function AdminPayments({ card }) {
           ["Payout due", (() => { const d = payoutDueAt(open); return d ? `${parisStamp(d)} (Paris time)` : "—"; })()], ["Paid out", fmtDate(open.transferred_at)],
           ["Payment status", String(open.status || "—")], ["Payout status", String(open.transfer_status || "—")],
           ["Note", open.last_transfer_error ? (TRANSFER_REASON[open.last_transfer_error] || TRANSFER_REASON_GENERIC) : "—"],
+          ...(open.charge_flow === "locked" ? [
+            ["Money flow", "Locked in the teacher's own Stripe account until payout"],
+            ["Payout to bank", lockedPayoutLabel(open)?.[0] || "—"],
+            ["Bank arrival", open.payout_arrival_at ? fmtDate(open.payout_arrival_at) : "—"],
+            ...(open.payout_failure_code ? [["Payout failure code", String(open.payout_failure_code)]] : []),
+          ] : []),
         ];
         return (
           <div style={{ ...card }}>
@@ -23238,7 +23343,21 @@ function LessonPayoutLine({ row, style }) {
   const net = share - (gross > 0 ? Math.round(share * (Number(row.refunded_cents) || 0) / gross) : 0);
   const reversed = Number(row.transfer_reversed_cents) || 0;
   let main = "", sub = "", warn = false;
-  if (st === "scheduled" || st === "processing") {
+  const ps = row.payout_status;
+  const dShort = (v) => { const d = v ? new Date(v) : null; return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString(loc, { day: "numeric", month: "short" }) : ""; };
+  if (row.charge_flow === "locked" && st === "held" && row.last_transfer_error === "payout_failed") {
+    main = "Payout failed — check your bank details"; warn = true;
+  } else if (row.charge_flow === "locked" && (st === "scheduled" || st === "processing")) {
+    const d = row.release_at ? new Date(row.release_at) : null;
+    if (!d || Number.isNaN(d.getTime())) return null;
+    main = `Locked until ${d.toLocaleString(loc, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`;
+  } else if (row.charge_flow === "locked" && st === "transferred" && reversed <= 0 && ps === "paid") {
+    main = "Paid to your bank";
+  } else if (row.charge_flow === "locked" && st === "transferred" && reversed <= 0 && (ps === "failed" || ps === "canceled")) {
+    main = "Payout failed — check your bank details"; warn = true;
+  } else if (row.charge_flow === "locked" && st === "transferred" && reversed <= 0 && (ps === "pending" || ps === "in_transit")) {
+    main = dShort(row.payout_arrival_at) ? `On its way to your bank (arrives ${dShort(row.payout_arrival_at)})` : "On its way to your bank";
+  } else if (st === "scheduled" || st === "processing") {
     const d = row.release_at ? new Date(row.release_at) : null;
     if (!d || Number.isNaN(d.getTime())) return null;
     const when = d.toLocaleString(loc, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });

@@ -2109,5 +2109,18 @@
  "Payment opens on {0}": "Payment opens on {0}",
  "We'll remind you.": "We'll remind you.",
  "Student can pay from {0}": "Student can pay from {0}",
- "Lesson accepted. Payment opens on {0}; we'll remind you.": "Lesson accepted. Payment opens on {0}; we'll remind you."
+ "Lesson accepted. Payment opens on {0}; we'll remind you.": "Lesson accepted. Payment opens on {0}; we'll remind you.",
+ "Locked: {0}": "Locked: {0}",
+ "Next release: {0}": "Next release: {0}",
+ "Locked until the lesson's release date": "Locked until the lesson's release date",
+ "On its way to your bank: {0}": "On its way to your bank: {0}",
+ "On its way to your bank": "On its way to your bank",
+ "Arrives {0}": "Arrives {0}",
+ "Arrival date to come": "Arrival date to come",
+ "No payouts yet": "No payouts yet",
+ "A payout to your bank failed — check your bank details": "A payout to your bank failed — check your bank details",
+ "Locked until {0}": "Locked until {0}",
+ "Payout failed — check your bank details": "Payout failed — check your bank details",
+ "Paid to your bank": "Paid to your bank",
+ "On its way to your bank (arrives {0})": "On its way to your bank (arrives {0})"
 }

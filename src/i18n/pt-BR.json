@@ -2109,5 +2109,18 @@
  "Payment opens on {0}": "O pagamento abre em {0}",
  "We'll remind you.": "Vamos te lembrar.",
  "Student can pay from {0}": "O aluno pode pagar a partir de {0}",
- "Lesson accepted. Payment opens on {0}; we'll remind you.": "Aula aceita. O pagamento abre em {0}; vamos te lembrar."
+ "Lesson accepted. Payment opens on {0}; we'll remind you.": "Aula aceita. O pagamento abre em {0}; vamos te lembrar.",
+ "Locked: {0}": "Bloqueado: {0}",
+ "Next release: {0}": "Próxima liberação: {0}",
+ "Locked until the lesson's release date": "Bloqueado até a data de liberação da aula",
+ "On its way to your bank: {0}": "A caminho do seu banco: {0}",
+ "On its way to your bank": "A caminho do seu banco",
+ "Arrives {0}": "Chega em {0}",
+ "Arrival date to come": "Data de chegada em breve",
+ "No payouts yet": "Nenhum pagamento ainda",
+ "A payout to your bank failed — check your bank details": "Um pagamento para o seu banco falhou: confira seus dados bancários",
+ "Locked until {0}": "Bloqueado até {0}",
+ "Payout failed — check your bank details": "Pagamento falhou: confira seus dados bancários",
+ "Paid to your bank": "Pago ao seu banco",
+ "On its way to your bank (arrives {0})": "A caminho do seu banco (chega em {0})"
 }

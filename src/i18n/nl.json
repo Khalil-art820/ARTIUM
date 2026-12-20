@@ -2109,5 +2109,18 @@
  "Payment opens on {0}": "Betalen kan vanaf {0}",
  "We'll remind you.": "We herinneren je eraan.",
  "Student can pay from {0}": "De leerling kan betalen vanaf {0}",
- "Lesson accepted. Payment opens on {0}; we'll remind you.": "Les geaccepteerd. Betalen kan vanaf {0}; we herinneren je eraan."
+ "Lesson accepted. Payment opens on {0}; we'll remind you.": "Les geaccepteerd. Betalen kan vanaf {0}; we herinneren je eraan.",
+ "Locked: {0}": "Vergrendeld: {0}",
+ "Next release: {0}": "Volgende vrijgave: {0}",
+ "Locked until the lesson's release date": "Vergrendeld tot de vrijgavedatum van de les",
+ "On its way to your bank: {0}": "Onderweg naar je bank: {0}",
+ "On its way to your bank": "Onderweg naar je bank",
+ "Arrives {0}": "Aankomst {0}",
+ "Arrival date to come": "Aankomstdatum volgt",
+ "No payouts yet": "Nog geen uitbetalingen",
+ "A payout to your bank failed — check your bank details": "Een uitbetaling naar je bank is mislukt: controleer je bankgegevens",
+ "Locked until {0}": "Vergrendeld tot {0}",
+ "Payout failed — check your bank details": "Uitbetaling mislukt: controleer je bankgegevens",
+ "Paid to your bank": "Uitbetaald aan je bank",
+ "On its way to your bank (arrives {0})": "Onderweg naar je bank (aankomst {0})"
 }
