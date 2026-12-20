@@ -88,7 +88,7 @@ import Stripe from "https://esm.sh/stripe@14?target=deno";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { readChargeFlow } from "../_shared/chargeFlow.ts";
 import { formatLessonDate } from "../_shared/lessonDate.ts";
-import { entitledCents, lockedNetCents, lockedReservedCents, lockedTransferIdFor, takeBackShare, type LockedRow } from "../_shared/lockedFlow.ts";
+import { entitledCents, lockedNetCents, lockedReservedCents, lockedTransferIdFor, syncLockedReversed, takeBackShare, type LockedRow } from "../_shared/lockedFlow.ts";
 
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!, {
   apiVersion: "2024-06-20",
@@ -399,6 +399,7 @@ async function recordPayout(p: Payment, payout: Stripe.Payout): Promise<boolean>
         .update({ transfer_status: "reversed", updated_at: new Date().toISOString() })
         .eq("id", p.id).eq("transfer_status", "transferred");
       await audit("payment.dispute_share_taken_back", p.id, { amount_cents: taken, found_at: "payout_created" });
+      await syncLockedReversed(stripe, adminClient, { ...row, teacher_amount_cents: p.teacher_amount_cents });
     }
   } catch (err) {
     // The dispute webhook takes the share back as well (it handles 'transferred').

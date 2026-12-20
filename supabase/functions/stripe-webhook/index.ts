@@ -7,7 +7,7 @@
 import Stripe from "https://esm.sh/stripe@14?target=deno";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { payoutStatusesFor } from "../_shared/payoutStatus.ts";
-import { entitledCents, giveBackShare, isBusinessStripeError, lockedNetCents, lockedTransferIdFor, markLockedFullyRefunded, takeBackShare, TOLERANCE_CENTS, type LockedRow } from "../_shared/lockedFlow.ts";
+import { entitledCents, giveBackShare, isBusinessStripeError, lockedNetCents, lockedTransferIdFor, markLockedFullyRefunded, syncLockedReversed, takeBackShare, TOLERANCE_CENTS, type LockedRow } from "../_shared/lockedFlow.ts";
 
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!, {
   apiVersion: "2024-06-20",
@@ -150,7 +150,10 @@ async function scheduleTransfer(match: { paymentId?: string; sessionId?: string 
     }
     return;
   }
-  if (p.status !== "paid" && p.status !== "partially_refunded") return;
+  // A locked row whose dispute opened before it was scheduled is already 'disputed'
+  // (its first completion event failed, or the dispute got there first): it still needs
+  // its bookkeeping, and the open dispute below holds it.
+  if (p.status !== "paid" && p.status !== "partially_refunded" && !(p.charge_flow === "locked" && p.status === "disputed")) return;
 
   if (!p.teacher_account_id) {
     // Old flow: the teacher was paid by the destination charge itself.
@@ -210,7 +213,7 @@ async function scheduleTransfer(match: { paymentId?: string; sessionId?: string 
     // Same marks charge.dispute.created would have set; dispute.closed resolves them.
     const { data: marked } = await adminClient.from("payments")
       .update({ ...times, status: "disputed", transfer_status: "held", last_transfer_error: "dispute_open" })
-      .eq("id", p.id).eq("transfer_status", "none").in("status", ["paid", "partially_refunded"])
+      .eq("id", p.id).eq("transfer_status", "none").in("status", locked ? ["paid", "partially_refunded", "disputed"] : ["paid", "partially_refunded"])
       .select("id");
     if (marked?.length) await audit("payment.transfer_blocked", p.id, { reason: "dispute_open", found_at: "payment_completed" });
     if (marked?.length && locked) {
@@ -228,6 +231,7 @@ async function scheduleTransfer(match: { paymentId?: string; sessionId?: string 
         const taken = await takeBackShare(stripe, ref, await lockedNetCents(stripe, ref, charge ?? undefined), `lk-dispute-${p.id}-at-completion`);
         if (taken > 0) await audit("payment.dispute_share_taken_back", p.id, { amount_cents: taken, found_at: "payment_completed" });
       });
+      await syncLockedReversed(stripe, adminClient, { ...ref, teacher_amount_cents: p.teacher_amount_cents });
     }
     return;
   }
@@ -370,6 +374,7 @@ async function lockedAfterRefund(nfIn: LockedPayment, charge: Stripe.Charge, ful
       await audit("payment.refund_share_taken_back", nf.id, { amount_cents: taken, refunded_cents: charge.amount_refunded });
     });
   }
+  await syncLockedReversed(stripe, adminClient, nf);
   if (["none", "scheduled", "held", "failed"].includes(nf.transfer_status)) {
     if (fullyRefunded) await markLockedFullyRefunded(adminClient, nf.id);
   } else if (["transferred", "partially_reversed"].includes(nf.transfer_status)) {
@@ -385,13 +390,18 @@ async function lockedAfterRefund(nfIn: LockedPayment, charge: Stripe.Charge, ful
 // can outlast Stripe's 90-day limit). Idempotent per dispute: the amount is read
 // from Stripe, so a replay finds nothing left to reverse. 'processing' (a payout
 // being made right now) is left to release-transfers, which checks right after.
-async function lockedOnDisputeOpen(nfIn: LockedPayment, disputeId: string, chargeId?: string) {
-  // 'none' counts too: the dispute can land before checkout.session.completed has
-  // scheduled the row (the row then stays 'none'; the share is taken back here once, the
-  // closed handler gives it back if the dispute is won). A row not yet confirmed paid
-  // has no charge on it: the dispute's own charge id is used.
-  if (!["none", "scheduled", "held", "failed", "transferred", "partially_reversed"].includes(nfIn.transfer_status)) return;
-  const nf = await lockedRef(nfIn, chargeId);
+async function lockedOnDisputeOpen(nfIn: LockedPayment, disputeId: string, paymentIntentId?: string) {
+  // A row still 'none' (the dispute landed before the payment was scheduled): scheduling
+  // it is what puts it in a consistent state (charge, start, release time) AND holds it
+  // 'dispute_open' and takes the share back, because scheduleTransfer finds the open
+  // dispute itself. If the payment isn't even confirmed paid yet, nothing happens here
+  // and the completion event does the same later.
+  if (nfIn.transfer_status === "none") {
+    if (paymentIntentId) await scheduleTransfer({ paymentId: nfIn.id }, paymentIntentId);
+    return;
+  }
+  if (!["scheduled", "held", "failed", "transferred", "partially_reversed"].includes(nfIn.transfer_status)) return;
+  const nf = await lockedRef(nfIn);
   if (["scheduled", "failed"].includes(nf.transfer_status)) {
     await adminClient.from("payments")
       .update({ transfer_status: "held", last_transfer_error: "dispute_open", updated_at: new Date().toISOString() })
@@ -411,6 +421,7 @@ async function lockedOnDisputeOpen(nfIn: LockedPayment, disputeId: string, charg
     }
     if (taken > 0) await audit("payment.dispute_share_taken_back", nf.id, { dispute_id: disputeId, amount_cents: taken, was_transfer_status: nf.transfer_status });
   });
+  await syncLockedReversed(stripe, adminClient, nf);
 }
 
 // Locked flow: Artium keeps the money (dispute won / warning closed / ...): give the
@@ -442,6 +453,7 @@ async function lockedAfterDisputeWon(nfIn: LockedPayment, disputeId: string, ref
         .eq("id", nf.id).eq("transfer_status", "reversed");
       return;
     }
+    await syncLockedReversed(stripe, adminClient, nf);
   }
   const now = new Date().toISOString();
   if (nf.transfer_status === "reversed") {
@@ -966,7 +978,7 @@ Deno.serve(async (req) => {
             .eq("payment_intent_id", paymentIntentId)
             .maybeSingle();
           if (nf?.charge_flow === "locked") {
-            await lockedOnDisputeOpen(nf as unknown as LockedPayment, dispute.id, typeof dispute.charge === "string" ? dispute.charge : dispute.charge?.id);
+            await lockedOnDisputeOpen(nf as unknown as LockedPayment, dispute.id, paymentIntentId);
           } else if (nf?.teacher_account_id) {
             if (nf.transfer_status === "scheduled") {
               await adminClient.from("payments")

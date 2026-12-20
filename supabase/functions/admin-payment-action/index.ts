@@ -115,7 +115,7 @@
 import Stripe from "https://esm.sh/stripe@14?target=deno";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { settleReview } from "../_shared/noShowSettlement.ts";
-import { lockedNetCents, lockedTransferIdFor, markOldFlowPayoutsOwed, takeBackShare, type LockedRow } from "../_shared/lockedFlow.ts";
+import { lockedNetCents, lockedTransferIdFor, markOldFlowPayoutsOwed, syncLockedReversed, takeBackShare, type LockedRow } from "../_shared/lockedFlow.ts";
 
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!, {
   apiVersion: "2024-06-20",
@@ -457,7 +457,7 @@ Deno.serve(async (req) => {
 
     const { data: p, error: readError } = await adminClient
       .from("payments")
-      .select("id, kind, status, transfer_status, gross_amount_cents, refunded_cents, payment_intent_id, teacher_account_id, charge_flow, charge_id, transfer_id, lesson_session_id")
+      .select("id, kind, status, transfer_status, gross_amount_cents, refunded_cents, payment_intent_id, teacher_account_id, charge_flow, charge_id, transfer_id, lesson_session_id, teacher_amount_cents")
       .eq("id", paymentId)
       .maybeSingle();
     if (readError) throw new Error("payment read failed");
@@ -556,6 +556,7 @@ Deno.serve(async (req) => {
         if (!ref.transfer_id) return json({ error: "transfer_pending" }, 409);
         const taken = await takeBackShare(stripe, ref, await lockedNetCents(stripe, ref), `lk-close-${p.id}`);
         await audit("admin_close_share_taken_back", { amount_cents: taken });
+        await syncLockedReversed(stripe, adminClient, { ...ref, teacher_amount_cents: p.teacher_amount_cents });
       } catch (err) {
         console.error("admin-payment-action close reversal failed", (err as Stripe.errors.StripeError)?.code ?? "error");
         await audit("admin_close_reversal_failed", { code: (err as Stripe.errors.StripeError)?.code ?? "error" });

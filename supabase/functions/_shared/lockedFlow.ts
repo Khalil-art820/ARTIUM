@@ -178,6 +178,26 @@ export async function markOldFlowPayoutsOwed(db: SupabaseClient, accountId: stri
     .gt("transferred_at", new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString());
 }
 
+// Keeps payments.transfer_reversed_cents true for a locked row, for the Admin and
+// teacher screens: what has been taken back from the teacher = their original share
+// (teacher_amount_cents) minus what they still hold for this payment, read from
+// Stripe. Called after every money move on a locked row. Bookkeeping only: a failure
+// is logged and never fails the step that already moved the money.
+export async function syncLockedReversed(
+  stripe: Stripe, db: SupabaseClient, p: LockedRow & { teacher_amount_cents: number },
+): Promise<void> {
+  try {
+    const id = await lockedTransferIdFor(stripe, db, p);
+    if (!id) return;
+    const net = await lockedNetCents(stripe, { ...p, transfer_id: id });
+    await db.from("payments")
+      .update({ transfer_reversed_cents: Math.max(0, p.teacher_amount_cents - net), updated_at: new Date().toISOString() })
+      .eq("id", p.id);
+  } catch (err) {
+    console.error("syncLockedReversed failed for payment", p.id, (err as { code?: string })?.code ?? "error");
+  }
+}
+
 // A full refund of a locked payment before it was paid out: nothing will ever
 // be paid (the refund's reverse_transfer already took the share back).
 export async function markLockedFullyRefunded(db: SupabaseClient, paymentId: string) {

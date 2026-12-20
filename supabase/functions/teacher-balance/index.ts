@@ -16,7 +16,8 @@
 //         manual_payouts,                         true when the account is on manual payouts
 //         locked_cents, locked_count,             the teacher's share of locked-flow lessons
 //                                                 not yet paid out (net of refunds), and how many
-//         locked_next_release,                    earliest release time of those, ISO | null
+//         locked_on_hold_cents, locked_on_hold_count,  of which held (fraud warning, dispute, ...)
+//         locked_next_release,                    earliest release time of the NOT held ones, ISO | null
 //         payouts_on_the_way: [{ amount_cents, arrival, status }],  pending / in_transit
 //         payouts_paid:       [{ amount_cents, arrival, status }],  recent paid ones
 //         payouts_failed:     [{ amount_cents, arrival, status }] } recent failed / cancelled
@@ -121,7 +122,7 @@ Deno.serve(async (req) => {
     // Service-role read, always filtered to the caller's own payments.
     const { data: lockedRows, error: lockedError } = await adminClient
       .from("payments")
-      .select("teacher_amount_cents, gross_amount_cents, refunded_cents, release_at")
+      .select("teacher_amount_cents, gross_amount_cents, refunded_cents, transfer_reversed_cents, transfer_status, release_at")
       .eq("teacher_profile_id", user.id)
       .eq("kind", "lesson")
       .eq("charge_flow", "locked")
@@ -129,11 +130,22 @@ Deno.serve(async (req) => {
       .in("transfer_status", ["none", "scheduled", "processing", "held", "failed"]);
     if (lockedError) throw new Error("locked read failed");
     let lockedCents = 0;
+    let lockedCount = 0;
+    let onHoldCents = 0;
+    let onHoldCount = 0;
     let lockedNextRelease: string | null = null;
     for (const r of lockedRows ?? []) {
+      // What is really still in her account for this payment: her share minus whatever
+      // has been taken back (transfer_reversed_cents, synced from Stripe after every
+      // refund, dispute and take-back) or at least the refunded part. A share that went
+      // back to Artium counts for nothing, held or not.
       const refundedShare = r.gross_amount_cents > 0 ? Math.round(r.teacher_amount_cents * r.refunded_cents / r.gross_amount_cents) : 0;
-      lockedCents += Math.max(0, r.teacher_amount_cents - refundedShare);
-      if (r.release_at && (!lockedNextRelease || r.release_at < lockedNextRelease)) lockedNextRelease = r.release_at;
+      const left = Math.max(0, r.teacher_amount_cents - Math.max(refundedShare, r.transfer_reversed_cents ?? 0));
+      if (left <= 0) continue;
+      lockedCents += left;
+      lockedCount += 1;
+      if (r.transfer_status === "held") { onHoldCents += left; onHoldCount += 1; }
+      else if (r.release_at && (!lockedNextRelease || r.release_at < lockedNextRelease)) lockedNextRelease = r.release_at;
     }
 
     const moving = payouts.filter((p) => p.status === "pending" || p.status === "in_transit");
@@ -152,7 +164,9 @@ Deno.serve(async (req) => {
       schedule,
       manual_payouts: schedule?.interval === "manual",
       locked_cents: lockedCents,
-      locked_count: (lockedRows ?? []).length,
+      locked_count: lockedCount,
+      locked_on_hold_cents: onHoldCents,
+      locked_on_hold_count: onHoldCount,
       locked_next_release: lockedNextRelease ? new Date(lockedNextRelease).toISOString() : null,
       payouts_on_the_way: allPayouts.filter((p) => p.status === "pending" || p.status === "in_transit").map(strip),
       payouts_paid: allPayouts.filter((p) => p.status === "paid").slice(0, 5).map(strip),
