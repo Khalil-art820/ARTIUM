@@ -88,7 +88,7 @@ import Stripe from "https://esm.sh/stripe@14?target=deno";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { readChargeFlow } from "../_shared/chargeFlow.ts";
 import { formatLessonDate } from "../_shared/lessonDate.ts";
-import { entitledCents, lockedNetCents, lockedReservedCents, takeBackShare, type LockedRow } from "../_shared/lockedFlow.ts";
+import { entitledCents, lockedNetCents, lockedReservedCents, lockedTransferIdFor, takeBackShare, type LockedRow } from "../_shared/lockedFlow.ts";
 
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!, {
   apiVersion: "2024-06-20",
@@ -592,6 +592,11 @@ async function processOne(p: Payment): Promise<Outcome> {
     // for this payment that already exists on the teacher's account.
     const locked = p.charge_flow === "locked";
     if (locked) {
+      // The destination transfer may not be recorded yet (Stripe makes it seconds after
+      // the payment): fetch it, or try again in 5 minutes. No money moves without it.
+      const tid = await lockedTransferIdFor(stripe, adminClient, p as unknown as { id: string; transfer_id: string | null; charge_id: string | null });
+      if (!tid) return await release(p, new Date(Date.now() + 5 * 60 * 1000));
+      p.transfer_id = tid;
       const existing = await findPayout(p);
       if (existing) return (await recordPayout(p, existing)) ? "released" : "skipped";
     }

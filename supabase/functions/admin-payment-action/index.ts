@@ -115,7 +115,7 @@
 import Stripe from "https://esm.sh/stripe@14?target=deno";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { settleReview } from "../_shared/noShowSettlement.ts";
-import { lockedNetCents, markOldFlowPayoutsOwed, takeBackShare, type LockedRow } from "../_shared/lockedFlow.ts";
+import { lockedNetCents, lockedTransferIdFor, markOldFlowPayoutsOwed, takeBackShare, type LockedRow } from "../_shared/lockedFlow.ts";
 
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!, {
   apiVersion: "2024-06-20",
@@ -550,6 +550,10 @@ Deno.serve(async (req) => {
       // first. If Stripe refuses, the payment stays held (nothing half-done).
       try {
         const ref: LockedRow = { id: p.id, teacher_account_id: p.teacher_account_id!, transfer_id: p.transfer_id, lesson_session_id: p.lesson_session_id, charge_id: p.charge_id };
+        // The destination transfer can still be missing on a very fresh payment: no money
+        // moves without it. Try again in a moment.
+        ref.transfer_id = await lockedTransferIdFor(stripe, adminClient, ref);
+        if (!ref.transfer_id) return json({ error: "transfer_pending" }, 409);
         const taken = await takeBackShare(stripe, ref, await lockedNetCents(stripe, ref), `lk-close-${p.id}`);
         await audit("admin_close_share_taken_back", { amount_cents: taken });
       } catch (err) {

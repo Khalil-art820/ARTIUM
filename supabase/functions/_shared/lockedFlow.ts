@@ -33,8 +33,29 @@ export type LockedRow = {
 // two; never chase that with a reversal.
 export const TOLERANCE_CENTS = 2;
 
+// The destination transfer is created by Stripe a few seconds AFTER the charge
+// succeeds (and after checkout.session.completed), so a locked row can exist for a
+// moment with transfer_id null. This returns the row's transfer id, or finds it on
+// the charge and stores it (only where still null), or null when Stripe has not
+// made it yet. Every step that moves money calls this first and never moves any
+// without an id: the arithmetic below throws on a missing one rather than count
+// the teacher's share as 0.
+export async function lockedTransferIdFor(
+  stripe: Stripe, db: SupabaseClient, p: { id: string; transfer_id: string | null; charge_id: string | null },
+): Promise<string | null> {
+  if (p.transfer_id) return p.transfer_id;
+  if (!p.charge_id) return null;
+  const charge = await stripe.charges.retrieve(p.charge_id);
+  const t = charge.transfer;
+  const id = typeof t === "string" ? t : t?.id ?? null;
+  if (!id) return null;
+  await db.from("payments").update({ transfer_id: id, updated_at: new Date().toISOString() }).eq("id", p.id).is("transfer_id", null);
+  return id;
+}
+
 // The destination transfer first, then give-back transfers made for this payment.
 async function shareTransfers(stripe: Stripe, p: LockedRow): Promise<Stripe.Transfer[]> {
+  if (!p.transfer_id) throw new Error("locked payment without destination transfer yet");
   const out: Stripe.Transfer[] = [];
   if (p.transfer_id) out.push(await stripe.transfers.retrieve(p.transfer_id));
   if (p.lesson_session_id) {
