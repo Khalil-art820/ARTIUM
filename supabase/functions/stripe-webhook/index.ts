@@ -228,7 +228,7 @@ async function scheduleTransfer(match: { paymentId?: string; sessionId?: string 
       }
       if (!ref.transfer_id) throw new Error("locked payment without destination transfer yet");
       await parkIfRefused(p.id, "share_reversal_failed", async () => {
-        const taken = await takeBackShare(stripe, ref, await lockedNetCents(stripe, ref, charge ?? undefined), `lk-dispute-${p.id}-at-completion`);
+        const taken = await takeBackShare(stripe, ref, await lockedNetCents(stripe, ref), `lk-dispute-${p.id}-at-completion`);
         if (taken > 0) await audit("payment.dispute_share_taken_back", p.id, { amount_cents: taken, found_at: "payment_completed" });
       });
       await syncLockedReversed(stripe, adminClient, { ...ref, teacher_amount_cents: p.teacher_amount_cents });

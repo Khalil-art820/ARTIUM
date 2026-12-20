@@ -71,7 +71,9 @@ async function shareTransfers(stripe: Stripe, p: LockedRow): Promise<Stripe.Tran
 // What Artium keeps of the application fee, i.e. what is still taken from the teacher.
 async function feeRemainingCents(stripe: Stripe, charge: Stripe.Charge): Promise<number> {
   const fee = charge.application_fee;
-  if (!fee) return 0;
+  // The fee object appears a few seconds after the charge; until then the charge
+  // already carries the amount (nothing can have been refunded from it yet).
+  if (!fee) return Math.max(0, charge.application_fee_amount ?? 0);
   const f = typeof fee === "string" ? await stripe.applicationFees.retrieve(fee) : fee;
   return Math.max(0, f.amount - f.amount_refunded);
 }
