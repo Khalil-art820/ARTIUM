@@ -1,4 +1,4 @@
-// Visual tokens for the payment account flow. The layout, sizes, radii and
+// Visual tokens for the payout account flow. The layout, sizes, radii and
 // greys follow Meta's "Set up payout account" screens; the colours that were
 // Meta blue are Artium's Ocean brand (the app icon: ink blue #1E3A8A to
 // cyan #06B6D4, middle #1375AD). Change the look here only.

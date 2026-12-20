@@ -70,7 +70,7 @@ function Settings({ onProfile, onPaymentAccount, onLegal, close }) {
       {onPaymentAccount && (
         <button type="button" className="am-link" onClick={() => { close(); onPaymentAccount(); }}>
           <Svg size={20} sw={1.7}><rect x="3" y="5.5" width="18" height="13" rx="2.4" /><path d="M3 10h18M6.8 15h3.2" /></Svg>
-          <span>Payment account</span>
+          <span>Payout account</span>
         </button>
       )}
       {onLegal && (

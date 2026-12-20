@@ -2,7 +2,7 @@ import React, { useEffect, useId, useRef, useState } from "react";
 import { PO } from "./tokens.js";
 import { CaretIcon, ChevronLeftIcon, CheckIcon, CloseIcon, HelpIcon, InfoIcon } from "./icons.jsx";
 
-// Building blocks of the payment account flow: Meta's "Set up payout account"
+// Building blocks of the payout account flow: Meta's "Set up payout account"
 // components, in Artium's colours. Nothing here knows about payouts.
 
 export const PO_CSS = `
@@ -319,7 +319,7 @@ export function SheetRow({ children, description, onClick, selected }) {
 
 /* ---- Where payouts are available ----
    A country is eligible when list_countries says teacher_paid_lessons_enabled
-   (Artium has it open AND Stripe can pay there). Shared by the payment account
+   (Artium has it open AND Stripe can pay there). Shared by the payout account
    screens and the signup note in App.jsx, which passes its own colours. */
 export function eligibleCountryNames(countries, countryLabel, lang) {
   return (countries || [])

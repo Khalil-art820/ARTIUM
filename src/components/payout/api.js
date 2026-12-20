@@ -1,6 +1,6 @@
 import { supabase } from "../../lib/supabase.js";
 
-// Everything the payment account screens say to the server. Tax numbers pass
+// Everything the payout account screens say to the server. Tax numbers pass
 // through here once, in the request body of save-payout-profile; they are never
 // stored, logged or put in a URL on this side.
 

@@ -6,7 +6,7 @@ import { Button, Checkbox, EligibleCountries, Hero, PoStyle, eligibleCountryName
 import PayoutFlow, { statusText } from "./PayoutFlow.jsx";
 import { fetchPayoutAccount, fetchPayoutProfile, refreshStripeStatus } from "./api.js";
 
-// The body of Settings → Payment account: the entry card, the status card, and
+// The body of Settings → Payout account: the entry card, the status card, and
 // the full-screen setup flow. Reads my_payout_profile() and the account row.
 
 export default function PayoutSection({ profileId, compliance, authEmail, countries, deps, onDone, onProfileSaved }) {
@@ -61,7 +61,7 @@ export default function PayoutSection({ profileId, compliance, authEmail, countr
   return (
     <div className="po-root" style={{ "--po-font": deps.fontFamily }}>
       <PoStyle />
-      {loadFailed && <p role="alert" style={{ fontSize: 13.5, color: PO.error, margin: "0 0 12px" }}>We couldn't load your payment account. Please try again in a moment.</p>}
+      {loadFailed && <p role="alert" style={{ fontSize: 13.5, color: PO.error, margin: "0 0 12px" }}>We couldn't load your payout account. Please try again in a moment.</p>}
       {!profile || !profile.submitted_at
         ? (closedRow
             ? <ClosedCard name={deps.countryLabel(closedRow, deps.lang)} names={eligibleCountryNames(countries, deps.countryLabel, deps.lang)} onChange={() => open(1)} />
@@ -75,7 +75,7 @@ export default function PayoutSection({ profileId, compliance, authEmail, countr
 function EntryCard({ onStart, disabled }) {
   return (
     <section style={{ border: `1px solid ${PO.cardBorder}`, borderRadius: PO.cardRadius, background: "#fff", boxShadow: PO.cardShadow, padding: "10px 16px 18px" }}>
-      <Hero glyph={<DocGlyph />} title="Set up your payment account" subtitle="Takes about 5 minutes. You can stop and finish later." />
+      <Hero glyph={<DocGlyph />} title="Set up your payout account" subtitle="Takes about 5 minutes. You can stop and finish later." />
       <div style={{ marginTop: 18 }}>
         <Button disabled={disabled} onClick={onStart}>Set up payout account</Button>
       </div>
@@ -139,17 +139,17 @@ function StatusView({ profile: p, account, compliance, countries, deps, onContin
 
   return (
     <div>
-      <h2 style={{ margin: "0 0 4px", fontSize: 22, fontWeight: 700, color: PO.text }}>Payment account</h2>
+      <h2 style={{ margin: "0 0 4px", fontSize: 22, fontWeight: 700, color: PO.text }}>Payout account</h2>
       <section style={{ marginTop: 12, border: `1px solid ${PO.cardBorder}`, borderRadius: PO.cardRadius, background: "#fff", boxShadow: PO.cardShadow, overflow: "hidden" }}>
         <div style={{ background: tone.bg, padding: "10px 16px", fontSize: 14, fontWeight: 700, color: PO.text }}>{nameOf(est)}</div>
         <div style={{ padding: "14px 16px 6px" }}>
           <p role="status" style={{ margin: 0, fontSize: 15.5, fontWeight: 700, color: tone.c, display: "flex", gap: 7, alignItems: "center" }}>
             {ready && <OkCircleIcon />}
-            {ready ? "Your payment account is ready."
+            {ready ? "Your payout account is ready."
               : action ? "Action needed: Stripe needs a few more details to verify you."
-              : restricted ? "Stripe has restricted your payment account. Please contact us at contact@art-ium.com."
+              : restricted ? "Stripe has restricted your payout account. Please contact us at contact@art-ium.com."
               : pending ? "Stripe is checking your details."
-              : "Your payment account isn't connected to a bank yet."}
+              : "Your payout account isn't connected to a bank yet."}
           </p>
           {ready && <p style={{ margin: "6px 0 0", fontSize: 14, lineHeight: 1.45, color: PO.textSecondary }}>You can now receive paid bookings. No further action is needed.</p>}
           {ready && <p style={{ margin: "6px 0 0", fontSize: 14, lineHeight: 1.45, color: PO.textSecondary }}>You're paid automatically 48 hours after each lesson starts. Money then reaches your bank on Stripe's payout schedule.</p>}

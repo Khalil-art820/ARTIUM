@@ -73,7 +73,7 @@ const ONBOARD_MSG = {
   profile_incomplete: "Please finish your information first, then connect your bank.",
   country_not_enabled: "Your country isn't enabled for teacher payouts on Artium yet. Your information is saved, and we'll let you know when payouts open.",
   where_you_work_missing: "Go back to the first step and choose where you live and work.",
-  account_country_mismatch: "Your payment account was set up for another country. Please contact us at contact@art-ium.com so we can move it.",
+  account_country_mismatch: "Your payout account was set up for another country. Please contact us at contact@art-ium.com so we can move it.",
   server_error: "We couldn't start the secure setup. Please try again.",
 };
 export const onboardMessage = (code) => ONBOARD_MSG[code] || ONBOARD_MSG.server_error;
@@ -333,7 +333,7 @@ export default function PayoutFlow({ initialStep = 1, profile, compliance, authE
         footer={<StickyFooter>{countryClosed
           ? <Button disabled={!placeOk || placeBusy} loading={placeBusy} onClick={() => leaveStep1(true)}>Save and close</Button>
           : <Button disabled={!step1Ok} loading={placeBusy} onClick={() => leaveStep1(false)}>Next</Button>}</StickyFooter>}>
-        <Hero glyph={<DocGlyph />} title="Set up your payment account" subtitle="Takes about 5 minutes. You can stop and finish later." />
+        <Hero glyph={<DocGlyph />} title="Set up your payout account" subtitle="Takes about 5 minutes. You can stop and finish later." />
         <Callout>Your information is used to pay you and for the yearly tax reporting Artium must do in France (DAC7). Please make sure it's accurate.</Callout>
         <div style={{ marginTop: 8 }}>
           <TextField label="Legal first name" value={f.first} onChange={(v) => set({ first: v })} onBlur={blur("first")} error={err("first")} autoComplete="given-name" autoCapitalize="words"
@@ -409,7 +409,7 @@ export default function PayoutFlow({ initialStep = 1, profile, compliance, authE
             <Button variant="secondary" onClick={onExit}>Add later</Button>
           </StickyFooter>
         }>
-        <Hero glyph={<IdCardGlyph />} title="Enter your info" subtitle="This is used to set up your payment account and for tax reporting." />
+        <Hero glyph={<IdCardGlyph />} title="Enter your info" subtitle="This is used to set up your payout account and for tax reporting." />
         <div style={{ marginTop: 8 }}>
           <TextField label="Legal first name" value={f.first} onChange={(v) => set({ first: v })} onBlur={blur("first")} error={err("first")} autoComplete="given-name" autoCapitalize="words"
             helper="As it appears on your ID. Accents are fine." />
@@ -456,7 +456,7 @@ export default function PayoutFlow({ initialStep = 1, profile, compliance, authE
 
           <Checkbox checked={f.certified} onChange={(v) => set({ certified: v })} error={srv.certified}>
             <span style={more ? undefined : { display: "-webkit-box", WebkitLineClamp: 4, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
-              I certify that the information and tax identification number(s) I have entered are true, correct and complete, and belong to me or to the business I'm authorised to represent. I understand that Artium uses this information to set up my payment account, to pay me through Stripe, and to meet its legal obligations, including the yearly reporting to the French tax authorities (articles 1649 ter A to E of the French General Tax Code, DAC7), as described in the Privacy Policy. I'm an independent provider and responsible for declaring my income and meeting my own tax, social-security and professional obligations.
+              I certify that the information and tax identification number(s) I have entered are true, correct and complete, and belong to me or to the business I'm authorised to represent. I understand that Artium uses this information to set up my payout account, to pay me through Stripe, and to meet its legal obligations, including the yearly reporting to the French tax authorities (articles 1649 ter A to E of the French General Tax Code, DAC7), as described in the Privacy Policy. I'm an independent provider and responsible for declaring my income and meeting my own tax, social-security and professional obligations.
             </span>
           </Checkbox>
           <div style={{ margin: "2px 0 0 29px" }}>
@@ -499,7 +499,7 @@ export default function PayoutFlow({ initialStep = 1, profile, compliance, authE
   return (
     <PayoutScreen {...common} step={4}
       footer={(notEnabled || countryClosed) ? (
-        <StickyFooter><Button onClick={onExit}>Back to Payment account</Button></StickyFooter>
+        <StickyFooter><Button onClick={onExit}>Back to Payout account</Button></StickyFooter>
       ) : (
         <StickyFooter legal={
           <LegalText>
@@ -513,7 +513,7 @@ export default function PayoutFlow({ initialStep = 1, profile, compliance, authE
           <Button variant="secondary" onClick={onExit}>Add later</Button>
         </StickyFooter>
       )}>
-      <Hero glyph={<CardGlyph />} title="Choose how you'd like to get paid" subtitle="Payments are sent to your bank account. You can change it at any time in Settings → Payment account." />
+      <Hero glyph={<CardGlyph />} title="Choose how you'd like to get paid" subtitle="Payments are sent to your bank account. You can change it at any time in Settings → Payout account." />
       {(notEnabled || countryClosed) ? (
         <Callout tone="warn">Your country isn't enabled for teacher payouts on Artium yet. Your information is saved, and we'll let you know when payouts open.</Callout>
       ) : (

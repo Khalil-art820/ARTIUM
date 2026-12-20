@@ -87,6 +87,7 @@ import ArtiumWordmark from "./components/ArtiumWordmark";
 import DirectMessages, { Thread as DmThread } from "./components/chat/DirectMessages.jsx";
 import { setLanguage, currentLanguage } from "./i18n/runtime.js";
 import PayoutSection from "./components/payout/PayoutSection.jsx";
+import { PO } from "./components/payout/tokens.js";
 import { EligibleCountries, eligibleCountryNames } from "./components/payout/ui.jsx";
 // Dates in the chosen language (English keeps the day-month British order).
 const DATE_LOCALES = { en: "en-GB", de: "de-DE", es: "es-ES", fr: "fr-FR", nl: "nl-NL", it: "it-IT", "pt-BR": "pt-BR", pl: "pl-PL" };
@@ -110,7 +111,7 @@ const SERVER_ERR_MSG = {
   session_too_soon: "This lesson starts too soon to be paid online. Please agree a new time with your teacher.",
   payment_deadline_passed: "The time to pay for this lesson has passed, so it was cancelled. Ask your teacher for a new time.",
   teacher_cannot_confirm: "Only the learner can confirm this time. They'll see your proposal.",
-  teacher_not_taking_payments: "This paid lesson can't be confirmed yet: the teacher's payment account isn't verified.",
+  teacher_not_taking_payments: "This paid lesson can't be confirmed yet: the teacher's payout account isn't verified.",
   teacher_cancel_started: "This lesson has already started, so it can't be cancelled. If your student didn't come, report it on the lesson.",
   already_closed: "This lesson was already cancelled or closed.",
   reschedule_too_close: "A paid lesson can't be moved to less than 24 hours away. Please choose a later time.",
@@ -2845,7 +2846,7 @@ export default function App() {
   // phone), loaded beside myProfile. loaded stays false if either read fails
   // (migration not run), which keeps the banners quiet rather than wrong.
   const [myCompliance, setMyCompliance] = useState(null);
-  const [complianceTick, setComplianceTick] = useState(0);   // bump to re-read it (e.g. after the payment account saves the phone)
+  const [complianceTick, setComplianceTick] = useState(0);   // bump to re-read it (e.g. after the payout account saves the phone)
   const [teacherNotice, setTeacherNotice] = useState("");
 
   // Returning signed-in user: load their profile and skip straight to the app
@@ -3654,7 +3655,7 @@ export default function App() {
     setAppTabPersist("profile");
     setSelectedStudentId(null);
   }
-  // Settings → Payment account: only an approved teacher (role 'student',
+  // Settings → Payout account: only an approved teacher (role 'student',
   // approved === true on the profiles row the server sent — the same test
   // stripe-connect-onboard applies) is ever offered it.
   const isApprovedTeacher = authProfile?.role === "student" && authProfile?.approved === true;
@@ -3688,7 +3689,7 @@ export default function App() {
     setAppTabPersist(r && r.tab && r.tab !== "payment" ? r.tab : "map");
     if (r && r.screen !== "app") setScreen(r.screen);
   }
-  // Coming back from Stripe (?payouts=return|refresh): open the Payment account
+  // Coming back from Stripe (?payouts=return|refresh): open the Payout account
   // page so PayoutSection (and TeachingPayoutsPanel in Edit profile) mounts and
   // refreshes, then drop the param from the URL without a reload. They read the
   // param when they mount (child effects run before this one), so clearing it
@@ -5995,7 +5996,7 @@ export default function App() {
           // The menu leads the bar; your profile is on the member counter.
           const netAvatar = <ArtiumMenu onProfile={myProfile ? goToProfile : undefined} onPaymentAccount={myProfile && isApprovedTeacher ? goToPaymentAccount : undefined} onLogout={handleLogout} legalSheet={TermsSheet} />;
           // noBrand: no menu (hamburger) and no wordmark on the left — the
-          // payment account page keeps only its back arrow there (owner,
+          // payout account page keeps only its back arrow there (owner,
           // 2026-12-07); the profile, radio and bell on the right stay.
           const netHeaderWith = (onBackFn, { noBrand = false, noBell = false } = {}) => (
             <header className="artium-net-bar">
@@ -6285,7 +6286,7 @@ export default function App() {
           )}
           {appTab === "payment" && !selectedStudentId && myProfile && isApprovedTeacher && (
             <>
-              {/* Payment account: no menu and no wordmark (owner, 2026-12-07);
+              {/* Payout account: no menu and no wordmark (owner, 2026-12-07);
                   the back arrow, profile, radio and bell stay. */}
               {netHeaderWith(backFromPaymentAccount, { noBrand: MODERN })}
               <PaymentAccountPage profileId={myProfile.id} compliance={myCompliance} authEmail={authUser?.email || ""} onProfileSaved={() => setComplianceTick((n) => n + 1)}
@@ -6958,7 +6959,7 @@ function Landing({ myConnCount = 0, onLogout, onApply, onBack, onPreview, onProf
 // The stepper, after the owner's mockup: numbered dots joined by a hairline
 // (done in teal, the current one filled) over the step's serif title.
 function StepDots({ step, total, title }) {
-  // Modern design (owner, 2026-12-07): the payment account's segmented bar,
+  // Modern design (owner, 2026-12-07): the payout account's segmented bar,
   // one rounded segment per step, filled in the app's Ocean blue up to the
   // current step, over the step's title.
   if (MODERN) {
@@ -9012,7 +9013,7 @@ const teachCountryPayable = (iso) => {
   const r = iso && _countryRows && _countryRows.find((c) => c.iso2 === iso);
   return !r || r.teacher_paid_lessons_enabled === true;
 };
-// In edit mode a saved establishment country (Payment account) wins over the
+// In edit mode a saved establishment country (Payout account) wins over the
 // country of residence on the profile.
 const savedTeachCountry = (d) => { const s = d && d.savedCompliance; return s && s.loaded ? (s.establishment || s.residence || "") : ""; };
 const teachIso = (d) => savedTeachCountry(d) || (d && d.countryCode) || "";
@@ -9046,20 +9047,20 @@ function TeacherStatusBanner({ profileId, compliance, onPayout, hidePayout }) {
   if (!compliance || !compliance.loaded) return null;
   let text = "", btn = "", act = null;
   if (!complete) {
-    // The Payment account page collects the countries itself, so it says nothing here.
+    // The Payout account page collects the countries itself, so it says nothing here.
     if (hidePayout) return null;
-    text = "Set up your payment account to receive paid bookings."; btn = "Open Payment account"; act = onPayout;
+    text = "Set up your payout account to receive paid bookings."; btn = "Open Payout account"; act = onPayout;
   }
   else {
     if (!list) return null;
     const row = list.find((c) => c.iso2 === compliance.establishment);
     if (!row || row.teacher_paid_lessons_enabled !== true) {
-      // The Payment account page shows its own "Payouts aren't available" card.
+      // The Payout account page shows its own "Payouts aren't available" card.
       if (hidePayout) return null;
       text = "Your country is not currently enabled for teacher payouts on Artium. You can still create your profile. We will notify you when payment activation becomes available.";
     }
     else if (payout === undefined) return null;
-    else if (hidePayout) return null;   // the Payment account page shows its own status card
+    else if (hidePayout) return null;   // the Payout account page shows its own status card
     else if (!payout || payout.payout_status !== "ready") { text = "Your profile is ready. Complete your professional and payment verification to start receiving paid bookings."; btn = "Set up payouts"; act = onPayout; }
     else return null;
   }
@@ -12290,7 +12291,7 @@ function roomAttention({ role, other, sessions = [], msgs = [], priced = false, 
     chatTodo,
     schedTodo: sessions.some((x) => x.status === "teacher_proposed" && !sessionTimePassed(x.date, x.time))
       // A lesson waiting for payment, until paid or its pay-by time passes,
-      // even while the Pay button is locked (the teacher's payment account
+      // even while the Pay button is locked (the teacher's payout account
       // isn't verified yet): the same rule as the Lessons tab and the My
       // teachers pill, so a dot there always has its tab here (owner, 2026-12-12).
       || sessions.some((x) => awaitingPayment(x, priced) && !(x.paymentDueAt && new Date(x.paymentDueAt).getTime() <= Date.now()) && !tooLateToPay(x.date, x.time))
@@ -12719,7 +12720,7 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
   const connAccepted = conn.rows.filter((r) => r.status === "accepted" && r.requester_id === myProfile?.id);
   const [ackConnReq, setAckConnReq] = React.useState(() => readAckIds("artium_ack_connreq_v1"));
   const [seenConnAcc, setSeenConnAcc] = React.useState(() => readAckIds("artium_seen_connacc_v1"));
-  // "Set up your payment account": only for an approved teacher who chose to
+  // "Set up your payout account": only for an approved teacher who chose to
   // teach (the parent passes onGoToPayment only for approved teachers), and only
   // until payouts are ready. undefined = not read yet, which shows nothing.
   const [payoutNeeds, setPayoutNeeds] = React.useState(undefined);
@@ -12749,7 +12750,7 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
       const est = comp.data?.establishment_country;
       const row = est ? list.find((c) => c.iso2 === est) : null;
       // A saved country where Artium can't pay out: nothing to set up, so no
-      // reminder. Payment account shows them why.
+      // reminder. Payout account shows them why.
       if (row && row.teacher_paid_lessons_enabled !== true) { setPayoutNeeds(false); return; }
       if (!prof.data || !prof.data.submitted_at) { setPayoutNeeds(true); return; }
       setPayoutNeeds(!!row);
@@ -13130,7 +13131,7 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
           ))}
           {networkFeeds ? (
             <>
-              {/* Payment account not ready: stays until payouts are, whatever the badge says. */}
+              {/* Payout account not ready: stays until payouts are, whatever the badge says. */}
               {showPayoutNote && (
                 <button key="payout-note" className={`tm-nrow${ackPayout.includes(payoutAckId) ? "" : " is-unread"}`}
                   onClick={() => { saveIds("artium_ack_payout_v1", [payoutAckId], setAckPayout); setOpen(false); onGoToPayment(); }}
@@ -13139,8 +13140,8 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
                     <CreditCard size={18} strokeWidth={2} />
                   </span>
                   <span style={{ flex: 1, minWidth: 0 }}>
-                    <p className="tm-ntitle" style={{ margin: 0, fontSize: 15, fontWeight: 600, color: C.ivory, lineHeight: 1.3 }}>{payoutKind === "fix" ? "Your payment account needs attention." : "You haven't set up your payment account yet."}</p>
-                    <p className="tm-nsub" style={{ margin: "2px 0 0", fontSize: 13, color: C.ivoryDim, lineHeight: 1.3 }}>{payoutKind === "fix" ? "Stripe can't pay you right now. Open Payment account to see what it needs." : "Set it up to receive paid bookings."}</p>
+                    <p className="tm-ntitle" style={{ margin: 0, fontSize: 15, fontWeight: 600, color: C.ivory, lineHeight: 1.3 }}>{payoutKind === "fix" ? "Your payout account needs attention." : "You haven't set up your payout account yet."}</p>
+                    <p className="tm-nsub" style={{ margin: "2px 0 0", fontSize: 13, color: C.ivoryDim, lineHeight: 1.3 }}>{payoutKind === "fix" ? "Stripe can't pay you right now. Open Payout account to see what it needs." : "Set it up to receive paid bookings."}</p>
                   </span>
                 </button>
               )}
@@ -16137,7 +16138,7 @@ function teacherPin(student) {
 function TeachingPayoutsPanel({ profileId, onOpenPayment }) {
   const [status, setStatus] = React.useState(null); // null = unknown/none yet
   const [checkedReturn, setCheckedReturn] = React.useState(false);
-  // Payment account is for approved teachers only (Settings shows it to no
+  // Payout account is for approved teachers only (Settings shows it to no
   // one else), so the panel stays hidden until the server says approved.
   const [approved, setApproved] = React.useState(false);
 
@@ -16184,14 +16185,14 @@ function TeachingPayoutsPanel({ profileId, onOpenPayment }) {
   return (
     <div style={{ marginTop: 14, padding: "12px 14px", borderRadius: 10, border: `1px solid ${C.inkLine}`, background: warm("0.05") }}>
       <p style={{ margin: "0 0 8px", fontSize: 12.5, color: C.ivoryDim, lineHeight: 1.5 }}>
-        Payments are set up in Settings → Payment account.
+        Payments are set up in Settings → Payout account.
       </p>
       {ready
         ? <p style={{ margin: 0, fontSize: 12.5, fontWeight: 600, color: C.brassLabel }}>Payouts are set up</p>
         : onOpenPayment && (
           <button type="button" onClick={onOpenPayment}
             style={{ fontSize: 12.5, fontWeight: 700, borderRadius: MODERN ? 10 : 999, padding: "7px 15px", border: "none", cursor: "pointer", color: C.brassText, background: BRASS_GRAD }}>
-            Open Payment account
+            Open Payout account
           </button>
         )}
       {status && !ready && status.stripe_onboarding_status !== "not_started" && (
@@ -16201,11 +16202,11 @@ function TeachingPayoutsPanel({ profileId, onOpenPayment }) {
   );
 }
 
-/* ---- Settings → Payment account: "Your balance" ---- */
+/* ---- Settings → Payout account: "Your balance" ---- */
 // Two halves. "Waiting at Artium" comes from my_lesson_payouts(); the Stripe
 // half from the teacher-balance edge function. Until that function is deployed
 // the call 404s: the Stripe half is then left out without any error text.
-function TeacherBalanceCard({ profileId }) {
+function TeacherBalanceCard({ profileId, variant = "page" }) {
   const [hasRow, setHasRow] = useState(false);
   const [rows, setRows] = useState(null);       // my_lesson_payouts rows, null = loading
   const [stripe, setStripe] = useState(null);   // teacher-balance data
@@ -16259,15 +16260,20 @@ function TeacherBalanceCard({ profileId }) {
     : interval === "monthly" ? "Stripe sends it to your bank automatically (monthly)"
     : "Stripe sends it to your bank automatically";
   const payouts = (stripe?.payouts || []).slice(0, 5);
-  const line = { margin: "6px 0 0", fontSize: 13, color: C.inkText, lineHeight: 1.5 };
-  const small = { margin: "2px 0 0", fontSize: 12, color: C.ivoryDim, lineHeight: 1.45 };
+  // Modern payout look (white card, #EBEBEB border, radius 16, soft shadow, PO text greys).
+  // In the lesson room ("room") it follows the cards around it: white, hairline ring, radius 12.
+  const room = variant === "room";
+  const line = { margin: "6px 0 0", fontSize: 14, color: PO.text, lineHeight: 1.45 };
+  const small = { margin: "2px 0 0", fontSize: 13, color: PO.textSecondary, lineHeight: 1.45 };
+  const warn = PO.error;
   return (
-    <div style={{ marginBottom: 16, padding: "12px 14px", borderRadius: 10, border: `1px solid ${C.inkLine}`, background: warm("0.05") }}>
-      <p style={{ margin: 0, fontSize: 12, fontWeight: 700, color: C.brassLabel, textTransform: "uppercase", letterSpacing: "0.06em" }}>Your balance</p>
+    <div style={{ marginBottom: 16, padding: "14px 16px", borderRadius: room ? 12 : PO.cardRadius, background: "#FFFFFF",
+      ...(room ? { boxShadow: HAIR_RING } : { border: `1px solid ${PO.cardBorder}`, boxShadow: PO.cardShadow }) }}>
+      <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: PO.text }}>Your balance</h3>
       {!loaded ? <p style={small}>Loading…</p> : <>
         <p style={{ ...line, fontWeight: 700 }}>{`Waiting at Artium: ${eur(waitingSum)}`}</p>
         {next && <p style={small}>{`Next payout: ${eur(nextRows.reduce((s, r) => s + net(r), 0))} on ${when(next.release_at)}`}</p>}
-        {hold.length > 0 && <p style={{ ...small, color: RED_C }}>{hold.length === 1
+        {hold.length > 0 && <p style={{ ...small, color: warn }}>{hold.length === 1
           ? `On hold: ${eur(holdSum)} (1 lesson). Open the lesson to see why.`
           : `On hold: ${eur(holdSum)} (${hold.length} lessons). Open the lesson to see why.`}</p>}
         {stripe && <>
@@ -16277,11 +16283,11 @@ function TeacherBalanceCard({ profileId }) {
           {payouts.length > 0 && <>
             <p style={{ ...small, marginTop: 12, fontWeight: 700 }}>Recent payouts to your bank</p>
             {payouts.map((p, i) => (
-              <div key={i} style={{ display: "flex", gap: 8, justifyContent: "space-between", marginTop: 3, fontSize: 12.5, color: p.status === "failed" ? RED_C : C.inkText }}>
+              <div key={i} style={{ display: "flex", gap: 8, justifyContent: "space-between", marginTop: 3, fontSize: 13.5, color: p.status === "failed" ? warn : PO.text }}>
                 <span>{day(p.arrival)}</span>
                 <span style={{ textAlign: "right" }}>
                   {p.status === "failed" ? <span style={{ marginRight: 8 }}>failed: check your bank details in Stripe</span>
-                    : (p.status === "pending" || p.status === "in_transit") ? <span style={{ marginRight: 8, color: C.ivoryDim }}>on its way</span> : null}
+                    : (p.status === "pending" || p.status === "in_transit") ? <span style={{ marginRight: 8, color: PO.textSecondary }}>on its way</span> : null}
                   <span style={{ fontWeight: 600 }}>{eur(p.amount_cents)}</span>
                 </span>
               </div>
@@ -16289,13 +16295,13 @@ function TeacherBalanceCard({ profileId }) {
           </>}
         </>}
         {stripeErr && <p style={small}>Couldn't load your Stripe balance right now.</p>}
-        <p style={{ ...small, marginTop: 12, fontSize: 11.5 }}>Amounts are after Artium's commission and any refunds.</p>
+        <p style={{ ...small, marginTop: 12, fontSize: 12 }}>Amounts are after Artium's commission and any refunds.</p>
       </>}
     </div>
   );
 }
 
-/* ---- Settings → Payment account ---- */
+/* ---- Settings → Payout account ---- */
 // A full page for an approved teacher's payout setup. It hosts the same
 // TeachingPayoutsPanel Edit profile → Teaching shows (one piece of logic), with
 // the same "what's missing" banner above it.
@@ -16584,7 +16590,7 @@ function StepTeaching({ draft, update, editing }) {
   const setT = (partial) => update({ teaching: { ...t, ...partial } });
   const bannerComp = draft.savedCompliance;
   const openPaymentAccount = () => { try { window.dispatchEvent(new Event("artium-open-payment")); } catch { /* old browser */ } };
-  // Where they teach from: the establishment country saved in Payment account
+  // Where they teach from: the establishment country saved in Payout account
   // wins, otherwise the country of residence from the first step.
   const [payCountries, setPayCountries] = useState(_countryRows);
   useEffect(() => {
@@ -16629,7 +16635,7 @@ function StepTeaching({ draft, update, editing }) {
       {savedIso && cname && (
         <p className="text-sm" style={{ margin: "-8px 0 16px", color: C.ivoryDim, lineHeight: 1.55 }}>
           {`You teach from ${cname}`}{" "}
-          <button type="button" onClick={openPaymentAccount} style={{ background: "none", border: "none", padding: 0, cursor: "pointer", color: C.brassLabel, fontWeight: 600, textDecoration: "underline", font: "inherit" }}>Change it in Settings → Payment account</button>
+          <button type="button" onClick={openPaymentAccount} style={{ background: "none", border: "none", padding: 0, cursor: "pointer", color: C.brassLabel, fontWeight: 600, textDecoration: "underline", font: "inherit" }}>Change it in Settings → Payout account</button>
         </p>
       )}
       {/* Profile edit: one box. Teaching off by the block, or not available
@@ -16693,7 +16699,7 @@ function StepTeaching({ draft, update, editing }) {
           </Field>
           {!editing && !unpayable && (
             <div role="note" style={{ margin: "4px 0 16px", padding: "11px 13px", borderRadius: 10, background: warm("0.05"), border: `1px solid ${C.inkLine}`, fontSize: 13, lineHeight: 1.55, color: C.ivoryDim }}>
-              <p style={{ margin: 0 }}>To be paid for lessons, you'll set up your payment account in Settings → Payment account once your profile is approved.</p>
+              <p style={{ margin: 0 }}>To be paid for lessons, you'll set up your payout account in Settings → Payout account once your profile is approved.</p>
               <p style={{ margin: "4px 0 0" }}>Paid lessons are only available to teachers based in some countries.</p>
               <EligibleCountries names={eligibleNames} linkColor={C.brass} textColor={C.ivoryDim} fontSize={13} />
             </div>
@@ -21445,7 +21451,7 @@ const PAYOUT_REASON = {
   teaching_closed: "Teaching is turned off",
   where_you_work_missing: "Hasn't said where they work from",
   country_not_enabled: "Their country isn't open for paid lessons",
-  payout_profile_missing: "Payment account not filled in",
+  payout_profile_missing: "Payout account not filled in",
   price_missing: "No lesson price set",
   stripe_not_started: "Hasn't connected a bank account with Stripe",
   stripe_action_needed: "Stripe needs more information",
@@ -21501,7 +21507,7 @@ function AdminTeacherPayouts({ card }) {
       ["Country", `${flagEmoji(open.establishment_country)} ${open.country_name || "—"}`.trim()],
       ["Country open for paid lessons", yn(open.country_paid_enabled)],
       ["Where they work: complete", yn(open.where_you_work_complete)], ["Phone on file", yn(open.has_phone)],
-      ["Payment account filled in", yn(open.payout_profile_submitted)],
+      ["Payout account filled in", yn(open.payout_profile_submitted)],
       ["Legal status", open.legal_status || "—"], ["Additional activity", yn(open.additional_activity)],
       ["Tax number on file", yn(open.has_tin)], ["SIRET on file", yn(open.has_siret)],
       ["Stripe onboarding", open.stripe_onboarding_status || "—"], ["Payout status", open.payout_status || "—"],
@@ -23861,9 +23867,9 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
             <RoomTabs />
           </div>
           <div style={{ padding: "0 20px 32px" }}>
-            {/* The same "Your balance" card as Settings → Payment account
-                (all students; hidden when there is no payment account). */}
-            <TeacherBalanceCard profileId={teacherId} />
+            {/* The same "Your balance" card as Settings → Payout account
+                (all students; hidden when there is no payout account). */}
+            <TeacherBalanceCard profileId={teacherId} variant="room" />
             {Object.entries(byMonth).map(([monthKey, sessions]) => {
               // "Earned" is money actually sent to the teacher (transfers made,
               // minus what was taken back); money still to come is shown apart.
@@ -24136,12 +24142,12 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                       {confirmBlocked && !sel.paid && payReady === false && !sessionTimePassed(sel.date, sel.time) && (
                         <div className="lr-paynote" style={{ marginTop: 10 }}>
                           <p style={{ fontSize: 12, color: "#717171", lineHeight: 1.5, margin: "0 0 8px" }}>
-                            Set up your payment account to confirm paid lessons. Your student can only pay once it's verified.
+                            Set up your payout account to confirm paid lessons. Your student can only pay once it's verified.
                           </p>
                           {onGoToPayment && (
                             <button type="button" className="lr-b lr-b-sec" onClick={onGoToPayment}
                               style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 13px", borderRadius: 8, background: "none", border: `1px solid ${C.inkLine}`, color: C.ivoryDim, fontSize: 12, cursor: "pointer" }}>
-                              <CreditCard size={12} /> Set up payment account
+                              <CreditCard size={12} /> Set up payout account
                             </button>
                           )}
                         </div>

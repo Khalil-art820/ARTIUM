@@ -1877,7 +1877,7 @@ html.theme-modern .lr-form .lr-input{min-height:38px}
 /* My Rules: the fee slider and its % in black (the inline teal won otherwise). */
 html.theme-modern .lr-range{accent-color:#000000 !important}
 html.theme-modern .lr-pct{color:#000000 !important}
-/* Settings → Payment account (and its full-screen setup flow) on a white page,
+/* Settings → Payout account (and its full-screen setup flow) on a white page,
    edge to edge, like the other tabs in the new design. */
 html.theme-modern .artium-has-tabs.tm-tab-payment{background:#FFFFFF !important}
 html.theme-modern:has(.tm-tab-payment),html.theme-modern:has(.tm-tab-payment) body,html.theme-modern:has(.tm-tab-payment) #root,html.theme-modern:has(.tm-tab-payment) #root > div{background:#FFFFFF !important}
@@ -1980,7 +1980,7 @@ html.theme-modern .lr-room .lr-detail .lr-b.lr-pay{background:#000000 !important
 html.theme-modern .lr-room .lr-detail .lr-b.lr-pay svg{stroke:#FFFFFF}
 html.theme-modern .lr-room .lr-detail .lr-b.lr-pay.is-locked{background:#F2F2F2 !important;border:1px solid #EBEBEB !important;color:#9A9A9A !important;opacity:1;cursor:not-allowed}
 html.theme-modern .lr-room .lr-detail .lr-b.lr-pay.is-locked svg{stroke:#9A9A9A}
-/* The teacher's locked Accept (no payment account yet, owner 2026-12-12). */
+/* The teacher's locked Accept (no payout account yet, owner 2026-12-12). */
 html.theme-modern .lr-room .lr-b.lr-accept.is-locked{background:#F2F2F2 !important;border:1px solid #EBEBEB !important;color:#9A9A9A !important;opacity:1;cursor:not-allowed}
 html.theme-modern .lr-room .lr-b.lr-accept.is-locked svg{stroke:#9A9A9A}
 /* The right end of the Lessons pills row (owner, 2026-12-12): the search
