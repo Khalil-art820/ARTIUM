@@ -2105,5 +2105,9 @@
  "failed: check your bank details in Stripe": "fehlgeschlagen: Bankdaten in Stripe prüfen",
  "on its way": "unterwegs",
  "Amounts are after Artium's commission and any refunds.": "Beträge nach Artiums Provision und etwaigen Rückerstattungen.",
- "Couldn't load your Stripe balance right now.": "Ihr Stripe-Guthaben konnte gerade nicht geladen werden."
+ "Couldn't load your Stripe balance right now.": "Ihr Stripe-Guthaben konnte gerade nicht geladen werden.",
+ "Payment opens on {0}": "Zahlung ab {0} möglich",
+ "We'll remind you.": "Wir erinnern dich.",
+ "Student can pay from {0}": "Der Schüler kann ab {0} bezahlen",
+ "Lesson accepted. Payment opens on {0}; we'll remind you.": "Unterricht angenommen. Die Zahlung ist ab {0} möglich; wir erinnern dich."
 }

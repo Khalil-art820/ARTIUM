@@ -2105,5 +2105,9 @@
  "failed: check your bank details in Stripe": "failed: check your bank details in Stripe",
  "on its way": "on its way",
  "Amounts are after Artium's commission and any refunds.": "Amounts are after Artium's commission and any refunds.",
- "Couldn't load your Stripe balance right now.": "Couldn't load your Stripe balance right now."
+ "Couldn't load your Stripe balance right now.": "Couldn't load your Stripe balance right now.",
+ "Payment opens on {0}": "Payment opens on {0}",
+ "We'll remind you.": "We'll remind you.",
+ "Student can pay from {0}": "Student can pay from {0}",
+ "Lesson accepted. Payment opens on {0}; we'll remind you.": "Lesson accepted. Payment opens on {0}; we'll remind you."
 }

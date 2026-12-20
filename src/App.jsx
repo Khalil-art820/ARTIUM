@@ -11364,6 +11364,39 @@ const whenText = (d) => (d instanceof Date && !isNaN(d))
   : "";
 const sessionWhen = (s) => whenText(sessionInstant(s.date, s.time));
 const dueWhen = (s) => (s.paymentDueAt ? whenText(new Date(s.paymentDueAt)) : "");
+// Locked payment flow (owner, 2026-12-20): get_payment_window() says whether a
+// lesson can be paid only from window_days before it starts. Read once per
+// page session; any failure (RPC not deployed yet) means "separate" = today.
+let _payWin = null, _payWinP = null;
+function loadPaymentWindow() {
+  if (_payWin) return Promise.resolve(_payWin);
+  if (!_payWinP) {
+    _payWinP = Promise.resolve(supabase.rpc("get_payment_window")).then(({ data, error }) => {
+      const days = Number(data?.window_days);
+      _payWin = !error && data?.mode === "locked" && days > 0 ? { mode: "locked", days } : { mode: "separate", days: 0 };
+      return _payWin;
+    }).catch(() => { _payWin = { mode: "separate", days: 0 }; return _payWin; });
+  }
+  return _payWinP;
+}
+function usePaymentWindow() {
+  const [w, setW] = useState(_payWin);
+  useEffect(() => {
+    if (_payWin) { setW(_payWin); return undefined; }
+    let live = true;
+    loadPaymentWindow().then((x) => { if (live) setW(x); });
+    return () => { live = false; };
+  }, []);
+  return w;
+}
+// ms when this lesson becomes payable, or null (separate mode / unknown).
+const payOpensMs = (w, s) => {
+  if (!w || w.mode !== "locked") return null;
+  const ms = parisWallToMs(s.date, s.time || "00:00") - w.days * 24 * 3600 * 1000;
+  return Number.isFinite(ms) ? ms : null;
+};
+const payNotOpen = (w, s) => { const ms = payOpensMs(w, s); return ms != null && Date.now() < ms; };
+const payOpenDate = (v) => { const d = v instanceof Date ? v : new Date(v); return isNaN(d) ? "" : d.toLocaleDateString(dateLocale(), { day: "numeric", month: "long" }); };
 const awaitingPayment = (s, priced) => !!priced && s.status === "confirmed" && !s.paid;
 // An auto-cancelled unpaid lesson stays visible for 7 days after its start.
 const unpaidCancelShown = (s) => s.status === "cancelled" && s.cancelReason === "unpaid"
@@ -17585,6 +17618,12 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
         }
       );
       const data = await res.json();
+      if (res.status === 409 && (data?.code === "payment_not_open" || data?.error === "payment_not_open") && payOpenDate(data?.opens_at)) {
+        setPayError(`Payment opens on ${payOpenDate(data.opens_at)}`);
+        setPayLoading(false);
+        try { sessionStorage.removeItem(`artium_pending_pay_${teacher.id}`); } catch {}
+        return false;
+      }
       if (!res.ok || !data?.url) throw new Error(serverErrMsg(data?.error, "Payment couldn't start. Please try again."));
       window.location.href = data.url;
       return true;
@@ -18734,6 +18773,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
   // which session we're paying for so the "processing" hint survives the round
   // trip to Stripe and back. On failure the session stays confirmed + unpaid
   // ("Waiting for payment") with the error and the Pay button in its panel.
+  const payWin = usePaymentWindow();
   function startPay(sessionId) {
     try { sessionStorage.setItem(`artium_pending_pay_${teacher.id}`, `${sessionId}|${Date.now()}`); } catch {}
     setPendingPayId(sessionId);
@@ -18749,6 +18789,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
   // price (free lessons) just gets a plain accept.
   const teacherPriced = !!(teacher.teaching?.open && teacher.teaching?.price);
   async function approveSession(id) {
+    let opensLater = "";
     // A priced, unpaid lesson: ask stripe-checkout first (preflight) whether a
     // payment could start, so a restricted account is refused before the lesson
     // is confirmed. Only a refusal that would also stop the payment blocks the
@@ -18761,6 +18802,8 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
         window.alert(serverErrMsg(pre.code, "Payment couldn't start. Please try again."));
         return;
       }
+      // Locked flow: the lesson is accepted now, paid once its window opens.
+      if (pre.ok && pre.data?.payment_opens_at && payOpenDate(pre.data.payment_opens_at)) opensLater = payOpenDate(pre.data.payment_opens_at);
     }
     const next = sessions.map((s) => s.id === id ? { ...s, status: "confirmed" } : s);
     persistSessions(next);
@@ -18773,6 +18816,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
         return;
       }
       // A lesson already paid (the teacher moved it) is just accepted (2026-12-12).
+      if (opensLater) { window.alert(`Lesson accepted. Payment opens on ${opensLater}; we'll remind you.`); return; }
       if (teacherPriced && !sessions.find((x) => x.id === id)?.paid) startPay(id);
     });
   }
@@ -19066,7 +19110,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                         const needPay = teacherPriced && !sel.paid;
                         return !sessionTimePassed(sel.date, sel.time) && !(needPay && tooLateToPay(sel.date, sel.time)) && <button className="lr-b lr-b-pri" onClick={() => approveSession(sel.id)} disabled={needPay && (teacherPayReady !== true || payLoading)}
                         style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 13px", borderRadius: 8, background: OK_C, color: "#fff", fontSize: 12, fontWeight: 600, border: "none", cursor: needPay && teacherPayReady !== true ? "not-allowed" : "pointer", opacity: needPay && teacherPayReady !== true ? 0.5 : 1 }}>
-                        <Check size={12} /> {needPay ? `Accept & pay €${teacher.teaching.price}` : "Accept"}
+                        <Check size={12} /> {needPay && !payNotOpen(payWin, sel) ? `Accept & pay €${teacher.teaching.price}` : "Accept"}
                       </button>;
                       })()}
                       <button className="lr-b lr-b-sec" onClick={() => setShowCounter((prev) => ({ ...prev, [sel.id]: true }))}
@@ -19181,6 +19225,11 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                           This teacher isn't taking paid bookings yet — you'll be able to pay once their payouts are verified.
                         </p>
                       </>
+                    ) : payNotOpen(payWin, sel) ? (
+                      <div style={{ margin: "0 0 8px" }}>
+                        <p style={{ fontSize: 12, fontWeight: 600, color: C.inkText, lineHeight: 1.5, margin: 0 }}>{`Payment opens on ${payOpenDate(payOpensMs(payWin, sel))}`}</p>
+                        <p style={{ fontSize: 12, color: "#717171", lineHeight: 1.5, margin: 0 }}>We'll remind you.</p>
+                      </div>
                     ) : ((sel.paymentDueAt && new Date(sel.paymentDueAt).getTime() <= Date.now()) || tooLateToPay(sel.date, sel.time)) ? (
                       <p style={{ fontSize: 12, color: AMBER_D, lineHeight: 1.5, margin: "0 0 8px" }}>The time to pay for this lesson has passed, so it will be cancelled. Ask your teacher for a new time.</p>
                     ) : (
@@ -19191,7 +19240,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                       </button>
                     )
                   )}
-                  {isConfirmed && payError && <p style={{ fontSize: 12, color: MODERN ? "#B3261E" : "#E34234", marginBottom: 6 }}>{payError}</p>}
+                  {isConfirmed && payError && <p style={{ fontSize: 12, color: /^Payment opens on /.test(payError) ? "#717171" : MODERN ? "#B3261E" : "#E34234", marginBottom: 6 }}>{payError}</p>}
 
                   {isConfirmed && (
                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -23212,6 +23261,7 @@ function LessonPayoutLine({ row, style }) {
 }
 
 function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversations, dmActions, priced = false, onGoToPayment }) {
+  const payWin = usePaymentWindow();
   // teacherId is only ever passed as myProfile.id (see the one call site),
   // which only exists for a real signed-in profile — always a real uuid here.
   const tid = teacherId;
@@ -24200,8 +24250,9 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
                           <Check size={13} /> Payment received
                         </span>
                       ) : priced ? (
-                        <span className="lr-chip" style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "7px 14px", borderRadius: 8, background: AMBER_BG, color: AMBER_D, fontSize: 12, fontWeight: 600 }}>
+                        <span className="lr-chip" style={{ display: "inline-flex", flexWrap: "wrap", alignItems: "center", gap: 6, padding: "7px 14px", borderRadius: 8, background: AMBER_BG, color: AMBER_D, fontSize: 12, fontWeight: 600 }}>
                           {sel.paymentDueAt ? `⏳ Waiting for ${activeLearner.name.split(" ")[0]}'s payment (until ${dueWhen(sel)})` : `⏳ Waiting for ${activeLearner.name.split(" ")[0]}'s payment`}
+                          {payNotOpen(payWin, sel) && <span style={{ flexBasis: "100%", fontWeight: 500 }}>{`Student can pay from ${payOpenDate(payOpensMs(payWin, sel))}`}</span>}
                         </span>
                       ) : null}
                       {sel.paid && <LessonPayoutLine row={payoutsBySession[sel.id]} style={{ fontSize: 12, margin: "6px 0 0" }} />}

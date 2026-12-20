@@ -2105,5 +2105,9 @@
  "failed: check your bank details in Stripe": "mislukt: controleer je bankgegevens in Stripe",
  "on its way": "onderweg",
  "Amounts are after Artium's commission and any refunds.": "Bedragen zijn na Artiums commissie en eventuele terugbetalingen.",
- "Couldn't load your Stripe balance right now.": "Je Stripe-saldo kon nu niet worden geladen."
+ "Couldn't load your Stripe balance right now.": "Je Stripe-saldo kon nu niet worden geladen.",
+ "Payment opens on {0}": "Betalen kan vanaf {0}",
+ "We'll remind you.": "We herinneren je eraan.",
+ "Student can pay from {0}": "De leerling kan betalen vanaf {0}",
+ "Lesson accepted. Payment opens on {0}; we'll remind you.": "Les geaccepteerd. Betalen kan vanaf {0}; we herinneren je eraan."
 }
