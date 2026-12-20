@@ -22071,13 +22071,14 @@ function AdminPayments({ card }) {
   // Payout schedule of every teacher account: Manual (locked flow) or Daily.
   const [schedBusy, setSchedBusy] = useState(false);
   const [schedAsk, setSchedAsk] = useState(null);   // "manual" | "daily" while waiting for confirmation
+  const [schedForce, setSchedForce] = useState(false);
   const [schedRes, setSchedRes] = useState(null);   // { interval, total, updated, failed } or { error }
-  async function setSchedule(interval) {
+  async function setSchedule(interval, force = false) {
     setSchedBusy(true); setSchedRes(null); setSchedAsk(null);
-    const r = await callEdge("admin-payment-action", { action: "set_payout_schedule", interval });
+    const r = await callEdge("admin-payment-action", { action: "set_payout_schedule", interval, ...(force ? { force: true } : {}) });
     if (r.ok && r.data && r.data.ok) {
       const results = Array.isArray(r.data.results) ? r.data.results : [];
-      setSchedRes({ interval, total: Number(r.data.total) || 0, updated: Number(r.data.updated) || 0, failed: Number(r.data.failed) || 0, bad: results.filter((x) => !x.ok) });
+      setSchedRes({ interval, total: Number(r.data.total) || 0, updated: Number(r.data.updated) || 0, failed: Number(r.data.failed) || 0, refused: Number(r.data.refused) || 0, bad: results.filter((x) => !x.ok && x.error !== "locked_money_waiting") });
     } else setSchedRes({ error: PAYMENT_ERRORS[r.code] || PAYMENT_ERRORS.server_error });
     setSchedBusy(false);
   }
@@ -22216,10 +22217,10 @@ function AdminPayments({ card }) {
                   <p style={{ ...wdWarn, margin: 0 }}>Stripe must pay these out within 90 days</p>
                   {wdOk.old_locked.map((o) => {
                     const pr = (rows || []).find((x) => x.id === o.payment_id);
-                    const dt = Number.isFinite(Number(o.age_days)) ? new Date(Date.now() - Number(o.age_days) * 86400000).toLocaleDateString("en-GB") : "—";
+                    const dt = o.created_at ? new Date(o.created_at).toLocaleDateString("en-GB") : Number.isFinite(Number(o.age_days)) ? new Date(Date.now() - Number(o.age_days) * 86400000).toLocaleDateString("en-GB") : "—";
                     return (
                       <p key={o.payment_id} style={{ margin: "3px 0 0", fontSize: 13, color: C.ivory }}>
-                        {dt} · {pr?.teacher_name || "Teacher not in the loaded list"} · {adminEur(o.amount_cents)}
+                        {dt} · {o.teacher_name || pr?.teacher_name || "Teacher unknown"} · {adminEur(o.amount_cents)}
                       </p>
                     );
                   })}
@@ -22254,6 +22255,15 @@ function AdminPayments({ card }) {
         {schedRes && (schedRes.error ? <p style={wdWarn}>{schedRes.error}</p> : (
           <>
             <p style={{ ...wdLine, color: schedRes.failed ? RED_C : OK_C }}>{`Updated ${schedRes.updated} of ${schedRes.total} accounts`}</p>
+            {schedRes.refused > 0 && <p style={{ ...wdLine, color: RED_C }}>{`${schedRes.refused} accounts skipped: locked money still waiting`}</p>}
+            {schedRes.refused > 0 && schedRes.interval === "daily" && !schedForce && <button disabled={schedBusy} onClick={() => setSchedForce(true)} style={{ ...adminBtn(false, true), marginTop: 8 }}>Force anyway</button>}
+            {schedForce && <div style={{ marginTop: 8 }}>
+              <p className="text-sm" style={{ margin: "0 0 8px", color: C.ivory }}>Force Daily on the skipped accounts? Locked money will then be paid out to teachers' banks by Stripe automatically.</p>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button disabled={schedBusy} onClick={() => { setSchedForce(false); setSchedule("daily", true); }} style={adminBtn(true, true)}>Confirm force</button>
+                <button disabled={schedBusy} onClick={() => setSchedForce(false)} style={adminBtn(false)}>Cancel</button>
+              </div>
+            </div>}
             {schedRes.bad.slice(0, 20).map((b, i) => <p key={i} style={{ ...wdLine, color: RED_C }}>{String(b.account_id)}: {String(b.error || "error")}</p>)}
           </>
         ))}
