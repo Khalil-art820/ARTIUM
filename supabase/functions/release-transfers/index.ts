@@ -49,12 +49,19 @@
 // newest warning (admin_audit_log payment.admin_release) lets it through.
 //
 // LOCKED-FLOW payments (payments.charge_flow = 'locked', destination charges, see
-// _shared/chargeFlow.ts) are NEVER touched by the transfer path below: Stripe already
-// moved the teacher's share to the teacher's account when the learner paid, so a
-// transfer here would pay the teacher twice. Three guards, all on charge_flow:
-// the due-selection, the claim in processOne, and scheduleMissed. Such a row sits
-// 'scheduled' (release_at set by the webhook) until the payout-release step, which
-// is a separate, later piece of work.
+// _shared/chargeFlow.ts and _shared/lockedFlow.ts) are NEVER paid by a transfer:
+// Stripe already moved the teacher's share to the teacher's own account when the
+// learner paid, so a transfer here would pay the teacher twice. They go through
+// every hold rule of processOne below (lesson, no-show, dispute, fraud warning,
+// country, payout account, release time) and are then RELEASED AS A PAYOUT: a
+// Stripe payout on the teacher's connected account (Stripe-Account header) from
+// the balance that already sits there (the account is on manual payouts). The
+// amount is the teacher's net share as Stripe sees it at that moment (transfers
+// minus reversals minus the application fee still owed), never the database's
+// figure. 'transferred' on a locked row means "released"; payout_status says how
+// far the bank transfer is (updated by payout.* webhooks). scheduleMissed never
+// touches a locked row (the webhook alone schedules it), and the transfers.create
+// call below refuses a locked row outright.
 //
 // Never trusted from the database: whether a lesson is due (live start read each
 // time, malformed times fail closed), refunds and disputes (read from Stripe).
@@ -81,6 +88,7 @@ import Stripe from "https://esm.sh/stripe@14?target=deno";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { readChargeFlow } from "../_shared/chargeFlow.ts";
 import { formatLessonDate } from "../_shared/lessonDate.ts";
+import { lockedNetCents, takeBackShare, type LockedRow } from "../_shared/lockedFlow.ts";
 
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!, {
   apiVersion: "2024-06-20",
@@ -169,7 +177,17 @@ type Payment = {
   gross_amount_cents: number;
   teacher_amount_cents: number;
   transfer_attempts: number;
+  // Locked flow only (see the header); undefined / 'separate' = today's transfer.
+  charge_flow?: string;
+  transfer_id?: string | null;
+  payout_id?: string | null;
+  payout_status?: string | null;
 };
+
+// Columns every payment selection needs (due rows, stuck rows).
+const PAYMENT_COLUMNS = "id, lesson_session_id, teacher_account_id, teacher_profile_id, charge_id, currency, gross_amount_cents, teacher_amount_cents, transfer_attempts, release_at, lesson_start_at, charge_flow, transfer_id, payout_id, payout_status";
+// A balance that is still settling is not a failure: a locked payout waits longer.
+const LOCKED_BALANCE_ATTEMPTS = 12;
 
 type Outcome = "released" | "failed" | "skipped";
 
@@ -177,7 +195,8 @@ type Outcome = "released" | "failed" | "skipped";
 async function recordFailure(p: Payment, code: string): Promise<Outcome> {
   const attempts = p.transfer_attempts + 1;
   const now = Date.now();
-  if (attempts >= MAX_ATTEMPTS) {
+  const cap = p.charge_flow === "locked" && code === "stripe_balance_insufficient" ? LOCKED_BALANCE_ATTEMPTS : MAX_ATTEMPTS;
+  if (attempts >= cap) {
     await adminClient.from("payments")
       .update({ transfer_status: "failed", transfer_attempts: attempts, last_transfer_error: code, updated_at: new Date(now).toISOString() })
       .eq("id", p.id).eq("transfer_status", "processing");
@@ -325,6 +344,117 @@ async function recordTransfer(p: Payment, transfer: Stripe.Transfer): Promise<bo
   return true;
 }
 
+// ---- Locked flow: the payout that releases a payment ----------------------
+// A payout already made on the teacher's account for this payment (a run that
+// died after Stripe accepted it, before the save). Only payouts created since the
+// payment became due count: an older one belongs to an earlier release of the same
+// row (a won dispute re-queues it) and must not stand in for the new one.
+async function findPayout(p: Payment): Promise<Stripe.Payout | null> {
+  const sinceMs = (p.release_at ? new Date(p.release_at).getTime() : Date.now()) - 60 * 1000;
+  const list = await stripe.payouts.list(
+    { limit: 100, created: { gte: Math.floor(sinceMs / 1000) } },
+    { stripeAccount: p.teacher_account_id },
+  );
+  return list.data.find((x) => x.metadata?.payment_id === p.id && x.status !== "failed" && x.status !== "canceled") ?? null;
+}
+
+// Record the payout (released = 'transferred'; payout.* webhooks keep payout_status
+// current), then take the share straight back if a dispute opened while it was
+// being made. A dispute that opens later is handled by stripe-webhook.
+async function recordPayout(p: Payment, payout: Stripe.Payout): Promise<boolean> {
+  const { data: saved, error: saveError } = await adminClient.from("payments")
+    .update({
+      transfer_status: "transferred",
+      transferred_at: new Date().toISOString(),
+      payout_id: payout.id,
+      payout_status: payout.status,
+      payout_arrival_at: payout.arrival_date ? new Date(payout.arrival_date * 1000).toISOString() : null,
+      payout_failure_code: payout.failure_code ?? null,
+      last_transfer_error: null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", p.id).eq("transfer_status", "processing")
+    .select("id").maybeSingle();
+  if (saveError || !saved) {
+    // The payout exists; a later run finds it again (findPayout) and records it.
+    console.error("release-transfers: payout made but not saved for payment", p.id);
+    return false;
+  }
+  try {
+    const charge = await stripe.charges.retrieve(p.charge_id!);
+    if (await hasOpenDispute(charge)) {
+      const row = p as unknown as LockedRow;
+      const taken = await takeBackShare(stripe, row, await lockedNetCents(stripe, row, charge), `lk-dispute-late-${p.id}`);
+      await adminClient.from("payments")
+        .update({ transfer_status: "reversed", updated_at: new Date().toISOString() })
+        .eq("id", p.id).eq("transfer_status", "transferred");
+      await audit("payment.dispute_share_taken_back", p.id, { amount_cents: taken, found_at: "payout_created" });
+    }
+  } catch (err) {
+    // The dispute webhook takes the share back as well (it handles 'transferred').
+    console.error("release-transfers: post-payout dispute check failed for payment", p.id, errorCode(err));
+  }
+  return true;
+}
+
+// ---- Transition: a separate-flow transfer to an account on manual payouts ----
+// Such a transfer would sit in the teacher's balance for good, so it is paid out
+// too. A teacher on a normal (automatic) schedule is not touched: only the one
+// account read happens. A failure marks the row payout_failure_code = 'payout_owed'
+// (the column is free on these rows until a payout fails) and payoutOwedSweep
+// retries it, for 14 days, whenever the balance is still settling.
+async function payOutOldFlowShare(paymentId: string, accountId: string, transferId: string, _sessionId: string | null) {
+  const clearOwed = () => adminClient.from("payments")
+    .update({ payout_failure_code: null, updated_at: new Date().toISOString() })
+    .eq("id", paymentId).eq("payout_failure_code", "payout_owed");
+  try {
+    const account = await stripe.accounts.retrieve(accountId);
+    if (account.settings?.payouts?.schedule?.interval !== "manual") { await clearOwed(); return; }
+    const t = await stripe.transfers.retrieve(transferId);
+    const net = t.amount - t.amount_reversed;
+    if (net <= 0) { await clearOwed(); return; }
+    const payout = await stripe.payouts.create(
+      { amount: net, currency: t.currency, metadata: { payment_id: paymentId, kind: "separate_transfer" } },
+      { stripeAccount: accountId, idempotencyKey: `sep-payout-${paymentId}-${net}` },
+    );
+    await adminClient.from("payments")
+      .update({
+        payout_id: payout.id,
+        payout_status: payout.status,
+        payout_arrival_at: payout.arrival_date ? new Date(payout.arrival_date * 1000).toISOString() : null,
+        payout_failure_code: null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", paymentId);
+  } catch (err) {
+    console.error("release-transfers: payout of a separate transfer failed for payment", paymentId, errorCode(err));
+    await adminClient.from("payments")
+      .update({ payout_failure_code: "payout_owed", updated_at: new Date().toISOString() })
+      .eq("id", paymentId);
+  }
+}
+
+async function payoutOwedSweep() {
+  const { data: rows } = await adminClient
+    .from("payments")
+    .select("id, teacher_account_id, transfer_id, transferred_at")
+    .eq("charge_flow", "separate")
+    .eq("payout_failure_code", "payout_owed")
+    .in("transfer_status", ["transferred", "partially_reversed"])
+    .not("transfer_id", "is", null)
+    .lt("updated_at", new Date(Date.now() - 15 * 60 * 1000).toISOString())
+    .order("updated_at", { ascending: true })
+    .limit(10);
+  for (const r of rows ?? []) {
+    if (r.transferred_at && Date.now() - new Date(r.transferred_at).getTime() > 14 * 24 * 60 * 60 * 1000) {
+      await adminClient.from("payments").update({ payout_failure_code: "payout_gave_up", updated_at: new Date().toISOString() }).eq("id", r.id);
+      await audit("payment.payout_gave_up", r.id, { reason: "owed_over_14_days" });
+      continue;
+    }
+    await payOutOldFlowShare(r.id, r.teacher_account_id, r.transfer_id, null);
+  }
+}
+
 // true / false, or null when the database could not be read (never a reason
 // to hold: the caller re-queues).
 async function teacherCountryOpen(teacherId: string | null): Promise<boolean | null> {
@@ -407,8 +537,6 @@ async function processOne(p: Payment): Promise<Outcome> {
     .update({ transfer_status: "processing", updated_at: new Date().toISOString() })
     .eq("id", p.id)
     .eq("transfer_status", "scheduled")
-    // Never claim a locked-flow row: its teacher share is already on the teacher's account.
-    .eq("charge_flow", "separate")
     .select("id")
     .maybeSingle();
   if (claimError || !claimed) return "skipped";
@@ -419,7 +547,14 @@ async function processOne(p: Payment): Promise<Outcome> {
     // 2. Already transferred by an earlier run that died before saving? Checked
     // first, before any hold or zero-amount exit, so such a transfer is always
     // recorded (and reversed if the payment was refunded meanwhile).
-    const found = await findTransfer(p);
+    // A locked row has no separate transfer to find: the equivalent is a payout
+    // for this payment that already exists on the teacher's account.
+    const locked = p.charge_flow === "locked";
+    if (locked) {
+      const existing = await findPayout(p);
+      if (existing) return (await recordPayout(p, existing)) ? "released" : "skipped";
+    }
+    const found = locked ? { live: null, reversedCount: 0 } : await findTransfer(p);
     if (found.live) return (await recordTransfer(p, found.live)) ? "released" : "skipped";
 
     // 3. The lesson, as it is right now.
@@ -492,7 +627,10 @@ async function processOne(p: Payment): Promise<Outcome> {
       if (releaseError) return await release(p, new Date(Date.now() + 5 * 60 * 1000));
       if (!adminRelease?.length) return await hold(p, "early_fraud_warning", "payment.early_fraud_warning");
     }
-    const amount = p.teacher_amount_cents - share(p.teacher_amount_cents, p.gross_amount_cents, charge.amount_refunded);
+    // Locked: what the teacher really holds for this payment, from Stripe.
+    const amount = locked
+      ? await lockedNetCents(stripe, p as unknown as LockedRow, charge)
+      : p.teacher_amount_cents - share(p.teacher_amount_cents, p.gross_amount_cents, charge.amount_refunded);
     if (amount <= 0) {
       await adminClient.from("payments")
         .update({ transfer_status: "not_applicable", updated_at: new Date().toISOString() })
@@ -511,11 +649,28 @@ async function processOne(p: Payment): Promise<Outcome> {
     if (ready === null) return await release(p, new Date(Date.now() + 5 * 60 * 1000));
     if (!ready) return await hold(p, "payout_not_ready", "payment.transfer_blocked_payout");
 
+    // 5a. Locked flow: release = a payout from the teacher's own balance.
+    if (locked) {
+      // Same key = same payout (a crash before the save, a stuck-claim recovery).
+      // The previous payout id is in it: a payout that failed must not replay.
+      const payout = await stripe.payouts.create(
+        {
+          amount,
+          currency: p.currency || "eur",
+          metadata: { payment_id: p.id, session_id: p.lesson_session_id },
+        },
+        { stripeAccount: p.teacher_account_id, idempotencyKey: `payout-${p.id}-${p.transfer_attempts}-${amount}-${p.payout_id ?? "first"}` },
+      );
+      return (await recordPayout(p, payout)) ? "released" : "skipped";
+    }
+
     // 5. Pay. The key carries the attempt number and amount: Stripe caches an
     // error under a key for 24 h and rejects the same key with other params, so
     // a retry needs a fresh one. The same attempt replayed (a crash before the
     // save) reuses it. The metadata lookup above remains the double-pay guard;
     // a re-queue after a fully reversed transfer adds -r<n>.
+    // Never for a locked row: its share is already on the teacher's account.
+    if (p.charge_flow === "locked") throw new Error("locked payment reached the transfer path");
     const transfer = await stripe.transfers.create(
       {
         amount,
@@ -529,6 +684,9 @@ async function processOne(p: Payment): Promise<Outcome> {
     );
     // Records it, then reverses anything that happened while it was in flight.
     await recordTransfer(p, transfer);
+    // Teacher on manual payouts (the locked-flow transition): the transfer would
+    // sit in their balance for good, so pay it out too.
+    await payOutOldFlowShare(p.id, p.teacher_account_id, transfer.id, p.lesson_session_id);
     return "released";
   } catch (err) {
     const code = errorCode(err);
@@ -565,12 +723,19 @@ async function bumpSkip(r: { id: string; transfer_attempts: number | null }, fro
 async function recoverStuck() {
   const { data: stuck } = await adminClient
     .from("payments")
-    .select("id, lesson_session_id, teacher_account_id, teacher_profile_id, charge_id, currency, gross_amount_cents, teacher_amount_cents, transfer_attempts, release_at, lesson_start_at")
+    .select(PAYMENT_COLUMNS)
     .eq("transfer_status", "processing")
     .lt("updated_at", new Date(Date.now() - STUCK_AFTER_MS).toISOString())
     .order("updated_at", { ascending: true })
     .limit(20);
   for (const p of (stuck ?? []) as Payment[]) {
+    // Locked: back to the queue; processOne looks for an existing payout first.
+    if (p.charge_flow === "locked") {
+      await adminClient.from("payments")
+        .update({ transfer_status: "scheduled", updated_at: new Date().toISOString() })
+        .eq("id", p.id).eq("transfer_status", "processing");
+      continue;
+    }
     try {
       const found = p.lesson_session_id ? await findTransfer(p) : { live: null };
       if (found.live && p.charge_id) {
@@ -745,11 +910,9 @@ Deno.serve(async (req) => {
 
     const { data: due, error: dueError } = await adminClient
       .from("payments")
-      .select("id, lesson_session_id, teacher_account_id, teacher_profile_id, charge_id, currency, gross_amount_cents, teacher_amount_cents, transfer_attempts, release_at, lesson_start_at")
+      .select(PAYMENT_COLUMNS)
       .eq("kind", "lesson")
       .eq("transfer_status", "scheduled")
-      // Locked-flow rows wait for the payout-release step; never transfer for them.
-      .eq("charge_flow", "separate")
       .lte("release_at", new Date().toISOString())
       .in("status", ["paid", "partially_refunded"])
       .order("release_at", { ascending: true })
@@ -764,6 +927,7 @@ Deno.serve(async (req) => {
 
     if (Date.now() - startedAt <= RUN_BUDGET_MS) counts.reversals = await retryReversals();
     if (Date.now() - startedAt <= RUN_BUDGET_MS) {
+      try { await payoutOwedSweep(); } catch (err) { console.error("release-transfers: payout sweep failed", errorCode(err)); }
       try { await notifyPaymentWindows(); } catch (err) { console.error("release-transfers: payment-window notices failed", errorCode(err)); }
     }
   } catch (err) {

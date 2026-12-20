@@ -8,6 +8,7 @@
 import Stripe from "https://esm.sh/stripe@14?target=deno";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { formatLessonDate } from "../_shared/lessonDate.ts";
+import { markLockedFullyRefunded } from "../_shared/lockedFlow.ts";
 
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!, {
   apiVersion: "2024-06-20",
@@ -310,7 +311,7 @@ Deno.serve(async (req) => {
 
     const { data: payment, error: paymentError } = await adminClient
       .from("payments")
-      .select("id, status, payment_intent_id, gross_amount_cents, commission_cents, teacher_amount_cents, refunded_cents, teacher_account_id, late_fee_pct")
+      .select("id, status, payment_intent_id, gross_amount_cents, commission_cents, teacher_amount_cents, refunded_cents, teacher_account_id, late_fee_pct, charge_flow")
       .eq("lesson_session_id", sessionId)
       .eq("kind", "lesson")
       // Only the live charge: a stale pending/expired/failed checkout row
@@ -421,7 +422,11 @@ Deno.serve(async (req) => {
     const late = tier === "late" || tier === "zero";
 
     if (refundCents > 0) {
-      const refundParams: Stripe.RefundCreateParams = payment.teacher_account_id
+      // A locked-flow payment is a destination charge too (the teacher's share is
+      // already on their account): the refund takes the proportional share and
+      // commission back, exactly like the old flow. After a payout the teacher's
+      // balance may go negative; that is accepted.
+      const refundParams: Stripe.RefundCreateParams = payment.teacher_account_id && payment.charge_flow !== "locked"
         ? { payment_intent: payment.payment_intent_id }
         : { payment_intent: payment.payment_intent_id, reverse_transfer: true, refund_application_fee: true };
       // Omit `amount` entirely for a full refund — passing the full gross
@@ -448,7 +453,10 @@ Deno.serve(async (req) => {
         })
         .eq("id", payment.id).eq("status", "paid");
 
-      if (payment.teacher_account_id) {
+      if (payment.charge_flow === "locked") {
+        // The refund's reverse_transfer did the clawback; a full refund also closes the unpaid row.
+        if (fullyRefunded) await markLockedFullyRefunded(adminClient, payment.id);
+      } else if (payment.teacher_account_id) {
         await settleTransferAfterRefund(adminClient, payment.id, grossCents, payment.refunded_cents + refundCents);
       }
     }

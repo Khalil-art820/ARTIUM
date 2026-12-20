@@ -11,7 +11,15 @@
 //         in_transit_cents,                       payouts 'pending' + 'in_transit'
 //         next_arrival,                           earliest arrival of those, ISO|null
 //         payouts: [{ amount_cents, arrival, status }],  newest first, max 10, EUR
-//         schedule: { interval, delay_days } | null }
+//         schedule: { interval, delay_days } | null,
+//         -- locked flow (all additive; the fields above are unchanged) --
+//         manual_payouts,                         true when the account is on manual payouts
+//         locked_cents, locked_count,             the teacher's share of locked-flow lessons
+//                                                 not yet paid out (net of refunds), and how many
+//         locked_next_release,                    earliest release time of those, ISO | null
+//         payouts_on_the_way: [{ amount_cents, arrival, status }],  pending / in_transit
+//         payouts_paid:       [{ amount_cents, arrival, status }],  recent paid ones
+//         payouts_failed:     [{ amount_cents, arrival, status }] } recent failed / cancelled
 //   500 { error: "server_error" }                 Stripe or DB failure (generic)
 // No writes, no audit, and no bank details or account ids in the response.
 //
@@ -92,11 +100,11 @@ Deno.serve(async (req) => {
 
     const [balance, payoutList, schedule] = await Promise.all([
       stripe.balance.retrieve({}, { stripeAccount }),
-      stripe.payouts.list({ limit: 10 }, { stripeAccount }),
+      stripe.payouts.list({ limit: 20 }, { stripeAccount }),
       schedulePromise,
     ]);
 
-    const payouts = payoutList.data
+    const allPayouts = payoutList.data
       .filter((p) => p.currency === "eur")
       .sort((a, b) => b.created - a.created)
       .map((p) => ({
@@ -105,6 +113,28 @@ Deno.serve(async (req) => {
         status: p.status,
         _arrival_ts: p.arrival_date,
       }));
+    // The original fields read the 10 newest, as before.
+    const payouts = allPayouts.slice(0, 10);
+    const strip = ({ _arrival_ts, ...p }: { _arrival_ts: number; amount_cents: number; arrival: string; status: string }) => p;
+
+    // Locked flow: what is still waiting to be released to this teacher's bank.
+    // Service-role read, always filtered to the caller's own payments.
+    const { data: lockedRows, error: lockedError } = await adminClient
+      .from("payments")
+      .select("teacher_amount_cents, gross_amount_cents, refunded_cents, release_at")
+      .eq("teacher_profile_id", user.id)
+      .eq("kind", "lesson")
+      .eq("charge_flow", "locked")
+      .in("status", ["paid", "partially_refunded"])
+      .in("transfer_status", ["none", "scheduled", "processing", "held", "failed"]);
+    if (lockedError) throw new Error("locked read failed");
+    let lockedCents = 0;
+    let lockedNextRelease: string | null = null;
+    for (const r of lockedRows ?? []) {
+      const refundedShare = r.gross_amount_cents > 0 ? Math.round(r.teacher_amount_cents * r.refunded_cents / r.gross_amount_cents) : 0;
+      lockedCents += Math.max(0, r.teacher_amount_cents - refundedShare);
+      if (r.release_at && (!lockedNextRelease || r.release_at < lockedNextRelease)) lockedNextRelease = r.release_at;
+    }
 
     const moving = payouts.filter((p) => p.status === "pending" || p.status === "in_transit");
     const inTransit = moving.reduce((s, p) => s + p.amount_cents, 0);
@@ -118,8 +148,15 @@ Deno.serve(async (req) => {
       pending_cents: sumEur(balance.pending),
       in_transit_cents: inTransit,
       next_arrival: nextTs === null ? null : new Date(nextTs * 1000).toISOString(),
-      payouts: payouts.map(({ _arrival_ts, ...p }) => p),
+      payouts: payouts.map(strip),
       schedule,
+      manual_payouts: schedule?.interval === "manual",
+      locked_cents: lockedCents,
+      locked_count: (lockedRows ?? []).length,
+      locked_next_release: lockedNextRelease ? new Date(lockedNextRelease).toISOString() : null,
+      payouts_on_the_way: allPayouts.filter((p) => p.status === "pending" || p.status === "in_transit").map(strip),
+      payouts_paid: allPayouts.filter((p) => p.status === "paid").slice(0, 5).map(strip),
+      payouts_failed: allPayouts.filter((p) => p.status === "failed" || p.status === "canceled").slice(0, 5).map(strip),
     });
   } catch (err) {
     if (isAccountGone(err)) return json({ ok: true, has_account: false });

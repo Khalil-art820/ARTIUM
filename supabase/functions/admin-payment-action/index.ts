@@ -22,13 +22,27 @@
 //                    promotion gets a plain refund.
 //   close_no_payout  held -> not_applicable: the admin decides to neither pay
 //                    nor refund (rare, e.g. a fraud review). Needs note (1..200
-//                    characters), stored in the audit entry.
+//                    characters), stored in the audit entry. A LOCKED-flow payment
+//                    (charge_flow 'locked') holds the teacher's share on the
+//                    teacher's own Stripe account: the share is first reversed back
+//                    to Artium (audit 'payment.admin_close_share_taken_back'), and
+//                    the row is closed only if that worked.
+//   (locked flow)    release: unchanged (held / failed -> scheduled, release-transfers
+//                    then PAYS OUT from the teacher's balance); refund: reverse_transfer
+//                    + refund_application_fee, like the old destination flow.
 //   withdraw_summary POST { action: 'withdraw_summary' } (no payment_id). Read-only, no audit row.
 //                    Response { ok, action, currency: 'eur', available_cents, pending_cents (platform
-//                    Stripe balance, eur), owed_cents, owed_count (new-flow lessons, status paid /
+//                    Stripe balance, eur), owed_cents, owed_count (separate-flow lessons, status paid /
 //                    partially_refunded / disputed, transfer_status none / scheduled / processing /
 //                    held / failed: gross - refunded, still refundable or payable to the teacher),
-//                    safe_cents = max(0, min(available, available + pending - owed)),
+//                    Locked-flow payments are NOT counted as owed: their money is on the teacher's
+//                    own Stripe account, not in Artium's balance.
+//                    cushion_cents (platform_settings 'withdraw_cushion_cents', {"cents": n},
+//                    default 30000 when missing or invalid) is kept back from the safe amount:
+//                    safe_cents = max(0, min(available, available + pending - owed - cushion)),
+//                    old_locked: locked payments whose charge is older than 75 days and not
+//                    yet paid out (Stripe's 90-day limit): [{ payment_id, age_days,
+//                    transfer_status, last_transfer_error, amount_cents }] (max 50),
 //                    short_cents = max(0, owed - (available + pending)),
 //                    payout_interval: the platform's payout schedule or null if unreadable }.
 //                    Balance or DB read failure -> server_error (500).
@@ -94,6 +108,7 @@
 import Stripe from "https://esm.sh/stripe@14?target=deno";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { settleReview } from "../_shared/noShowSettlement.ts";
+import { lockedNetCents, takeBackShare, type LockedRow } from "../_shared/lockedFlow.ts";
 
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!, {
   apiVersion: "2024-06-20",
@@ -176,6 +191,8 @@ Deno.serve(async (req) => {
           .select("gross_amount_cents, refunded_cents")
           .eq("kind", "lesson")
           .not("teacher_account_id", "is", null)
+          // A locked payment's money sits on the teacher's account, not in Artium's balance.
+          .eq("charge_flow", "separate")
           .in("status", ["paid", "partially_refunded", "disputed"])
           .in("transfer_status", ["none", "scheduled", "processing", "held", "failed"])
           .order("id")
@@ -198,13 +215,46 @@ Deno.serve(async (req) => {
         console.error("admin-payment-action payout schedule read failed");
       }
 
-      const safeCents = Math.max(0, Math.min(availableCents, availableCents + pendingCents - owedCents));
+      // A fixed cushion kept back from what is safe to withdraw (editable in the database).
+      let cushionCents = 30000;
+      {
+        const { data: cushionRow } = await adminClient
+          .from("platform_settings").select("value").eq("key", "withdraw_cushion_cents").maybeSingle();
+        const c = (cushionRow?.value as { cents?: unknown } | null)?.cents;
+        if (Number.isInteger(c) && (c as number) >= 0) cushionCents = c as number;
+      }
+
+      // Locked payments still not paid out 75 days after the charge: Stripe wants the
+      // money out of the teacher's account within 90.
+      const oldCutoff = new Date(Date.now() - 75 * 24 * 60 * 60 * 1000).toISOString();
+      const { data: oldRows, error: oldError } = await adminClient
+        .from("payments")
+        .select("id, created_at, transfer_status, last_transfer_error, teacher_amount_cents, refunded_cents, gross_amount_cents")
+        .eq("kind", "lesson")
+        .eq("charge_flow", "locked")
+        .in("status", ["paid", "partially_refunded"])
+        .not("transfer_status", "in", "(not_applicable,reversed)")
+        .or("payout_status.is.null,payout_status.in.(failed,canceled)")
+        .lt("created_at", oldCutoff)
+        .order("created_at", { ascending: true })
+        .limit(50);
+      if (oldError) throw new Error("old locked read failed");
+      const oldLocked = (oldRows ?? []).map((r) => ({
+        payment_id: r.id,
+        age_days: Math.floor((Date.now() - new Date(r.created_at).getTime()) / (24 * 60 * 60 * 1000)),
+        transfer_status: r.transfer_status,
+        last_transfer_error: r.last_transfer_error,
+        amount_cents: Math.max(0, r.teacher_amount_cents - (r.gross_amount_cents > 0 ? Math.round(r.teacher_amount_cents * r.refunded_cents / r.gross_amount_cents) : 0)),
+      }));
+
+      const safeCents = Math.max(0, Math.min(availableCents, availableCents + pendingCents - owedCents - cushionCents));
       const shortCents = Math.max(0, owedCents - (availableCents + pendingCents));
       return json({
         ok: true, action, currency: "eur",
         available_cents: availableCents, pending_cents: pendingCents,
         owed_cents: owedCents, owed_count: owedCount,
         safe_cents: safeCents, short_cents: shortCents,
+        cushion_cents: cushionCents, old_locked: oldLocked,
         payout_interval: payoutInterval,
       });
     }
@@ -368,7 +418,7 @@ Deno.serve(async (req) => {
 
     const { data: p, error: readError } = await adminClient
       .from("payments")
-      .select("id, kind, status, transfer_status, gross_amount_cents, refunded_cents, payment_intent_id, teacher_account_id")
+      .select("id, kind, status, transfer_status, gross_amount_cents, refunded_cents, payment_intent_id, teacher_account_id, charge_flow, charge_id, transfer_id, lesson_session_id")
       .eq("id", paymentId)
       .maybeSingle();
     if (readError) throw new Error("payment read failed");
@@ -423,7 +473,10 @@ Deno.serve(async (req) => {
       if (!await audit("admin_refund_requested", { amount_cents: remaining })) throw new Error("audit write failed");
       // Old-flow lesson (destination charge): the teacher's transfer and
       // Artium's fee come back with the refund. New flow and promotions: plain.
-      const oldFlow = p.kind === "lesson" && !p.teacher_account_id;
+      // A locked-flow payment is a destination charge as well (the teacher's share is
+      // on their own account): same parameters. After a payout the teacher's balance
+      // may go negative; that is accepted.
+      const oldFlow = p.kind === "lesson" && (!p.teacher_account_id || p.charge_flow === "locked");
       try {
         await stripe.refunds.create(
           {
@@ -450,6 +503,18 @@ Deno.serve(async (req) => {
     // A disputed payment can't be closed: the dispute outcome decides it.
     if (p.transfer_status !== "held" || !SETTLED.includes(p.status)) return json({ error: "not_closable" }, 409);
     if (!await audit("admin_close_no_payout", { from: "held", to: "not_applicable", note })) throw new Error("audit write failed");
+    if (p.charge_flow === "locked") {
+      // The teacher's share is on their own Stripe account: take it back to Artium
+      // first. If Stripe refuses, the payment stays held (nothing half-done).
+      try {
+        const ref: LockedRow = { id: p.id, teacher_account_id: p.teacher_account_id!, transfer_id: p.transfer_id, lesson_session_id: p.lesson_session_id, charge_id: p.charge_id };
+        const taken = await takeBackShare(stripe, ref, await lockedNetCents(stripe, ref), `lk-close-${p.id}`);
+        await audit("admin_close_share_taken_back", { amount_cents: taken });
+      } catch (err) {
+        console.error("admin-payment-action close reversal failed", (err as Stripe.errors.StripeError)?.code ?? "error");
+        return json({ error: "server_error" }, 500);
+      }
+    }
     const { data: closed, error: closeError } = await adminClient
       .from("payments")
       .update({ transfer_status: "not_applicable", updated_at: new Date().toISOString() })

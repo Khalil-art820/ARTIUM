@@ -28,6 +28,8 @@
 import type Stripe from "https://esm.sh/stripe@14?target=deno";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 
+import { markLockedFullyRefunded } from "./lockedFlow.ts";
+
 type Db = SupabaseClient;
 
 export type SettleResult = { settlement: "done" | "pending" | "needs_admin" | "none"; detail?: string };
@@ -118,6 +120,7 @@ export async function settleTransferAfterRefund(db: Db, stripe: Stripe, paymentI
 type PaymentRow = {
   id: string; kind: string; status: string; payment_intent_id: string | null;
   gross_amount_cents: number; refunded_cents: number; teacher_account_id: string | null; transfer_status: string;
+  charge_flow?: string;
 };
 
 // Refund what is left of the payment, then take back the teacher's share.
@@ -126,13 +129,15 @@ async function refundInFull(db: Db, stripe: Stripe, reviewId: string, p: Payment
   const gross = p.gross_amount_cents;
   if (p.status === "refunded") {
     // Already refunded (an admin Refund, the webhook): only make sure the teacher's share is back.
-    if (p.teacher_account_id) await settleTransferAfterRefund(db, stripe, p.id, gross, gross);
+    if (p.charge_flow === "locked") await markLockedFullyRefunded(db, p.id);
+    else if (p.teacher_account_id) await settleTransferAfterRefund(db, stripe, p.id, gross, gross);
     return { skipped: false, detail: "already_refunded" };
   }
   if (!SETTLED.includes(p.status)) return { skipped: true, reason: `payment_${p.status}` };
   const remaining = gross - p.refunded_cents;
   if (remaining <= 0) {
-    if (p.teacher_account_id) await settleTransferAfterRefund(db, stripe, p.id, gross, gross);
+    if (p.charge_flow === "locked") await markLockedFullyRefunded(db, p.id);
+    else if (p.teacher_account_id) await settleTransferAfterRefund(db, stripe, p.id, gross, gross);
     return { skipped: false, detail: "already_refunded" };
   }
   if (!p.payment_intent_id) return { skipped: true, reason: "no_payment_intent" };
@@ -143,7 +148,8 @@ async function refundInFull(db: Db, stripe: Stripe, reviewId: string, p: Payment
   });
   if (!ok) throw new Error("audit write failed");
 
-  const oldFlow = p.kind === "lesson" && !p.teacher_account_id;
+  // Locked-flow payments are destination charges too: reverse the share and the commission.
+  const oldFlow = p.kind === "lesson" && (!p.teacher_account_id || p.charge_flow === "locked");
   await stripe.refunds.create(
     {
       payment_intent: p.payment_intent_id,
@@ -159,7 +165,8 @@ async function refundInFull(db: Db, stripe: Stripe, reviewId: string, p: Payment
   await db.from("payments")
     .update({ refunded_cents: gross, status: "refunded", updated_at: new Date().toISOString() })
     .eq("id", p.id).in("status", SETTLED);
-  if (p.teacher_account_id) await settleTransferAfterRefund(db, stripe, p.id, gross, gross);
+  if (p.charge_flow === "locked") await markLockedFullyRefunded(db, p.id);
+  else if (p.teacher_account_id) await settleTransferAfterRefund(db, stripe, p.id, gross, gross);
   await audit(db, "payment.no_show_refund", "payments", p.id, { review_id: reviewId, amount_cents: remaining, refunded_before_cents: p.refunded_cents });
   return { skipped: false, detail: "refunded" };
 }
@@ -203,7 +210,7 @@ export async function settleReview(db: Db, stripe: Stripe, reviewId: string): Pr
   try {
     const { data: payment, error: paymentError } = await db
       .from("payments")
-      .select("id, kind, status, payment_intent_id, gross_amount_cents, refunded_cents, teacher_account_id, transfer_status, last_transfer_error")
+      .select("id, kind, status, payment_intent_id, gross_amount_cents, refunded_cents, teacher_account_id, transfer_status, last_transfer_error, charge_flow")
       .eq("lesson_session_id", r.lesson_session_id)
       .eq("kind", "lesson")
       .in("status", ["paid", "partially_refunded", "refunded", "disputed"])

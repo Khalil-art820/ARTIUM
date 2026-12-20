@@ -7,6 +7,7 @@
 import Stripe from "https://esm.sh/stripe@14?target=deno";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { payoutStatusesFor } from "../_shared/payoutStatus.ts";
+import { entitledCents, giveBackShare, lockedNetCents, markLockedFullyRefunded, takeBackShare, TOLERANCE_CENTS, type LockedRow } from "../_shared/lockedFlow.ts";
 
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!, {
   apiVersion: "2024-06-20",
@@ -67,8 +68,25 @@ async function cancelSessionIfUnfunded(lessonSessionId: string | null | undefine
 // release-transfers must never create another transfer for it. scheduleTransfer
 // records the charge, that transfer and the release time, runs the same
 // completion-time dispute / fraud-warning checks, and leaves the row 'scheduled'
-// for the (later) payout-release step. transfer_status 'transferred' is NOT used
-// for it: nothing has been paid out to the teacher's bank yet.
+// for the payout-release step in release-transfers. transfer_status 'transferred'
+// then means "released as a payout" (payout_status / payout_id say how far it is;
+// the payout.* events below keep them current).
+//
+// What happens to a locked row's money (Stripe holds the teacher's share on the
+// teacher's own account, so every step is a REVERSAL of that share, never a new
+// charge; _shared/lockedFlow.ts has the arithmetic, always read from Stripe):
+//   refund        a refund made with reverse_transfer + refund_application_fee takes
+//                 the proportional share back by itself. Here only the EXCESS over the
+//                 teacher's entitlement is reversed (a refund made from the Stripe
+//                 Dashboard, say), never the same refund twice. A full refund before
+//                 the payout closes the row ('not_applicable').
+//   dispute open  the teacher's whole current share is reversed to Artium at once and
+//                 the row is held ('dispute_open'); after the payout it is reversed too
+//                 (the teacher's balance may go negative, accepted) and marked 'reversed'.
+//   dispute won   (or any outcome where Artium keeps the money) the share goes back to
+//                 the teacher as a new transfer tied to the charge, and the row is queued
+//                 for the normal release (release_at = max(original, now)).
+//   dispute lost  nothing to give back; the row is closed.
 //
 // Events can arrive in any order: a fraud warning or dispute may land before
 // checkout.session.completed, when no row has the payment intent yet. So
@@ -187,6 +205,12 @@ async function scheduleTransfer(match: { paymentId?: string; sessionId?: string 
       .eq("id", p.id).eq("transfer_status", "none").in("status", ["paid", "partially_refunded"])
       .select("id");
     if (marked?.length) await audit("payment.transfer_blocked", p.id, { reason: "dispute_open", found_at: "payment_completed" });
+    if (marked?.length && locked) {
+      // Same as a dispute opening later: the teacher's share goes back to Artium.
+      const ref: LockedRow = { id: p.id, teacher_account_id: p.teacher_account_id, transfer_id: lockedTransferId, lesson_session_id: p.lesson_session_id, charge_id: chargeId };
+      const taken = await takeBackShare(stripe, ref, await lockedNetCents(stripe, ref, charge ?? undefined), `lk-dispute-${p.id}-at-completion`);
+      if (taken > 0) await audit("payment.dispute_share_taken_back", p.id, { amount_cents: taken, found_at: "payment_completed" });
+    }
     return;
   }
   if (fraudWarning) {
@@ -267,7 +291,117 @@ async function syncTransferReversal(p: TransferRow, opts: { refundedCents?: numb
   }
 }
 
-const NEW_FLOW_COLUMNS = "id, teacher_account_id, transfer_status, transfer_id, teacher_amount_cents, gross_amount_cents";
+const NEW_FLOW_COLUMNS = "id, teacher_account_id, transfer_status, transfer_id, teacher_amount_cents, gross_amount_cents, charge_flow, charge_id, lesson_session_id, release_at, currency, last_transfer_error";
+
+type LockedPayment = LockedRow & {
+  currency: string | null; teacher_amount_cents: number; gross_amount_cents: number;
+  transfer_status: string; release_at: string | null; last_transfer_error: string | null;
+};
+
+// Locked flow: a refund landed on the charge. The refund itself may already have
+// reversed the teacher's share (reverse_transfer); only what is still above the
+// teacher's entitlement is reversed here. A full refund closes an unpaid row.
+async function lockedAfterRefund(nf: LockedPayment, charge: Stripe.Charge, fullyRefunded: boolean) {
+  const net = await lockedNetCents(stripe, nf, charge);
+  const entitled = fullyRefunded ? 0 : entitledCents(nf, charge.amount_refunded);
+  if (net - entitled > TOLERANCE_CENTS) {
+    const taken = await takeBackShare(stripe, nf, net - entitled, `lk-refund-${nf.id}-${charge.amount_refunded}`);
+    await audit("payment.refund_share_taken_back", nf.id, { amount_cents: taken, refunded_cents: charge.amount_refunded });
+  }
+  if (["none", "scheduled", "held", "failed"].includes(nf.transfer_status)) {
+    if (fullyRefunded) await markLockedFullyRefunded(adminClient, nf.id);
+  } else if (["transferred", "partially_reversed"].includes(nf.transfer_status)) {
+    // Already paid out: the refund came back out of the teacher's balance.
+    await adminClient.from("payments")
+      .update({ transfer_status: fullyRefunded ? "reversed" : "partially_reversed", updated_at: new Date().toISOString() })
+      .eq("id", nf.id).in("transfer_status", ["transferred", "partially_reversed"]);
+  }
+}
+
+// Locked flow: a dispute opened. Take the teacher's whole current share back to
+// Artium at once (the bank has already taken the money from Artium, and a dispute
+// can outlast Stripe's 90-day limit). Idempotent per dispute: the amount is read
+// from Stripe, so a replay finds nothing left to reverse. 'processing' (a payout
+// being made right now) is left to release-transfers, which checks right after.
+async function lockedOnDisputeOpen(nf: LockedPayment, disputeId: string) {
+  if (!["scheduled", "held", "failed", "transferred", "partially_reversed"].includes(nf.transfer_status)) return;
+  if (["scheduled", "failed"].includes(nf.transfer_status)) {
+    await adminClient.from("payments")
+      .update({ transfer_status: "held", last_transfer_error: "dispute_open", updated_at: new Date().toISOString() })
+      .eq("id", nf.id).in("transfer_status", ["scheduled", "failed"]);
+  } else if (nf.transfer_status === "held" && !nf.last_transfer_error) {
+    await adminClient.from("payments")
+      .update({ last_transfer_error: "dispute_open", updated_at: new Date().toISOString() })
+      .eq("id", nf.id).eq("transfer_status", "held").is("last_transfer_error", null);
+  }
+  const net = await lockedNetCents(stripe, nf);
+  const taken = await takeBackShare(stripe, nf, net, `lk-dispute-${nf.id}-${disputeId}`);
+  if (["transferred", "partially_reversed"].includes(nf.transfer_status)) {
+    await adminClient.from("payments")
+      .update({ transfer_status: "reversed", updated_at: new Date().toISOString() })
+      .eq("id", nf.id).in("transfer_status", ["transferred", "partially_reversed"]);
+  }
+  if (taken > 0) await audit("payment.dispute_share_taken_back", nf.id, { dispute_id: disputeId, amount_cents: taken, was_transfer_status: nf.transfer_status });
+}
+
+// Locked flow: Artium keeps the money (dispute won / warning closed / ...): give the
+// teacher's entitlement back (a new transfer tied to the charge, only the shortfall),
+// and queue the row for the normal release. A hold for another reason stays.
+async function lockedAfterDisputeWon(nf: LockedPayment, disputeId: string, refundedCents: number) {
+  const net = await lockedNetCents(stripe, nf);
+  const give = entitledCents(nf, refundedCents) - net;
+  if (give > TOLERANCE_CENTS) {
+    await giveBackShare(stripe, nf, give, `lk-giveback-${nf.id}-${disputeId}`);
+    await audit("payment.dispute_share_given_back", nf.id, { dispute_id: disputeId, amount_cents: give });
+  }
+  const now = new Date().toISOString();
+  if (nf.transfer_status === "reversed") {
+    // Was paid out and taken back: a fresh payout is due.
+    const { data: requeued } = await adminClient.from("payments")
+      .update({
+        transfer_status: "scheduled", release_at: now, transfer_attempts: 0, last_transfer_error: null,
+        payout_id: null, payout_status: null, payout_arrival_at: null, payout_failure_code: null, updated_at: now,
+      })
+      .eq("id", nf.id).eq("transfer_status", "reversed").in("status", ["paid", "partially_refunded"])
+      .select("id");
+    if (requeued?.length) await audit("payment.dispute_won_requeued", nf.id, { dispute_id: disputeId });
+    else await audit("payment.dispute_won_needs_review", nf.id, { dispute_id: disputeId, transfer_status: "reversed" });
+  } else if (nf.transfer_status === "held" && (!nf.last_transfer_error || nf.last_transfer_error === "dispute_open")) {
+    const keepAt = nf.release_at && new Date(nf.release_at).getTime() > Date.now() ? nf.release_at : now;
+    await adminClient.from("payments")
+      .update({ transfer_status: "scheduled", release_at: keepAt, last_transfer_error: null, updated_at: now })
+      .eq("id", nf.id).eq("transfer_status", "held").in("status", ["paid", "partially_refunded"]);
+  }
+}
+
+// payout.* events (connected-accounts destination): keep the payment row in step
+// with the payout. A failed or cancelled payout puts the money back in the
+// teacher's Stripe balance: a locked row is held ('payout_failed', counted as an
+// attempt) so Admin sees it; a Release by Admin, or the account becoming ready
+// again (account.updated, see syncConnectedAccount), queues a new payout.
+async function syncPayout(accountId: string, payout: Stripe.Payout) {
+  const now = new Date().toISOString();
+  const { data: rows, error } = await adminClient.from("payments")
+    .update({
+      payout_status: payout.status,
+      payout_arrival_at: payout.arrival_date ? new Date(payout.arrival_date * 1000).toISOString() : null,
+      payout_failure_code: payout.failure_code ?? null,
+      updated_at: now,
+    })
+    .eq("payout_id", payout.id)
+    // Only the account that owns the row may move it.
+    .eq("teacher_account_id", accountId)
+    .select("id, charge_flow, transfer_status, transfer_attempts");
+  if (error) throw new Error("payout update failed");
+  if (payout.status !== "failed" && payout.status !== "canceled") return;
+  for (const r of rows ?? []) {
+    await audit("payment.payout_failed", r.id, { payout_id: payout.id, status: payout.status, failure_code: payout.failure_code ?? null });
+    if (r.charge_flow !== "locked") continue;
+    await adminClient.from("payments")
+      .update({ transfer_status: "held", last_transfer_error: "payout_failed", transfer_attempts: (r.transfer_attempts ?? 0) + 1, updated_at: now })
+      .eq("id", r.id).eq("transfer_status", "transferred");
+  }
+}
 
 // Brings teacher_payout_accounts in line with what Stripe says right now, with
 // the same rule and fields as stripe-connect-status. Idempotent. An account id
@@ -308,6 +442,17 @@ async function syncConnectedAccount(accountId: string, deauthorized: boolean) {
   }
   const { error } = await adminClient.from("teacher_payout_accounts").update(update).eq("stripe_account_id", accountId);
   if (error) throw new Error("payout account update failed");
+  // A locked payout that failed (bank rejected it) goes back in the queue once the
+  // account can be paid again; at most 5 failures, and not within 10 minutes of the
+  // failure itself, so a bank that keeps rejecting can't loop.
+  if (payout === "ready") {
+    await adminClient.from("payments")
+      .update({ transfer_status: "scheduled", release_at: now, last_transfer_error: null, updated_at: now })
+      .eq("teacher_account_id", accountId).eq("charge_flow", "locked")
+      .eq("transfer_status", "held").eq("last_transfer_error", "payout_failed")
+      .lt("transfer_attempts", 5)
+      .lt("updated_at", new Date(Date.now() - 10 * 60 * 1000).toISOString());
+  }
 }
 
 Deno.serve(async (req) => {
@@ -339,7 +484,7 @@ Deno.serve(async (req) => {
   // refresh that account's status. Artium's payments live on the platform, so
   // a charge/refund/dispute from a connected account must never reach the
   // payment handlers below, even if extra events get ticked in the Dashboard.
-  const ACCOUNT_EVENTS = ["account.updated", "capability.updated", "account.application.deauthorized"];
+  const ACCOUNT_EVENTS = ["account.updated", "capability.updated", "account.application.deauthorized", "payout.paid", "payout.failed", "payout.canceled", "payout.updated"];
   if (event.account && !ACCOUNT_EVENTS.includes(event.type)) {
     return new Response(JSON.stringify({ received: true, ignored: true }), { headers: { "Content-Type": "application/json" } });
   }
@@ -602,7 +747,9 @@ Deno.serve(async (req) => {
             .select(NEW_FLOW_COLUMNS)
             .eq("payment_intent_id", paymentIntentId)
             .maybeSingle();
-          if (nf?.teacher_account_id) {
+          if (nf?.charge_flow === "locked") {
+            await lockedAfterRefund(nf as unknown as LockedPayment, charge, fullyRefunded);
+          } else if (nf?.teacher_account_id) {
             if (["none", "scheduled", "held", "failed"].includes(nf.transfer_status)) {
               if (fullyRefunded) {
                 await adminClient.from("payments")
@@ -675,7 +822,10 @@ Deno.serve(async (req) => {
         break;
       }
 
-      case "charge.dispute.created": {
+      case "charge.dispute.created":
+      // The same handler: funds_withdrawn is a second delivery of the same fact (the
+      // money actually left Artium's balance). Everything below is idempotent.
+      case "charge.dispute.funds_withdrawn": {
         const dispute = event.data.object as Stripe.Dispute;
         const paymentIntentId = typeof dispute.payment_intent === "string" ? dispute.payment_intent : dispute.payment_intent?.id;
         if (paymentIntentId) {
@@ -695,7 +845,9 @@ Deno.serve(async (req) => {
             .select(NEW_FLOW_COLUMNS)
             .eq("payment_intent_id", paymentIntentId)
             .maybeSingle();
-          if (nf?.teacher_account_id) {
+          if (nf?.charge_flow === "locked") {
+            await lockedOnDisputeOpen(nf as unknown as LockedPayment, dispute.id);
+          } else if (nf?.teacher_account_id) {
             if (nf.transfer_status === "scheduled") {
               await adminClient.from("payments")
                 .update({ transfer_status: "held", updated_at: new Date().toISOString() })
@@ -714,10 +866,12 @@ Deno.serve(async (req) => {
         if (paymentIntentId) {
           const { data: row } = await adminClient
             .from("payments")
-            .select(`refunded_cents, lesson_session_id, ${NEW_FLOW_COLUMNS}`)
+            .select(`refunded_cents, ${NEW_FLOW_COLUMNS}`)
             .eq("payment_intent_id", paymentIntentId)
             .maybeSingle();
-          const newFlow = !!row?.teacher_account_id;
+          // Locked rows have their own handling (their money is reversals, not transfers).
+          const lockedRow = row?.charge_flow === "locked";
+          const newFlow = !!row?.teacher_account_id && !lockedRow;
           // Every outcome except lost: Stripe's own refund figures decide, not the
           // row's (a refund made while the dispute was open may not be on it).
           const notLost = dispute.status === "won" || dispute.status === "warning_closed" || dispute.status === "charge_refunded";
@@ -744,6 +898,10 @@ Deno.serve(async (req) => {
               } else if (["transferred", "partially_reversed"].includes(row!.transfer_status)) {
                 await syncTransferReversal(row as TransferRow, { refundedCents: stripeRefunded });
               }
+            } else if (lockedRow) {
+              // Everything went back to the learner: never pay out (an unpaid row closes;
+              // a paid-out one was already taken back when the dispute opened).
+              await markLockedFullyRefunded(adminClient, row!.id);
             }
             // The money is gone, so the lesson can't stay a live paid one.
             await cancelSessionIfUnfunded(row?.lesson_session_id);
@@ -755,7 +913,13 @@ Deno.serve(async (req) => {
               .update({ status: stripeRefunded > 0 ? "partially_refunded" : "paid", refunded_cents: stripeRefunded, updated_at: new Date().toISOString() })
               .eq("payment_intent_id", paymentIntentId)
               .eq("status", "disputed");
-            if (newFlow) {
+            if (lockedRow) {
+              if (row!.transfer_status === "none") {
+                await scheduleTransfer({ paymentId: row!.id }, paymentIntentId);
+              } else {
+                await lockedAfterDisputeWon(row as unknown as LockedPayment, dispute.id, stripeRefunded);
+              }
+            } else if (newFlow) {
               if (row!.transfer_status === "held") {
                 // Won while the transfer was frozen: back in the queue,
                 // release_at unchanged (a past time pays on the next run).
@@ -801,6 +965,9 @@ Deno.serve(async (req) => {
               .update({ status: "refunded", refunded_cents: dispute.amount, updated_at: new Date().toISOString() })
               .eq("payment_intent_id", paymentIntentId)
               .in("status", ["disputed", "paid", "partially_refunded"]);
+            // Locked flow: the share was taken back when the dispute opened (a
+            // 'reversed' row stays so); an unpaid row is simply closed.
+            if (lockedRow) await markLockedFullyRefunded(adminClient, row!.id);
             // New flow: nothing will be transferred for money Artium lost; a
             // transfer already sent is taken back.
             if (newFlow) {
@@ -816,6 +983,16 @@ Deno.serve(async (req) => {
             await cancelSessionIfUnfunded(row?.lesson_session_id);
           }
         }
+        break;
+      }
+
+      case "payout.paid":
+      case "payout.failed":
+      case "payout.canceled":
+      case "payout.updated": {
+        // Connected-accounts destination only (event.account is the teacher's account).
+        if (!event.account) break;
+        await syncPayout(event.account, event.data.object as Stripe.Payout);
         break;
       }
 
