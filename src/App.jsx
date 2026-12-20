@@ -18932,10 +18932,10 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
 
   return (
     <div className="lr-modern lr-room" style={{ overflow: "hidden", background: C.parchment }}>
-      {/* Tab bar */}
-      <div className="lr-tabs" style={{ display: "flex", borderBottom: `1px solid ${C.inkLine}`, background: SURF }}>
+      {/* Tab bar: icon tiles, as in the teacher's room (owner, 2026-12-20). */}
+      <div className="lr-tabs lr-tiles" role="tablist" style={{ display: "flex", borderBottom: `1px solid ${C.inkLine}`, background: SURF }}>
         {tabs.map(({ id, label, Icon }) => (
-          <button key={id} className={`lr-tab${tab === id ? " is-on" : ""}`} onClick={() => setTab(id)}
+          <button key={id} role="tab" aria-selected={tab === id} className={`lr-tab lr-tile${tab === id ? " is-on" : ""}`} onClick={() => setTab(id)}
             style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: 3, padding: "10px 4px", fontSize: 11, fontWeight: tab === id ? 700 : 400, color: tab === id ? (MODERN ? C.brass : C.ivory) : C.ivoryDim, background: "none", border: "none", cursor: "pointer", borderBottom: tab === id ? `2px solid ${C.brass}` : "2px solid transparent" }}>
             <div style={{ position: "relative", display: "inline-flex" }}>
               <Icon size={15} />
