@@ -1782,6 +1782,17 @@ html.theme-modern .lr-bottom button span{color:#717171}
 html.theme-modern .lr-tabs{background:#FFFFFF !important;border-bottom:1px solid #EDEDED !important}
 html.theme-modern .lr-tab{color:#717171 !important;border-bottom:2px solid transparent !important;font-weight:500 !important;font-size:12px !important}
 html.theme-modern .lr-tab.is-on{color:#000000 !important;border-bottom:2px solid #000000 !important;font-weight:600 !important}
+/* Teacher room tabs, design 4 "Icon tiles" (owner, 2026-12-20): five square
+   tiles with large icons; the chosen tile is black. */
+html.theme-modern .lr-tabs.lr-tiles{gap:8px;padding:12px 0 14px;border-bottom:1px solid #EDEDED !important}
+html.theme-modern .lr-tabs.lr-tiles .lr-tab{flex:1 1 0 !important;min-width:0;justify-content:center;gap:7px !important;min-height:88px;padding:12px 4px !important;border:1px solid #E6E6E6 !important;border-radius:14px;background:#FFFFFF !important;color:#4A4A4A !important;font-size:13px !important;font-weight:500 !important;line-height:1.2;text-align:center;transition:background .2s,color .2s,border-color .2s}
+html.theme-modern .lr-tabs.lr-tiles .lr-tab svg{width:26px;height:26px}
+html.theme-modern .lr-tabs.lr-tiles .lr-tab:hover{border-color:#BDBDBD !important}
+html.theme-modern .lr-tabs.lr-tiles .lr-tab.is-on{background:#000000 !important;color:#FFFFFF !important;border-color:#000000 !important;font-weight:600 !important}
+html.theme-modern .lr-tabs.lr-tiles .lr-tab.is-on .lr-tab-dot{box-shadow:0 0 0 2px #000000 !important}
+html.theme-modern .lr-tabs.lr-tiles .lr-tab:focus-visible{outline:2px solid #2C6DA4;outline-offset:2px}
+@media (max-width:420px){html.theme-modern .lr-tabs.lr-tiles{gap:6px}html.theme-modern .lr-tabs.lr-tiles .lr-tab{min-height:78px;padding:10px 2px !important;font-size:11.5px !important}html.theme-modern .lr-tabs.lr-tiles .lr-tab svg{width:23px;height:23px}}
+@media (prefers-reduced-motion:reduce){html.theme-modern .lr-tabs.lr-tiles .lr-tab{transition:none}}
 html.theme-modern .lr-unread{background:#000000 !important;color:#FFFFFF !important}
 /* Session cards */
 html.theme-modern .lr-card{background:#FFFFFF !important;border:1px solid #EBEBEB !important;border-radius:14px !important;box-shadow:0 1px 3px rgba(0,0,0,.06),0 3px 8px rgba(0,0,0,.07) !important}

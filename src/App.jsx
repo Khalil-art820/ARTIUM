@@ -23658,13 +23658,16 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
     setTab(t.id);
   }
 
+  // Design 4 "Icon tiles" (owner, 2026-12-20): in the modern theme each tab is
+  // a square tile with a large icon, the chosen one black (theme-modern.css
+  // .lr-tiles). The student's room keeps the plain lr-tabs look.
   const RoomTabs = () => (
-    <div className="lr-tabs" style={{ display: "flex", borderBottom: `1px solid ${C.inkLine}`, background: SURF }}>
+    <div className="lr-tabs lr-tiles" role="tablist" style={{ display: "flex", borderBottom: `1px solid ${C.inkLine}`, background: SURF }}>
       {tabs.map((t) => {
         const { id, label, Icon } = t;
         const on = activeTab === id;
         return (
-          <button key={id} className={`lr-tab${on ? " is-on" : ""}`} onClick={() => openTab(t)}
+          <button key={id} role="tab" aria-selected={on} className={`lr-tab lr-tile${on ? " is-on" : ""}`} onClick={() => openTab(t)}
             style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: 3, padding: "10px 4px", fontSize: 11, fontWeight: on ? 700 : 400, color: on ? (MODERN ? C.brass : C.ivory) : C.ivoryDim, background: "none", border: "none", cursor: "pointer", borderBottom: on ? `2px solid ${C.brass}` : "2px solid transparent" }}>
             <div style={{ position: "relative", display: "inline-flex" }}>
               <Icon size={15} />
