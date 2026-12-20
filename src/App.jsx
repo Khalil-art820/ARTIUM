@@ -3659,12 +3659,16 @@ export default function App() {
   // approved === true on the profiles row the server sent — the same test
   // stripe-connect-onboard applies) is ever offered it.
   const isApprovedTeacher = authProfile?.role === "student" && authProfile?.approved === true;
-  const paymentReturn = useRef(null);
+  // Where the back arrow (and Done) return to. Kept in sessionStorage so a
+  // refresh on the Payout account page stays on it and still knows the way back.
+  const PAY_RETURN_KEY = "artium_payment_return";
+  const paymentReturn = useRef((() => { try { return JSON.parse(sessionStorage.getItem(PAY_RETURN_KEY) || "null"); } catch { return null; } })());
+  const rememberPaymentReturn = (r) => { paymentReturn.current = r; try { if (r) sessionStorage.setItem(PAY_RETURN_KEY, JSON.stringify(r)); else sessionStorage.removeItem(PAY_RETURN_KEY); } catch { /* private mode */ } };
   function goToPaymentAccount() {
     if (!myProfile || !isApprovedTeacher) return;
-    if (!(screen === "app" && appTab === "payment")) paymentReturn.current = { screen, tab: appTab };
+    if (!(screen === "app" && appTab === "payment")) rememberPaymentReturn({ screen, tab: appTab });
     setScreen("app");
-    setAppTab("payment");   // not persisted: a reload returns to the tab the teacher was on
+    setAppTabPersist("payment");   // persisted: a refresh stays on the Payout account page
     setSelectedStudentId(null);
   }
   // Edit profile (deep in the sign-up form) asks for the page with an event.
@@ -3685,7 +3689,7 @@ export default function App() {
   }, []);
   function backFromPaymentAccount() {
     const r = paymentReturn.current;
-    paymentReturn.current = null;
+    rememberPaymentReturn(null);
     setAppTabPersist(r && r.tab && r.tab !== "payment" ? r.tab : "map");
     if (r && r.screen !== "app") setScreen(r.screen);
   }
@@ -3706,14 +3710,14 @@ export default function App() {
     if (!isApprovedTeacher) { clear(); return; }
     if (!myProfile) return;
     if (screen === "app" && appTab === "payment") { clear(); return; }
-    if (!paymentReturn.current) paymentReturn.current = { screen, tab: appTab };
+    if (!paymentReturn.current) rememberPaymentReturn({ screen, tab: appTab });
     setScreen("app");
-    setAppTab("payment");
+    setAppTabPersist("payment");
   }, [authLoading, authUser, authProfile, myProfile, screen, appTab, isApprovedTeacher]); // eslint-disable-line react-hooks/exhaustive-deps
   // Belt and braces: the page never stays open for anyone else.
   useEffect(() => {
-    if (appTab === "payment" && !authLoading && authProfile && !isApprovedTeacher) setAppTab("map");
-  }, [appTab, authLoading, authProfile, isApprovedTeacher]);
+    if (appTab === "payment" && !authLoading && authProfile && !isApprovedTeacher) { rememberPaymentReturn(null); setAppTabPersist("map"); }
+  }, [appTab, authLoading, authProfile, isApprovedTeacher]); // eslint-disable-line react-hooks/exhaustive-deps
   function backFromMyProfile() {
     const r = profileReturn.current;
     profileReturn.current = null;
