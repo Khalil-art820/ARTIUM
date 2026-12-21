@@ -120,6 +120,8 @@ const SERVER_ERR_MSG = {
   payment_disputed: "This payment is being reviewed by the bank, so the lesson can't be cancelled until the review is over.",
   withdraw_not_pending: "Your teacher already answered your new time. Refresh to see the lesson.",
   withdraw_no_original: "The original time can't be restored. You can cancel the lesson or suggest another time.",
+  self_booking: "You can't book a lesson with yourself.",
+  lesson_needs_accepted_request: "This student hasn't been accepted yet. Accept their lesson request first.",
   withdraw_original_passed: "The original time has passed or is too close, so it can't be restored. You can cancel the lesson or suggest another time.",
 };
 // A profile write the database refused for the country rule raises a message
@@ -131,7 +133,7 @@ const dbErrMsg = (m) => {
 // A lesson_sessions write the database refused raises a message containing
 // one of these codes; turn it into the plain sentence (or keep the fallback).
 const sessionErrMsg = (m, fallback) => {
-  const hit = String(m || "").match(/session_in_past|invalid_session_time|session_already_started|teacher_cannot_confirm|teacher_not_taking_payments|reschedule_too_close/);
+  const hit = String(m || "").match(/session_in_past|invalid_session_time|lesson_needs_accepted_request|session_already_started|teacher_cannot_confirm|teacher_not_taking_payments|reschedule_too_close/);
   return hit ? SERVER_ERR_MSG[hit[0]] : fallback;
 };
 // "Withdraw my new time" (withdraw_counter_proposal): known refusals get their sentence,
@@ -7632,7 +7634,7 @@ function ConcertConversation({ inquiryId, role, myId, myName, otherName, student
     e.target.value = "";
     if (!file) return;
     setUploading(true);
-    const { url, name, error } = await uploadConcertFile(file);
+    const { url, name, error } = await uploadConcertFile(file, inquiryId);
     setUploading(false);
     if (error || !url) { setActionErr(error || "Upload failed."); return; }
     const { error: sendErr } = await sendConcertMessage(inquiryId, { body: "", attachmentUrl: url, attachmentName: name || file.name });

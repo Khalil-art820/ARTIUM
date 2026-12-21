@@ -128,9 +128,10 @@ export async function sendMessage(inquiryId, { body, attachmentUrl, attachmentNa
  * bucket, same reasoning — an attachment in a negotiation has to render for
  * both sides without a signed URL expiring mid-conversation.
  */
-export async function uploadConcertFile(file) {
+export async function uploadConcertFile(file, inquiryId) {
   const ext = (file.name.split(".").pop() || "bin").toLowerCase();
-  const path = `attachments/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+  // Under the inquiry id: the storage policy lets only the hirer and the pianist of that inquiry in.
+  const path = `${inquiryId}/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
   const { error } = await supabase.storage
     .from("concert-files")
     .upload(path, file, { upsert: false, contentType: file.type || undefined });

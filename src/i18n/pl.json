@@ -2131,5 +2131,7 @@
  "Your teacher already answered your new time. Refresh to see the lesson.": "Twój nauczyciel już odpowiedział na Twój nowy termin. Odśwież, aby zobaczyć lekcję.",
  "The original time can't be restored. You can cancel the lesson or suggest another time.": "Nie można przywrócić pierwotnego terminu. Możesz anulować lekcję lub zaproponować inny termin.",
  "The original time has passed or is too close, so it can't be restored. You can cancel the lesson or suggest another time.": "Pierwotny termin już minął lub jest zbyt blisko, więc nie można go przywrócić. Możesz anulować lekcję lub zaproponować inny termin.",
- "Couldn't withdraw your new time. Please try again.": "Nie udało się wycofać Twojego nowego terminu. Spróbuj ponownie."
+ "Couldn't withdraw your new time. Please try again.": "Nie udało się wycofać Twojego nowego terminu. Spróbuj ponownie.",
+ "You can't book a lesson with yourself.": "Nie możesz zarezerwować lekcji ze sobą.",
+ "This student hasn't been accepted yet. Accept their lesson request first.": "Ten uczeń nie został jeszcze zaakceptowany. Najpierw zaakceptuj jego prośbę o lekcję."
 }

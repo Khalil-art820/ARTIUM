@@ -2131,5 +2131,7 @@
  "Your teacher already answered your new time. Refresh to see the lesson.": "Seu professor já respondeu ao seu novo horário. Atualize para ver a aula.",
  "The original time can't be restored. You can cancel the lesson or suggest another time.": "Não é possível restaurar o horário original. Você pode cancelar a aula ou sugerir outro horário.",
  "The original time has passed or is too close, so it can't be restored. You can cancel the lesson or suggest another time.": "O horário original já passou ou está muito próximo, então não pode ser restaurado. Você pode cancelar a aula ou sugerir outro horário.",
- "Couldn't withdraw your new time. Please try again.": "Não foi possível retirar seu novo horário. Tente novamente."
+ "Couldn't withdraw your new time. Please try again.": "Não foi possível retirar seu novo horário. Tente novamente.",
+ "You can't book a lesson with yourself.": "Você não pode reservar uma aula com você mesmo.",
+ "This student hasn't been accepted yet. Accept their lesson request first.": "Este aluno ainda não foi aceito. Aceite primeiro o pedido de aula dele."
 }

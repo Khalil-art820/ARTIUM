@@ -2131,5 +2131,7 @@
  "Your teacher already answered your new time. Refresh to see the lesson.": "Your teacher already answered your new time. Refresh to see the lesson.",
  "The original time can't be restored. You can cancel the lesson or suggest another time.": "The original time can't be restored. You can cancel the lesson or suggest another time.",
  "The original time has passed or is too close, so it can't be restored. You can cancel the lesson or suggest another time.": "The original time has passed or is too close, so it can't be restored. You can cancel the lesson or suggest another time.",
- "Couldn't withdraw your new time. Please try again.": "Couldn't withdraw your new time. Please try again."
+ "Couldn't withdraw your new time. Please try again.": "Couldn't withdraw your new time. Please try again.",
+ "You can't book a lesson with yourself.": "You can't book a lesson with yourself.",
+ "This student hasn't been accepted yet. Accept their lesson request first.": "This student hasn't been accepted yet. Accept their lesson request first."
 }

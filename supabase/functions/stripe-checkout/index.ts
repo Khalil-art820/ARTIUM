@@ -216,6 +216,11 @@ Deno.serve(async (req) => {
         return new Response(JSON.stringify({ error: "invalid_session" }), { status: 400, headers: { ...CORS, "Content-Type": "application/json" } });
       }
 
+      // A teacher can't book (and pay) their own lesson: card testing, chargebacks on Artium.
+      if (teacherId === user.id) {
+        return new Response(JSON.stringify({ error: "self_booking", code: "self_booking" }), { status: 400, headers: { ...CORS, "Content-Type": "application/json" } });
+      }
+
       // Abuse guard: repeated late cancellations (12–24h or <12h before a
       // paid session — see cancel-session) log a 'late_cancel' row in
       // cancellation_events and a lost no-show claim logs 'contest_upheld'
