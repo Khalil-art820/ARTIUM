@@ -2136,5 +2136,7 @@
  "This student hasn't been accepted yet. Accept their lesson request first.": "Deze leerling is nog niet geaccepteerd. Accepteer eerst zijn of haar lesaanvraag.",
  "This file type isn't supported.": "Dit bestandstype wordt niet ondersteund.",
  "That file is too large.": "Dat bestand is te groot.",
- "That file is over 20 MB.": "Dat bestand is groter dan 20 MB."
+ "That file is over 20 MB.": "Dat bestand is groter dan 20 MB.",
+ "Connections are between approved members.": "Verbindingen zijn alleen tussen goedgekeurde leden.",
+ "You can't connect with this member.": "Je kunt geen verbinding maken met dit lid."
 }

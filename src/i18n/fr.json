@@ -2136,5 +2136,7 @@
  "This student hasn't been accepted yet. Accept their lesson request first.": "Cet élève n'a pas encore été accepté. Acceptez d'abord sa demande de cours.",
  "This file type isn't supported.": "Ce type de fichier n'est pas pris en charge.",
  "That file is too large.": "Ce fichier est trop volumineux.",
- "That file is over 20 MB.": "Ce fichier dépasse 20 Mo."
+ "That file is over 20 MB.": "Ce fichier dépasse 20 Mo.",
+ "Connections are between approved members.": "Les connexions se font entre membres approuvés.",
+ "You can't connect with this member.": "Vous ne pouvez pas vous connecter avec ce membre."
 }
