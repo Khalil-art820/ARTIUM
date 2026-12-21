@@ -2124,5 +2124,12 @@
  "Paid to your bank": "Paid to your bank",
  "On its way to your bank (arrives {0})": "On its way to your bank (arrives {0})",
  "Of which on hold: {0} (1 lesson). Open the lesson to see why.": "Of which on hold: {0} (1 lesson). Open the lesson to see why.",
- "Of which on hold: {0} ({1} lessons). Open the lesson to see why.": "Of which on hold: {0} ({1} lessons). Open the lesson to see why."
+ "Of which on hold: {0} ({1} lessons). Open the lesson to see why.": "Of which on hold: {0} ({1} lessons). Open the lesson to see why.",
+ "Withdraw my new time": "Withdraw my new time",
+ "Withdrawing…": "Withdrawing…",
+ "Counted from your original time, {0}, not the new time you suggested.": "Counted from your original time, {0}, not the new time you suggested.",
+ "Your teacher already answered your new time. Refresh to see the lesson.": "Your teacher already answered your new time. Refresh to see the lesson.",
+ "The original time can't be restored. You can cancel the lesson or suggest another time.": "The original time can't be restored. You can cancel the lesson or suggest another time.",
+ "The original time has passed or is too close, so it can't be restored. You can cancel the lesson or suggest another time.": "The original time has passed or is too close, so it can't be restored. You can cancel the lesson or suggest another time.",
+ "Couldn't withdraw your new time. Please try again.": "Couldn't withdraw your new time. Please try again."
 }

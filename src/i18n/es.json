@@ -2124,5 +2124,12 @@
  "Paid to your bank": "Pagado a tu banco",
  "On its way to your bank (arrives {0})": "De camino a tu banco (llega el {0})",
  "Of which on hold: {0} (1 lesson). Open the lesson to see why.": "De los cuales retenido: {0} (1 clase). Abre la clase para ver el motivo.",
- "Of which on hold: {0} ({1} lessons). Open the lesson to see why.": "De los cuales retenido: {0} ({1} clases). Abre la clase para ver el motivo."
+ "Of which on hold: {0} ({1} lessons). Open the lesson to see why.": "De los cuales retenido: {0} ({1} clases). Abre la clase para ver el motivo.",
+ "Withdraw my new time": "Retirar mi nueva hora",
+ "Withdrawing…": "Retirando…",
+ "Counted from your original time, {0}, not the new time you suggested.": "Calculado desde tu hora original, {0}, no desde la nueva hora que propusiste.",
+ "Your teacher already answered your new time. Refresh to see the lesson.": "Tu profesor ya respondió a tu nueva hora. Actualiza para ver la clase.",
+ "The original time can't be restored. You can cancel the lesson or suggest another time.": "No se puede restablecer la hora original. Puedes cancelar la clase o proponer otra hora.",
+ "The original time has passed or is too close, so it can't be restored. You can cancel the lesson or suggest another time.": "La hora original ya pasó o está demasiado cerca, así que no se puede restablecer. Puedes cancelar la clase o proponer otra hora.",
+ "Couldn't withdraw your new time. Please try again.": "No se pudo retirar tu nueva hora. Inténtalo de nuevo."
 }

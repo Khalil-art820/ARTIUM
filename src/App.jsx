@@ -118,6 +118,9 @@ const SERVER_ERR_MSG = {
   session_confirmed: "You confirmed that this session took place, so it can't be reported as a no-show.",
   already_reported: "You've already reported this lesson.",
   payment_disputed: "This payment is being reviewed by the bank, so the lesson can't be cancelled until the review is over.",
+  withdraw_not_pending: "Your teacher already answered your new time. Refresh to see the lesson.",
+  withdraw_no_original: "The original time can't be restored. You can cancel the lesson or suggest another time.",
+  withdraw_original_passed: "The original time has passed or is too close, so it can't be restored. You can cancel the lesson or suggest another time.",
 };
 // A profile write the database refused for the country rule raises a message
 // containing the code; turn it into the plain sentence.
@@ -130,6 +133,12 @@ const dbErrMsg = (m) => {
 const sessionErrMsg = (m, fallback) => {
   const hit = String(m || "").match(/session_in_past|invalid_session_time|session_already_started|teacher_cannot_confirm|teacher_not_taking_payments|reschedule_too_close/);
   return hit ? SERVER_ERR_MSG[hit[0]] : fallback;
+};
+// "Withdraw my new time" (withdraw_counter_proposal): known refusals get their sentence,
+// anything else (including the function not being in the database yet) a generic one.
+const withdrawErrMsg = (m) => {
+  const hit = String(m || "").match(/withdraw_not_pending|withdraw_no_original|withdraw_original_passed|teacher_not_taking_payments/);
+  return hit ? SERVER_ERR_MSG[hit[0]] : "Couldn't withdraw your new time. Please try again.";
 };
 const isCountryErr = (m) => /country_not_available|country_required|teaching_country_not_eligible/.test(String(m || ""));
 const serverErrMsg = (code, fallback) => SERVER_ERR_MSG[String(code || "")] || fallback;
@@ -11463,6 +11472,9 @@ function dbRowToSession(row) {
     // Set when the learner counter-proposes: the time it replaced, so the
     // teacher sees what changed rather than a silently different card.
     changedFrom: row.details?.changed_from || null,
+    // The status and proposer the lesson had before the learner's suggestion (for "Withdraw my new time").
+    changedFromStatus: row.details?.changed_from_status || null,
+    changedFromBy: row.details?.changed_from_proposed_by || null,
     // Set by cancel-session (2026-12-12): "teacher" | "learner", and when.
     cancelledBy: row.details?.cancelled_by || null,
     cancelledAt: row.details?.cancelled_at || null,
@@ -18863,12 +18875,21 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
     const changedFrom = before
       ? (before.status === "student_proposed" && before.changedFrom ? before.changedFrom : { date: before.date, time: before.time })
       : null;
-    const next = sessions.map((s) => s.id === id ? { ...s, date: d, time: t, status: "student_proposed", proposedBy: "student", changedFrom } : s);
+    // What the lesson was before the first suggestion, kept through re-counters like changedFrom
+    // (the database recomputes these from its own row; this is the app's copy).
+    const reCounter = before?.status === "student_proposed" && before.changedFrom;
+    const changedFromStatus = reCounter ? before.changedFromStatus : before?.status || null;
+    const changedFromBy = reCounter ? before.changedFromBy : before ? (before.proposedBy === "student" ? "learner" : "teacher") : null;
+    const next = sessions.map((s) => s.id === id ? { ...s, date: d, time: t, status: "student_proposed", proposedBy: "student", changedFrom, changedFromStatus, changedFromBy } : s);
     persistSessions(next);
     setShowCounter((prev) => ({ ...prev, [id]: false }));
     supabase.from("lesson_sessions").update({
       session_date: d, session_time: t, status: "student_proposed", proposed_by: "learner",
-      details: { changed_from: changedFrom, changed_at: new Date().toISOString() },
+      details: {
+        changed_from: changedFrom, changed_at: new Date().toISOString(),
+        ...(changedFromStatus ? { changed_from_status: changedFromStatus } : {}),
+        ...(changedFromBy ? { changed_from_proposed_by: changedFromBy } : {}),
+      },
     }).eq("id", id).then(({ error }) => {
       if (error) { console.error("submitCounter", error.message); window.alert(sessionErrMsg(error.message, "Something went wrong. Please try again.")); return; }
       if (!authUser?.id || !teacher?.id || !changedFrom) return;
@@ -18880,8 +18901,48 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
     });
   }
 
+  // The time a cancellation is priced on: a pending suggestion of the learner's own is
+  // counted from the time they had agreed (details.changed_from), exactly like cancel-session.
+  function pricedWhen(s) {
+    const from = s.status === "student_proposed" ? s.changedFrom : null;
+    return { date: from?.date || s.date, time: from?.time || s.time, fromOriginal: !!(from?.date || from?.time) };
+  }
   function timeUntil(s) {
-    return sessionInstant(s.date, s.time).getTime() - Date.now();
+    const w = pricedWhen(s);
+    return sessionInstant(w.date, w.time).getTime() - Date.now();
+  }
+  // "Withdraw my new time": the database puts the lesson back at its original time and status.
+  const [withdrawBusy, setWithdrawBusy] = useState(false);
+  async function withdrawCounter(id) {
+    const before = sessions.find((x) => x.id === id);
+    if (!before || withdrawBusy) return;
+    setWithdrawBusy(true);
+    try {
+      const { data, error } = await supabase.rpc("withdraw_counter_proposal", { p_session_id: id });
+      if (error || !data) {
+        if (error) console.error("withdrawCounter", error.message);
+        window.alert(withdrawErrMsg(error?.message));
+        fetchLessonSessions(teacher.id, authUser.id).then(setSessions);
+        return;
+      }
+      persistSessions(sessions.map((x) => x.id === id ? {
+        ...x, date: data.session_date, time: data.session_time, status: data.status,
+        proposedBy: data.proposed_by === "learner" ? "student" : "teacher",
+        paymentDueAt: data.payment_due_at || null,
+        changedFrom: null, changedFromStatus: null, changedFromBy: null,
+      } : x));
+      setShowCounter((prev) => ({ ...prev, [id]: false }));
+      if (!authUser?.id || !teacher?.id) return;
+      supabase.from("direct_messages").insert({
+        sender_id: authUser.id, recipient_id: teacher.id,
+        body: `I withdrew the new time I suggested; our lesson stays on ${sessionShortLabel(data.session_date, data.session_time)}.`,
+      }).then(({ error: e2 }) => { if (e2) console.error("withdrawCounter notice", e2.message); });
+    } catch (e) {
+      console.error("withdrawCounter", e?.message);
+      window.alert(withdrawErrMsg(""));
+    } finally {
+      setWithdrawBusy(false);
+    }
   }
   // Only an unpaid session still has a hard cancel lock (no money on the
   // line, so nothing to prorate) — it uses the same platform-fixed window a
@@ -18998,7 +19059,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
   // else — unpaid, or not yet confirmed — keeps the plain "Cancel this
   // session?" modal (see confirmCancelId below).
   function handleCancelClick(s) {
-    if (s.paid && s.status === "confirmed") {
+    if (s.paid && (s.status === "confirmed" || s.status === "student_proposed")) {
       setCancelPreviewId(s.id);
       return;
     }
@@ -19113,6 +19174,20 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                     {dt.toLocaleDateString(dateLocale(), { weekday: "long", day: "numeric", month: "long" })} at {sessionTimeText(sel.date, sel.time)}
                   </p>
                   {sel.proposedBy === "student" && !isConfirmed && sel.status !== "cancelled" && <p style={{ fontSize: 11, color: C.brassLabel, margin: "0 0 10px" }}>Your counter-proposal — awaiting teacher</p>}
+                  {isOwnCounter && !isCounter && (
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
+                      {sel.changedFrom?.date && sel.changedFrom?.time && !sessionTimePassed(sel.changedFrom.date, sel.changedFrom.time) && (
+                        <button className="lr-b lr-b-sec" onClick={() => withdrawCounter(sel.id)} disabled={withdrawBusy || cancelBusy}
+                          style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 13px", borderRadius: 8, background: "none", border: `1px solid ${C.inkLine}`, color: C.ivoryDim, fontSize: 12, cursor: withdrawBusy || cancelBusy ? "not-allowed" : "pointer", opacity: withdrawBusy ? 0.6 : 1 }}>
+                          {withdrawBusy ? "Withdrawing…" : "Withdraw my new time"}
+                        </button>
+                      )}
+                      <button className="lr-b lr-b-del" onClick={() => handleCancelClick(sel)} disabled={cancelBusy || withdrawBusy}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 13px", borderRadius: 8, background: "none", border: `1px solid ${RED_C}`, color: RED_C, fontSize: 12, fontWeight: 600, cursor: cancelBusy ? "not-allowed" : "pointer", opacity: cancelBusy ? 0.6 : 1 }}>
+                        {cancelBusy ? "Cancelling…" : "Cancel session"}
+                      </button>
+                    </div>
+                  )}
                   {awaitingPayment(sel, teacherPriced) && (
                     <p style={{ fontSize: 12, fontWeight: 600, color: AMBER_D, margin: "0 0 10px" }}>
                       {payNotOpen(payWin, sel) ? `Payment opens on ${payOpenDate(payOpensMs(payWin, sel))}` : sel.paymentDueAt ? `Waiting for your payment — pay by ${dueWhen(sel)}` : "Waiting for your payment"}
@@ -19332,6 +19407,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
         if (!s) return null;
         const gross = parseFloat(String(teacher.teaching?.price ?? "").replace(/[^0-9.]/g, "")) || 0;
         const msUntil = timeUntil(s);
+        const priced = pricedWhen(s);
         const { tier, pct } = cancelTierFromMs(msUntil, lockedFee != null ? lockedFee : teacherRules.late_fee_pct);
         const refund = gross * pct / 100;
         return (
@@ -19346,6 +19422,11 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
               <p style={{ fontSize: 13, color: C.ivoryDim, margin: "0 0 6px", lineHeight: 1.5 }}>
                 Your lesson starts in {formatTimeUntilLabel(msUntil)}
               </p>
+              {priced.fromOriginal && (
+                <p style={{ fontSize: 12.5, color: C.ivoryDim, margin: "0 0 6px", lineHeight: 1.5 }}>
+                  {`Counted from your original time, ${sessionShortLabel(priced.date, priced.time)}, not the new time you suggested.`}
+                </p>
+              )}
               <p style={{ fontSize: 13, color: C.inkText, fontWeight: 600, margin: "0 0 6px", lineHeight: 1.5 }}>
                 Refund: €{refund.toFixed(2)} of €{gross.toFixed(2)}
               </p>
