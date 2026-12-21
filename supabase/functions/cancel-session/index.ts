@@ -279,6 +279,19 @@ Deno.serve(async (req) => {
       cancelled_by: isTeacher ? "teacher" : "learner",
       cancelled_at: at,
     });
+    // A learner's pending suggestion (student_proposed): the time they had booked is
+    // details.changed_from. Messages name that time, and a paid lesson gets it written
+    // back when cancelled so the payout date is worked from it, not the suggestion.
+    const wasFrom = lessonSession.status === "student_proposed"
+      ? (lessonSession.details as { changed_from?: { date?: unknown; time?: unknown } } | null)?.changed_from
+      : null;
+    const original = typeof wasFrom?.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(wasFrom.date)
+      && typeof wasFrom?.time === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(wasFrom.time)
+      ? { date: wasFrom.date, time: wasFrom.time } : null;
+    // "Sat 9 Jan, 18:00": the suggested time, in the short form.
+    const suggestedNote = original && isLearner
+      ? ` They had suggested moving it to ${formatLessonDate(lessonSession.session_date, lessonSession.session_time).replace(/ \d{4}/, "").replace(" (Paris time)", "")}.`
+      : "";
     if (!LIVE.includes(lessonSession.status)) {
       return json({ error: "already_closed", code: "already_closed" }, 409);
     }
@@ -303,7 +316,7 @@ Deno.serve(async (req) => {
         recipient_id: isTeacher ? lessonSession.learner_id : lessonSession.teacher_id,
         body: isTeacher
           ? `This lesson on ${formatLessonDate(lessonSession.session_date, lessonSession.session_time)} was cancelled by your teacher.`
-          : `This lesson on ${formatLessonDate(lessonSession.session_date, lessonSession.session_time)} was cancelled by your student.`,
+          : `This lesson on ${formatLessonDate(original?.date ?? lessonSession.session_date, original?.time ?? lessonSession.session_time)} was cancelled by your student.${suggestedNote}`,
       });
       await expireOpenCheckouts(adminClient, sessionId);
       return json({ refundedCents: 0, status: "cancelled_unpaid" });
@@ -491,7 +504,12 @@ Deno.serve(async (req) => {
     // paid for"; status carries the fact that it's since been cancelled.
     await adminClient
       .from("lesson_sessions")
-      .update({ status: "cancelled", details: cancelDetails(nowIso), updated_at: nowIso })
+      .update({
+        status: "cancelled", details: cancelDetails(nowIso), updated_at: nowIso,
+        // A pending suggestion that is cancelled: the lesson goes back to the time it had, so
+        // release-transfers (which reads the row's own time) counts the payout from that.
+        ...(original && isLearner ? { session_date: original.date, session_time: original.time } : {}),
+      })
       .eq("id", sessionId)
       // Only the live row as read above: never overwrite another outcome.
       .eq("status", lessonSession.status);
@@ -527,16 +545,16 @@ Deno.serve(async (req) => {
 
     const otherPartyId = isTeacher ? lessonSession.learner_id : lessonSession.teacher_id;
     const refundEuros = (refundCents / 100).toFixed(2);
-    const dateLabel = formatLessonDate(lessonSession.session_date, lessonSession.session_time);
+    const dateLabel = formatLessonDate(isLearner && original ? original.date : lessonSession.session_date, isLearner && original ? original.time : lessonSession.session_time);
     let body: string;
     if (isTeacher) {
       body = `This session on ${dateLabel} was cancelled by your teacher. €${refundEuros} has been refunded to you.`;
     } else if (tier === "full" || tier === "moved") {
-      body = `This session on ${dateLabel} was cancelled. €${refundEuros} has been refunded.`;
+      body = `This session on ${dateLabel} was cancelled. €${refundEuros} has been refunded.${suggestedNote}`;
     } else if (tier === "late") {
-      body = `This session on ${dateLabel} was cancelled inside the 24h window, so a ${lateFeePct}% late fee was kept. €${refundEuros} has been refunded.`;
+      body = `This session on ${dateLabel} was cancelled inside the 24h window, so a ${lateFeePct}% late fee was kept. €${refundEuros} has been refunded.${suggestedNote}`;
     } else {
-      body = `This session on ${dateLabel} was cancelled late; per policy no refund was due.`;
+      body = `This session on ${dateLabel} was cancelled late; per policy no refund was due.${suggestedNote}`;
     }
     await adminClient.from("direct_messages").insert({
       sender_id: user.id,
