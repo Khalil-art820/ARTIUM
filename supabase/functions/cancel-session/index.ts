@@ -285,7 +285,10 @@ Deno.serve(async (req) => {
     const wasFrom = lessonSession.status === "student_proposed"
       ? (lessonSession.details as { changed_from?: { date?: unknown; time?: unknown } } | null)?.changed_from
       : null;
-    const original = typeof wasFrom?.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(wasFrom.date)
+    // A date that only looks right (2027-02-30) is "no original": the round trip must give it back.
+    const realDate = (d: unknown) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d)
+      && Number.isFinite(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) === d;
+    const original = realDate(wasFrom?.date) && typeof wasFrom?.date === "string"
       && typeof wasFrom?.time === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(wasFrom.time)
       ? { date: wasFrom.date, time: wasFrom.time } : null;
     // "Sat 9 Jan, 18:00": the suggested time, in the short form.
@@ -406,9 +409,9 @@ Deno.serve(async (req) => {
       // counter-proposal (student_proposed) is priced on the time they had
       // agreed (details.changed_from), so proposing a far-off time can't turn
       // a late cancellation into a free one.
-      const from = lessonSession.status === "student_proposed" ? (lessonSession.details as { changed_from?: { date?: string; time?: string } } | null)?.changed_from : null;
-      const ladderDate = from?.date || lessonSession.session_date;
-      const ladderTime = from?.time || lessonSession.session_time;
+      // An unreadable changed_from counts as missing (see "original" above).
+      const ladderDate = original?.date || lessonSession.session_date;
+      const ladderTime = original?.time || lessonSession.session_time;
       const sessionInstantUtc = parisWallClockToUtc(ladderDate, ladderTime);
       const hoursUntil = (sessionInstantUtc.getTime() - Date.now()) / (60 * 60 * 1000);
       // A malformed time gives NaN, which would fall through every comparison
@@ -502,17 +505,23 @@ Deno.serve(async (req) => {
 
     // paid stays true — it's the historical record of "this session was
     // paid for"; status carries the fact that it's since been cancelled.
-    await adminClient
+    const closeRow = (restoreTime: boolean) => adminClient
       .from("lesson_sessions")
       .update({
         status: "cancelled", details: cancelDetails(nowIso), updated_at: nowIso,
         // A pending suggestion that is cancelled: the lesson goes back to the time it had, so
         // release-transfers (which reads the row's own time) counts the payout from that.
-        ...(original && isLearner ? { session_date: original.date, session_time: original.time } : {}),
+        ...(restoreTime && original && isLearner ? { session_date: original.date, session_time: original.time } : {}),
       })
       .eq("id", sessionId)
       // Only the live row as read above: never overwrite another outcome.
       .eq("status", lessonSession.status);
+    const { error: closeError } = await closeRow(true);
+    if (closeError) {
+      console.error("cancel-session: closing the session failed for", sessionId, closeError.message);
+      const { error: retryError } = await closeRow(false);
+      if (retryError) console.error("cancel-session: retry without the original time failed for", sessionId, retryError.message);
+    }
 
     // Abuse guard (cancellation_events): every learner-caused late tier —
     // whether a partial or a zero refund — logs one row. stripe-checkout
