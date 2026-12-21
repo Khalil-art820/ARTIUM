@@ -20,7 +20,7 @@
 //    started over 48 h 10 min ago with no learner report (status resolved, outcome null).
 //
 // Response: { expired, settled, failed, autoClosed } (counts only).
-import Stripe from "https://esm.sh/stripe@14?target=deno";
+import Stripe from "npm:stripe@14.25.0";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { audit, settleReview } from "../_shared/noShowSettlement.ts";
 

@@ -1,4 +1,4 @@
-import Stripe from "https://esm.sh/stripe@14?target=deno";
+import Stripe from "npm:stripe@14.25.0";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { payoutStatusesFor } from "../_shared/payoutStatus.ts";
 

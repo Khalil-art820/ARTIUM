@@ -18,7 +18,7 @@
 // proportional share back from the teacher by itself. Nothing here reverses on
 // top of it: callers compare the Stripe figure with the entitlement and move only
 // the difference.
-import type Stripe from "https://esm.sh/stripe@14?target=deno";
+import type Stripe from "npm:stripe@14.25.0";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 export type LockedRow = {

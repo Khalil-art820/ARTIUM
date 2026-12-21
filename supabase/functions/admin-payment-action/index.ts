@@ -112,7 +112,7 @@
 // called, then 'payment.admin_refund' (best effort); release and close write
 // 'payment.admin_<action>' first, and if the conditional update then matches
 // nothing, 'payment.admin_action_noop' follows.
-import Stripe from "https://esm.sh/stripe@14?target=deno";
+import Stripe from "npm:stripe@14.25.0";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { settleReview } from "../_shared/noShowSettlement.ts";
 import { lockedNetCents, lockedTransferIdFor, markOldFlowPayoutsOwed, syncLockedReversed, takeBackShare, type LockedRow } from "../_shared/lockedFlow.ts";

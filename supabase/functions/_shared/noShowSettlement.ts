@@ -25,7 +25,7 @@
 // refund total itself once it lands, and the charge.refunded webhook backs
 // this up. Old-flow payments (no teacher_account_id) keep reverse_transfer +
 // refund_application_fee.
-import type Stripe from "https://esm.sh/stripe@14?target=deno";
+import type Stripe from "npm:stripe@14.25.0";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 import { markLockedFullyRefunded } from "./lockedFlow.ts";

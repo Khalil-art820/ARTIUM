@@ -5,7 +5,7 @@
 // is refunded or changed), 'This session's payment has already been refunded.' (409),
 // 'No payment intent on record for this session.' (400), teacher_cancel_started (409),
 // server_error (500).
-import Stripe from "https://esm.sh/stripe@14?target=deno";
+import Stripe from "npm:stripe@14.25.0";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { formatLessonDate } from "../_shared/lessonDate.ts";
 import { markLockedFullyRefunded } from "../_shared/lockedFlow.ts";

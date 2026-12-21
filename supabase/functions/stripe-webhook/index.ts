@@ -4,7 +4,7 @@
 // (or with `verify_jwt = false` for this function in supabase/config.toml,
 // depending on which the project uses). Signature verification below is
 // what actually authenticates the caller.
-import Stripe from "https://esm.sh/stripe@14?target=deno";
+import Stripe from "npm:stripe@14.25.0";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { payoutStatusesFor } from "../_shared/payoutStatus.ts";
 import { entitledCents, giveBackShare, isBusinessStripeError, lockedNetCents, lockedTransferIdFor, markLockedFullyRefunded, syncLockedReversed, takeBackShare, TOLERANCE_CENTS, type LockedRow } from "../_shared/lockedFlow.ts";

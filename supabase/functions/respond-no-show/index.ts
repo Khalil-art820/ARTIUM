@@ -27,7 +27,7 @@
 // review_not_found (404: also a review of another kind), already_replied (409: not awaiting
 // the teacher any more, whoever moved it), window_closed (409: respond_by passed),
 // server_error (500).
-import Stripe from "https://esm.sh/stripe@14?target=deno";
+import Stripe from "npm:stripe@14.25.0";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { audit, settleReview } from "../_shared/noShowSettlement.ts";
 

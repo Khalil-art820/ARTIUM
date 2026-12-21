@@ -33,7 +33,7 @@
 // been refunded.' (409), 'No payment intent on record for this session.' (400),
 // payment_disputed (409, a bank dispute is open on the payment), not_eligible_no_show (409),
 // already_reported (409), server_error (500).
-import Stripe from "https://esm.sh/stripe@14?target=deno";
+import Stripe from "npm:stripe@14.25.0";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { formatLessonDate } from "../_shared/lessonDate.ts";
 

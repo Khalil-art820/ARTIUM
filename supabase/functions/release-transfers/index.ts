@@ -84,7 +84,7 @@
 //      crash after a successful transfer can never pay twice.
 //   5. After the transfer, Stripe's refund / dispute state is read once more;
 //      anything that arrived meanwhile is reversed straight away.
-import Stripe from "https://esm.sh/stripe@14?target=deno";
+import Stripe from "npm:stripe@14.25.0";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { readChargeFlow } from "../_shared/chargeFlow.ts";
 import { formatLessonDate } from "../_shared/lessonDate.ts";
