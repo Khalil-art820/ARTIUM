@@ -25,6 +25,7 @@ import {
   listOffers, createOffer, respondToOffer, signAgreement,
   getAttachmentUrl,
 } from "./lib/concerts";
+import { uploadContentType, uploadErrMsg } from "./lib/uploads";
 import L from "leaflet";
 import { MapContainer, TileLayer, Marker, Tooltip, Popup, useMap } from "react-leaflet";
 // ArtiumLanding and ArtiumHero (the two previous gates) are intentionally NOT
@@ -7633,6 +7634,7 @@ function ConcertConversation({ inquiryId, role, myId, myName, otherName, student
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
+    if (file.size > 20 * 1024 * 1024) { setActionErr("That file is over 20 MB."); return; }
     setUploading(true);
     const { url, name, error } = await uploadConcertFile(file, inquiryId);
     setUploading(false);
@@ -10282,9 +10284,9 @@ function StepConservatory({ draft, update, editing }) {
     setErr(""); setUploading(true);
     const ext = (file.name.split(".").pop() || "dat").toLowerCase();
     const path = `proofs/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
-    const { error } = await supabase.storage.from("student-proofs").upload(path, file, { upsert: false, contentType: file.type || undefined });
+    const { error } = await supabase.storage.from("student-proofs").upload(path, file, { upsert: false, contentType: uploadContentType(file) });
     setUploading(false);
-    if (error) { setErr("Upload failed: " + error.message); return; }
+    if (error) { setErr(uploadErrMsg(error.message)); return; }
     // A document is the applicant's part done, even though approval waits on
     // a human — so the step is finished and Next opens.
     update({ proofDocUrl: path, proofDocName: file.name, transferPending: false, priorSchool: null });
@@ -19605,9 +19607,9 @@ function ArtiumSoundCard({ myProfile, authUser }) {
     setUploading(true);
     const ext = (file.name.split(".").pop() || "mp3").toLowerCase();
     const path = `tracks/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
-    const { error } = await supabase.storage.from("student-audio").upload(path, file, { upsert: false, contentType: file.type || undefined });
+    const { error } = await supabase.storage.from("student-audio").upload(path, file, { upsert: false, contentType: uploadContentType(file) });
     setUploading(false);
-    if (error) { setErr("Upload failed: " + error.message); return; }
+    if (error) { setErr(uploadErrMsg(error.message)); return; }
     setAudio({ url: path, name: file.name, seconds: Number.isFinite(seconds) ? Math.round(seconds) : null });
   }
 

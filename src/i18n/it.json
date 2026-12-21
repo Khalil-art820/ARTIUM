@@ -2133,5 +2133,8 @@
  "The original time has passed or is too close, so it can't be restored. You can cancel the lesson or suggest another time.": "L'orario originale è passato o troppo vicino, quindi non può essere ripristinato. Puoi annullare la lezione o proporre un altro orario.",
  "Couldn't withdraw your new time. Please try again.": "Impossibile ritirare il tuo nuovo orario. Riprova.",
  "You can't book a lesson with yourself.": "Non puoi prenotare una lezione con te stesso.",
- "This student hasn't been accepted yet. Accept their lesson request first.": "Questo studente non è ancora stato accettato. Accetta prima la sua richiesta di lezione."
+ "This student hasn't been accepted yet. Accept their lesson request first.": "Questo studente non è ancora stato accettato. Accetta prima la sua richiesta di lezione.",
+ "This file type isn't supported.": "Questo tipo di file non è supportato.",
+ "That file is too large.": "Il file è troppo grande.",
+ "That file is over 20 MB.": "Il file supera i 20 MB."
 }

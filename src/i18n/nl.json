@@ -2133,5 +2133,8 @@
  "The original time has passed or is too close, so it can't be restored. You can cancel the lesson or suggest another time.": "De oorspronkelijke tijd is voorbij of te dichtbij, dus hij kan niet worden hersteld. Je kunt de les annuleren of een andere tijd voorstellen.",
  "Couldn't withdraw your new time. Please try again.": "Je nieuwe tijd kon niet worden ingetrokken. Probeer het opnieuw.",
  "You can't book a lesson with yourself.": "Je kunt geen les met jezelf boeken.",
- "This student hasn't been accepted yet. Accept their lesson request first.": "Deze leerling is nog niet geaccepteerd. Accepteer eerst zijn of haar lesaanvraag."
+ "This student hasn't been accepted yet. Accept their lesson request first.": "Deze leerling is nog niet geaccepteerd. Accepteer eerst zijn of haar lesaanvraag.",
+ "This file type isn't supported.": "Dit bestandstype wordt niet ondersteund.",
+ "That file is too large.": "Dat bestand is te groot.",
+ "That file is over 20 MB.": "Dat bestand is groter dan 20 MB."
 }

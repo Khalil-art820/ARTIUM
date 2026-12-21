@@ -1,4 +1,5 @@
 import { supabase } from "./supabase";
+import { uploadContentType, uploadErrMsg } from "./uploads";
 
 /**
  * The five and a half stages of a booking. 'agreed' sits between negotiating
@@ -134,8 +135,8 @@ export async function uploadConcertFile(file, inquiryId) {
   const path = `${inquiryId}/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
   const { error } = await supabase.storage
     .from("concert-files")
-    .upload(path, file, { upsert: false, contentType: file.type || undefined });
-  if (error) return { error: "Upload failed: " + error.message };
+    .upload(path, file, { upsert: false, contentType: uploadContentType(file) });
+  if (error) return { error: uploadErrMsg(error.message) };
   // The PATH, not a URL. The bucket is private — a public URL for it serves
   // nothing — so the message row records where the file lives and the reader
   // exchanges that for a short-lived signed URL at render time.

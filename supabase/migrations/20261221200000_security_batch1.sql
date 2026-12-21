@@ -5,7 +5,12 @@
 -- the app. The app change is compatible with the old database too, except that new concert
 -- files go under <inquiry_id>/ (the old policy allowed any path).
 --
--- Run BEFORE this file (read-only), see the commented "pre-check" block at the bottom.
+-- *** RUN THIS FIRST, BEFORE THIS FILE (read-only): rows where teacher = learner. ***
+--   select 'lesson_sessions' as src, id, teacher_id, session_date, status, paid from public.lesson_sessions where teacher_id = learner_id;
+--   select 'teach_requests'  as src, id, teacher_id, null::date, status, null::boolean from public.teach_requests where teacher_id = learner_id;
+-- It must return no rows. The NOT VALID check below still fires on any later UPDATE of such a
+-- row (stripe-webhook, release-transfers, cancel-session would then error on it): fix or delete
+-- those rows first. The other read-only queries are at the bottom of the file.
 
 -- =====================================================================
 -- 1. Concert files (H1): only the hirer and the pianist of the inquiry.
@@ -14,6 +19,8 @@
 -- Files uploaded before: attachments/<timestamp>-<rand>.<ext>. Their only reference is
 -- concert_messages.attachment_url (the one place the app stores a path), so the legacy
 -- branch lets a participant of the message's inquiry read exactly that object name.
+-- The object's uploader (storage.objects.owner) must be the message's sender, so nobody can
+-- claim another inquiry's file by pasting its path into their own message.
 -- The first folder is compared as text, so a path like 'attachments/...' never errors on a
 -- uuid cast.
 drop policy if exists "concert files read all" on storage.objects;
@@ -38,6 +45,7 @@ create policy "concert files read participants" on storage.objects
           from public.concert_messages m
           join public.concert_inquiries i on i.id = m.inquiry_id
           where m.attachment_url = storage.objects.name
+            and storage.objects.owner = m.sender_id
             and auth.uid() in (i.hirer_id, i.pianist_id)
         )
       )
@@ -57,20 +65,25 @@ create policy "concert files upload participants" on storage.objects
     )
   );
 
--- The chat paperclip has no accept list or size check in the app, so: 20 MB, and the kinds of
+-- The chat paperclip has no accept list; the app now checks 20 MB itself. Allowed: the kinds of
 -- file that make sense in a negotiation (riders, contracts, scores, scans, recordings).
 update storage.buckets set
   file_size_limit = 20971520,
   allowed_mime_types = array[
-    'application/pdf',
-    'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif',
-    'audio/mpeg', 'audio/mp4', 'audio/x-m4a', 'audio/wav', 'audio/x-wav',
+    -- images listed one by one: a wildcard would also let svg (script-capable) through
+    'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif', 'image/avif',
+    'image/tiff', 'image/bmp',
+    'audio/*', 'audio/midi',
+    'video/mp4', 'video/quicktime',
+    'application/pdf', 'application/zip', 'application/rtf', 'text/plain', 'text/csv',
     'application/msword',
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     'application/vnd.ms-excel',
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     'application/vnd.oasis.opendocument.text',
-    'text/plain'
+    'application/vnd.ms-powerpoint',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    'application/vnd.recordare.musicxml+xml', 'application/vnd.recordare.musicxml'
   ]
 where id = 'concert-files';
 
@@ -181,16 +194,14 @@ update storage.buckets set
   file_size_limit = 10485760,
   allowed_mime_types = array[
     'application/pdf',
-    'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif', 'image/avif'
+    'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif', 'image/avif', 'image/tiff', 'image/bmp'
   ]
 where id = 'student-proofs';
 
 -- student-audio: the app refuses > 12 MB (TRACK_MAX_BYTES) and accepts audio/*.
 update storage.buckets set
   file_size_limit = 12582912,
-  allowed_mime_types = array[
-    'audio/mpeg', 'audio/mp3', 'audio/mp4', 'audio/x-m4a', 'audio/m4a', 'audio/aac',
-    'audio/wav', 'audio/x-wav', 'audio/wave', 'audio/ogg', 'audio/webm', 'audio/flac', 'audio/x-flac'
+  allowed_mime_types = array['audio/*'
   ]
 where id = 'student-audio';
 
@@ -208,6 +219,19 @@ select
   -- true: concert-files has a 20 MB limit and a mime list
   exists (select 1 from storage.buckets where id = 'concert-files'
           and file_size_limit = 20971520 and allowed_mime_types is not null) as concert_files_bucket_limits,
+  -- true: no select / insert / all policy on storage.objects names 'concert-files' except the
+  -- two new ones ("concert files upload own" is therefore gone too)
+  not exists (select 1 from pg_policies where schemaname = 'storage' and tablename = 'objects'
+              and cmd in ('SELECT', 'INSERT', 'ALL')
+              and (coalesce(qual, '') like '%concert-files%' or coalesce(with_check, '') like '%concert-files%')
+              and policyname not in ('concert files read participants', 'concert files upload participants')
+  ) as concert_files_no_other_policy,
+  -- true: no insert / update / all policy on storage.objects lacks a bucket_id condition
+  -- (a bucket-agnostic write policy would make every bucket, 'photos' included, writable)
+  not exists (select 1 from pg_policies where schemaname = 'storage' and tablename = 'objects'
+              and cmd in ('INSERT', 'UPDATE', 'ALL')
+              and coalesce(qual, '') not like '%bucket_id%' and coalesce(with_check, '') not like '%bucket_id%'
+  ) as no_bucket_agnostic_write_policy,
   -- true: both "teacher <> learner" checks exist
   (select count(*) = 2 from pg_constraint
      where conname in ('lesson_sessions_teacher_not_learner', 'teach_requests_teacher_not_learner')
@@ -245,7 +269,7 @@ select
 -- =====================================================================
 -- READ-ONLY queries for the owner (run separately; not part of the migration).
 -- =====================================================================
--- (a) Before running: lessons / requests where teacher = learner (should be 0 rows each).
+-- (a) Before running (also at the top of this file): lessons / requests where teacher = learner (should be 0 rows each).
 --   select 'lesson_sessions' as src, id, teacher_id, session_date, status, paid from public.lesson_sessions where teacher_id = learner_id;
 --   select 'teach_requests'  as src, id, teacher_id, null::date, status, null::boolean from public.teach_requests where teacher_id = learner_id;
 --

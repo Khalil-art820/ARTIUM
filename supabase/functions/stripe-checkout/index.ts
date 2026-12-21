@@ -217,7 +217,7 @@ Deno.serve(async (req) => {
       }
 
       // A teacher can't book (and pay) their own lesson: card testing, chargebacks on Artium.
-      if (teacherId === user.id) {
+      if (String(teacherId).toLowerCase() === user.id.toLowerCase()) {
         return new Response(JSON.stringify({ error: "self_booking", code: "self_booking" }), { status: 400, headers: { ...CORS, "Content-Type": "application/json" } });
       }
 
