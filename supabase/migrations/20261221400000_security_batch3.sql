@@ -35,8 +35,32 @@
 -- restoring the original gives greatest(release_at, original start + 48 h 10 min), and
 -- release_at was never raised by the pending suggestion, so the payout is due at original
 -- start + 48 h 10 as before. Returns the restored lessons so the caller can message both
--- people. At most 50 per call.
+-- people. At most 50 per call: the scan itself only picks rows whose original is readable
+-- and already past, so nothing else is locked.
 -- =====================================================================
+-- Safe parse of an "original" (date text + time text) to its start instant; null when
+-- unreadable (including impossible dates like 2026-02-30). Used by the lapse scan and
+-- the owner's read-only query so a bad row can never raise.
+create or replace function public.safe_paris_start(p_date text, p_time text)
+returns timestamptz
+language plpgsql
+stable
+set search_path = public, pg_temp
+as $$
+begin
+  if coalesce(p_date, '') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+     or coalesce(p_time, '') !~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' then
+    return null;
+  end if;
+  return (p_date::date + p_time::time) at time zone 'Europe/Paris';
+exception when others then
+  return null;
+end;
+$$;
+
+revoke all on function public.safe_paris_start(text, text) from public, anon, authenticated;
+grant execute on function public.safe_paris_start(text, text) to service_role;
+
 create or replace function public.lapse_stale_counter_proposals()
 returns table (session_id uuid, teacher_id uuid, learner_id uuid, session_date date, session_time text)
 language plpgsql
@@ -61,8 +85,9 @@ begin
        and s.paid
        and jsonb_typeof(s.details->'changed_from') = 'object'
        and coalesce(s.details->>'changed_from_status', 'confirmed') = 'confirmed'
+       and public.safe_paris_start(s.details->'changed_from'->>'date', s.details->'changed_from'->>'time') <= now()
      order by s.session_date
-     limit 200
+     limit 50
      for update skip locked
   loop
     exit when v_done >= 50;
@@ -190,9 +215,10 @@ create trigger trg_guard_dm_new_people
 -- is spent or gone) or 'email_limit' (too many attempts on this address this hour).
 -- The attempt log keeps only the address and a time; pruned after a day.
 --
--- register_conservatory_code_send: per-connection and global hourly caps. The caller
--- passes a SHA-256 of the salted client IP (never the IP). Returns 'ok', 'ip_limit' or
--- 'global_limit'. A null hash (no IP header) skips only the per-connection cap.
+-- register_conservatory_code_send: per-address, per-connection and global hourly caps, and
+-- the insert of the code row itself, in one locked call. The caller
+-- passes a SHA-256 of the salted client IP (never the IP). Returns 'ok', 'email_limit',
+-- 'ip_limit' or 'global_limit'. A null hash (no IP header) skips only the per-connection cap.
 --
 -- Both tables: RLS on, no policy, no client privileges; only the service role (edge
 -- functions) reaches them, through the two functions or directly.
@@ -254,8 +280,12 @@ $$;
 revoke all on function public.register_conservatory_code_attempt(uuid, text, int, int) from public, anon, authenticated;
 grant execute on function public.register_conservatory_code_attempt(uuid, text, int, int) to service_role;
 
+drop function if exists public.register_conservatory_code_send(text, int, int);
+drop function if exists public.register_conservatory_code_send(text, int, text, int, int);
+
 create or replace function public.register_conservatory_code_send(
-  p_ip_hash text, p_max_per_ip int, p_max_global int)
+  p_email text, p_max_per_email int, p_ip_hash text, p_max_per_ip int, p_max_global int,
+  p_code_hash text, p_expires_at timestamptz, p_conservatory_id text)
 returns text
 language plpgsql
 security definer
@@ -265,6 +295,13 @@ declare
   v_n int;
 begin
   perform pg_advisory_xact_lock(hashtextextended('code_send', 0));
+
+  -- Per address, rolling hour: codes already issued.
+  select count(*) into v_n from public.conservatory_email_codes c
+   where c.email = p_email and c.created_at > now() - interval '1 hour';
+  if v_n >= p_max_per_email then
+    return 'email_limit';
+  end if;
 
   if p_ip_hash is not null then
     select count(*) into v_n from public.conservatory_code_sends s
@@ -280,13 +317,17 @@ begin
     return 'global_limit';
   end if;
 
+  -- The code row is written here, under the same lock, so the caps cannot be raced by
+  -- parallel requests.
+  insert into public.conservatory_email_codes (email, code_hash, expires_at, conservatory_id)
+  values (p_email, p_code_hash, p_expires_at, p_conservatory_id);
   insert into public.conservatory_code_sends (ip_hash) values (p_ip_hash);
   return 'ok';
 end;
 $$;
 
-revoke all on function public.register_conservatory_code_send(text, int, int) from public, anon, authenticated;
-grant execute on function public.register_conservatory_code_send(text, int, int) to service_role;
+revoke all on function public.register_conservatory_code_send(text, int, text, int, int, text, timestamptz, text) from public, anon, authenticated;
+grant execute on function public.register_conservatory_code_send(text, int, text, int, int, text, timestamptz, text) to service_role;
 
 -- Pruning: the existing function (called by send-conservatory-code on every send) also
 -- clears both logs after a day. Same behaviour for the codes; now service role only.
@@ -360,9 +401,27 @@ end;
 $$;
 
 -- =====================================================================
+-- 5. Future functions: new functions in public are no longer runnable by visitors by
+-- default (Supabase grants EXECUTE to anon on every new function). Each later migration
+-- that needs a visitor-callable function must grant it explicitly. Wrapped so a
+-- permission problem cannot fail the migration; the SQL-editor role (postgres) can alter
+-- its own defaults. Defaults of supabase_admin (functions created by the platform itself)
+-- are deliberately NOT touched: that role is not alterable from the SQL editor.
+-- =====================================================================
+do $$
+begin
+  alter default privileges for role postgres in schema public revoke execute on functions from anon;
+exception when others then
+  raise notice 'default privileges not changed: %', sqlerrm;
+end;
+$$;
+
+-- =====================================================================
 -- Verification: ONE row. Expected: every column true.
 -- =====================================================================
 select
+  -- true: the safe date helper exists and returns null for an impossible date
+  (public.safe_paris_start('2026-02-30', '10:00') is null and public.safe_paris_start('2026-02-20', '10:00') is not null) as safe_start_helper,
   -- true: the lapse function exists and only the service role can run it
   (to_regprocedure('public.lapse_stale_counter_proposals()') is not null
      and has_function_privilege('service_role', 'public.lapse_stale_counter_proposals()', 'execute')
@@ -383,12 +442,12 @@ select
      and pg_get_functiondef('public.register_conservatory_code_attempt(uuid, text, int, int)'::regprocedure) like '%c.attempts < p_max_per_code%') as attempts_atomic,
   -- true: the three code functions are service role only
   (has_function_privilege('service_role', 'public.register_conservatory_code_attempt(uuid, text, int, int)', 'execute')
-     and has_function_privilege('service_role', 'public.register_conservatory_code_send(text, int, int)', 'execute')
+     and has_function_privilege('service_role', 'public.register_conservatory_code_send(text, int, text, int, int, text, timestamptz, text)', 'execute')
      and has_function_privilege('service_role', 'public.prune_conservatory_email_codes()', 'execute')
      and not has_function_privilege('anon', 'public.register_conservatory_code_attempt(uuid, text, int, int)', 'execute')
-     and not has_function_privilege('anon', 'public.register_conservatory_code_send(text, int, int)', 'execute')
+     and not has_function_privilege('anon', 'public.register_conservatory_code_send(text, int, text, int, int, text, timestamptz, text)', 'execute')
      and not has_function_privilege('anon', 'public.prune_conservatory_email_codes()', 'execute')
-     and not has_function_privilege('authenticated', 'public.register_conservatory_code_send(text, int, int)', 'execute')) as code_functions_service_only,
+     and not has_function_privilege('authenticated', 'public.register_conservatory_code_send(text, int, text, int, int, text, timestamptz, text)', 'execute')) as code_functions_service_only,
   -- true: both new log tables have RLS on, no policy and no client privilege
   (select count(*) = 2 and bool_and(c.relrowsecurity)
      from pg_class c where c.oid in ('public.conservatory_code_attempts'::regclass, 'public.conservatory_code_sends'::regclass))
@@ -407,6 +466,13 @@ select
                         and (d.classid in ('pg_policy'::regclass, 'pg_attrdef'::regclass, 'pg_constraint'::regclass) or d.deptype = 'e'))
        and not exists (select 1 from pg_depend d where d.classid = 'pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e')
   ) as visitor_functions_closed,
+  -- true: functions created later by postgres in public are not granted to anon by default
+  not exists (select 1 from pg_default_acl d
+               where d.defaclrole = 'postgres'::regrole and d.defaclnamespace = 'public'::regnamespace
+                 and d.defaclobjtype = 'f'
+                 and exists (select 1 from aclexplode(d.defaclacl) a where a.grantee = (select oid from pg_roles where rolname = 'anon')))
+     and exists (select 1 from pg_default_acl d
+                  where d.defaclrole = 'postgres'::regrole and d.defaclnamespace = 'public'::regnamespace and d.defaclobjtype = 'f') as future_functions_closed,
   -- true: visitors still get the country list; signed-in users keep connection_count
   (has_function_privilege('anon', 'public.list_countries()', 'execute')
      and has_function_privilege('authenticated', 'public.connection_count(uuid)', 'execute')
@@ -425,24 +491,21 @@ select
 --     restored (they keep the existing 'proposal_stale' admin hold).
 --   select s.id, s.teacher_id, s.learner_id, s.session_date as suggested_date, s.session_time as suggested_time,
 --          s.details->'changed_from' as original, s.details->>'changed_from_status' as before_status,
---          (s.details->'changed_from'->>'date' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
---           and s.details->'changed_from'->>'time' ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$') as original_ok,
---          ((s.details->'changed_from'->>'date')::date + (s.details->'changed_from'->>'time')::time) at time zone 'Europe/Paris' as original_start,
+--          public.safe_paris_start(s.details->'changed_from'->>'date', s.details->'changed_from'->>'time') as original_start,
 --          p.transfer_status, p.last_transfer_error, p.release_at
 --     from public.lesson_sessions s
 --     left join public.payments p on p.lesson_session_id = s.id and p.kind = 'lesson'
 --    where s.status = 'student_proposed' and s.paid
---      and s.details->'changed_from'->>'date' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
---      and s.details->'changed_from'->>'time' ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'
---      and ((s.details->'changed_from'->>'date')::date + (s.details->'changed_from'->>'time')::time) at time zone 'Europe/Paris' <= now();
+--      and public.safe_paris_start(s.details->'changed_from'->>'date', s.details->'changed_from'->>'time') <= now();
+--     (needs this migration applied: safe_paris_start never raises on a bad date. Rows with
+--      before_status = 'teacher_proposed' are listed here but are NOT restored.)
 --     (a row whose payment is 'held' / 'proposal_stale' is restored to 'confirmed' but the
 --      payment stays held until you re-queue it from Admin > Payments.)
 --
 -- (b) The same, but any paid student_proposed row not covered by (a) (unreadable original):
 --   select id, session_date, session_time, details from public.lesson_sessions
 --    where status = 'student_proposed' and paid
---      and not (details->'changed_from'->>'date' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
---               and details->'changed_from'->>'time' ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$');
+--      and public.safe_paris_start(details->'changed_from'->>'date', details->'changed_from'->>'time') is null;
 --
 -- (c) What visitors can still run after this file (expect: list_countries, is_admin, plus
 --     anything a policy / default / constraint needs):

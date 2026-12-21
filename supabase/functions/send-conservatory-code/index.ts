@@ -31,7 +31,6 @@ const CODE_TTL_MINUTES = 15;
 // Enough to cover a mistyped address and a slow inbox, not enough to be a
 // mail cannon. Counted over the window below, per address.
 const MAX_PER_HOUR = 5;
-const WINDOW_MINUTES = 60;
 // Per connection (hash of the client IP) and over the whole service, per hour. Counted in the
 // database (register_conservatory_code_send) so parallel requests cannot slip past.
 const MAX_PER_IP_HOUR = 10;
@@ -118,46 +117,34 @@ Deno.serve(async (req) => {
   // Cheap to run, and it keeps the table to roughly a day of traffic.
   await admin.rpc("prune_conservatory_email_codes");
 
-  const since = new Date(Date.now() - WINDOW_MINUTES * 60_000).toISOString();
-  const { count, error: countError } = await admin
-    .from("conservatory_email_codes")
-    .select("id", { count: "exact", head: true })
-    .eq("email", email)
-    .gte("created_at", since);
-  if (countError) return json({ error: countError.message }, 500);
-  if ((count ?? 0) >= MAX_PER_HOUR) {
-    return json({ error: "Too many codes requested for that address. Try again in an hour.", code: "code_address_limit" }, 429);
-  }
-
   // The caller's connection, stored only as a salted SHA-256 (never the address itself).
   // cf-connecting-ip is set by the platform's proxy; the forwarded headers are the fallback.
   // No header at all: only the per-connection cap is skipped, the global one still applies.
   const ip = (req.headers.get("cf-connecting-ip") || req.headers.get("x-real-ip")
     || (req.headers.get("x-forwarded-for") || "").split(",")[0] || "").trim();
   const ipHash = ip ? await sha256(`artium-code-ip:${Deno.env.get("SUPABASE_URL")}:${ip}`) : null;
+  // Address, connection and global caps and the code row itself, in one locked database call.
+  const code = sixDigits();
+  const expires = new Date(Date.now() + CODE_TTL_MINUTES * 60_000).toISOString();
   const { data: gate, error: gateError } = await admin.rpc("register_conservatory_code_send", {
+    p_email: email, p_max_per_email: MAX_PER_HOUR,
     p_ip_hash: ipHash, p_max_per_ip: MAX_PER_IP_HOUR, p_max_global: MAX_GLOBAL_HOUR,
+    p_code_hash: await sha256(code), p_expires_at: expires,
+    // Bound to the school it was issued for. Without this the code proves an
+    // address and nothing more, and the applicant could prove their own and
+    // then select somewhere else.
+    p_conservatory_id: conservatoryId || null,
   });
   if (gateError) return json({ error: gateError.message }, 500);
+  if (gate === "email_limit") {
+    return json({ error: "Too many codes requested for that address. Try again in an hour.", code: "code_address_limit" }, 429);
+  }
   if (gate === "ip_limit") {
     return json({ error: "Too many codes requested from your connection. Try again in an hour.", code: "code_ip_limit" }, 429);
   }
   if (gate !== "ok") {
     return json({ error: "We're receiving a lot of requests right now. Please try again in a little while.", code: "code_busy" }, 429);
   }
-
-  const code = sixDigits();
-  const expires = new Date(Date.now() + CODE_TTL_MINUTES * 60_000).toISOString();
-  const { error: insertError } = await admin.from("conservatory_email_codes").insert({
-    email,
-    code_hash: await sha256(code),
-    expires_at: expires,
-    // Bound to the school it was issued for. Without this the code proves an
-    // address and nothing more, and the applicant could prove their own and
-    // then select somewhere else.
-    conservatory_id: conservatoryId || null,
-  });
-  if (insertError) return json({ error: insertError.message }, 500);
 
   const key = Deno.env.get("RESEND_API_KEY");
   const from = Deno.env.get("MAIL_FROM");

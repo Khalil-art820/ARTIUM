@@ -149,6 +149,7 @@ async function emailTeacher(teacherId: string, sessionDate: string, sessionTime:
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(8000),
     body: JSON.stringify({
       from,
       to: [to],
