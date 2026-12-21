@@ -13,8 +13,8 @@
 -- What the app does with tracks: the owner INSERTS (status 'pending') and DELETES; an admin
 -- (Recordings screen) updates status / rejection_reason / decided_at. The owner never
 -- updates a track, so locking those columns for non-admins changes nothing visible.
--- If an owner swaps the audio of an approved or rejected track by other means, the track
--- goes back to 'pending' (the admin sees it in the queue again; it is no longer played on
+-- If an owner changes the audio, title, composer, file name, length or rights box of an
+-- approved or rejected track by other means, the track goes back to 'pending' (the admin sees it in the queue again; it is no longer played on
 -- the radio until re-approved). Who can read tracks is unchanged.
 create or replace function public.guard_student_track()
 returns trigger
@@ -33,14 +33,23 @@ begin
     new.status := 'pending';
     new.decided_at := null;
     new.rejection_reason := null;
+    new.created_at := now();
     return new;
   end if;
 
   new.user_id := old.user_id;
+  new.created_at := old.created_at;
   new.status := old.status;
   new.decided_at := old.decided_at;
   new.rejection_reason := old.rejection_reason;
-  if new.audio_url is distinct from old.audio_url and old.status <> 'pending' then
+  if old.status <> 'pending' and (
+       new.audio_url is distinct from old.audio_url
+    or new.title is distinct from old.title
+    or new.composer is distinct from old.composer
+    or new.audio_name is distinct from old.audio_name
+    or new.duration_seconds is distinct from old.duration_seconds
+    or new.rights_confirmed is distinct from old.rights_confirmed
+  ) then
     new.status := 'pending';
     new.decided_at := null;
     new.rejection_reason := null;
@@ -55,6 +64,32 @@ drop trigger if exists trg_guard_student_track on public.student_tracks;
 create trigger trg_guard_student_track
   before insert or update on public.student_tracks
   for each row execute function public.guard_student_track();
+
+-- Audio swap through storage: an owner may delete their own object in student-audio and
+-- upload different audio at the SAME path, so an approved track would keep playing under
+-- its approval. The upload policy now refuses a path that any student_tracks row already
+-- names. audio_url holds the plain object path (e.g. tracks/<ts>-<rand>.mp3, set from the
+-- upload path in App.jsx), so the match is exact equality, no suffix matching. The app
+-- uploads to a fresh random path BEFORE inserting the row, so normal uploads are
+-- unaffected; delete / admin-delete policies are untouched. The helper is security definer
+-- because other people's pending rows are invisible to the uploader under RLS.
+create or replace function public.audio_path_in_use(p text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (select 1 from student_tracks where audio_url = p);
+$$;
+
+revoke all on function public.audio_path_in_use(text) from public, anon;
+grant execute on function public.audio_path_in_use(text) to authenticated;
+
+drop policy if exists "audio upload own" on storage.objects;
+create policy "audio upload own" on storage.objects
+  for insert to authenticated
+  with check (bucket_id = 'student-audio' and not public.audio_path_in_use(name));
 
 -- =====================================================================
 -- 2. promotions (M8): a new promotion is always 'pending'.
@@ -88,6 +123,7 @@ begin
   new.status := 'pending';
   new.decided_at := null;
   new.rejection_reason := null;
+  new.created_at := now();
   return new;
 end;
 $$;
@@ -290,6 +326,16 @@ select
   -- true: tracks guard exists
   exists (select 1 from pg_trigger where tgname = 'trg_guard_student_track'
           and tgrelid = 'public.student_tracks'::regclass and tgenabled <> 'D') as track_guard,
+  -- true: the audio upload policy refuses a path a track already uses, and keeps the bucket condition
+  exists (select 1 from pg_policies where schemaname = 'storage' and tablename = 'objects'
+          and policyname = 'audio upload own' and cmd = 'INSERT'
+          and with_check like '%audio_path_in_use%' and with_check like '%student-audio%') as audio_upload_no_reuse,
+  -- true: the track guard resets on content edits and pins / stamps created_at
+  (select pg_get_functiondef('public.guard_student_track()'::regprocedure) like '%rights_confirmed is distinct%'
+      and pg_get_functiondef('public.guard_student_track()'::regprocedure) like '%created_at := old.created_at%'
+      and pg_get_functiondef('public.guard_student_track()'::regprocedure) like '%created_at := now()%') as track_guard_content_reset,
+  -- true: the promotions guard stamps created_at
+  (select pg_get_functiondef('public.guard_promotion_insert()'::regprocedure) like '%created_at := now()%') as promotion_created_at,
   -- true: promotions insert guard exists
   exists (select 1 from pg_trigger where tgname = 'trg_guard_promotion_insert'
           and tgrelid = 'public.promotions'::regclass and tgenabled <> 'D') as promotion_guard,
