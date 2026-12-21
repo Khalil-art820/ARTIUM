@@ -18925,7 +18925,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
         fetchLessonSessions(teacher.id, authUser.id).then(setSessions);
         return;
       }
-      persistSessions(sessions.map((x) => x.id === id ? {
+      setSessions((prev) => prev.map((x) => x.id === id ? {
         ...x, date: data.session_date, time: data.session_time, status: data.status,
         proposedBy: data.proposed_by === "learner" ? "student" : "teacher",
         paymentDueAt: data.payment_due_at || null,
