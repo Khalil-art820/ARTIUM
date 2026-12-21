@@ -2138,5 +2138,12 @@
  "That file is too large.": "That file is too large.",
  "That file is over 20 MB.": "That file is over 20 MB.",
  "Connections are between approved members.": "Connections are between approved members.",
- "You can't connect with this member.": "You can't connect with this member."
+ "You can't connect with this member.": "You can't connect with this member.",
+ "You've reached today's limit for starting new conversations. You can still reply to people you already talk to. Please try again tomorrow.": "You've reached today's limit for starting new conversations. You can still reply to people you already talk to. Please try again tomorrow.",
+ "Too many codes requested from your connection. Try again in an hour.": "Too many codes requested from your connection. Try again in an hour.",
+ "We're receiving a lot of requests right now. Please try again in a little while.": "We're receiving a lot of requests right now. Please try again in a little while.",
+ "Too many wrong codes for that address. Try again in an hour.": "Too many wrong codes for that address. Try again in an hour.",
+ "Too many attempts. Ask for a new code.": "Too many attempts. Ask for a new code.",
+ "Clicks are reported by each person's own app (self-reported): they are not proof of attendance.": "Clicks are reported by each person's own app (self-reported): they are not proof of attendance.",
+ "Too many codes requested for that address. Try again in an hour.": "Too many codes requested for that address. Try again in an hour."
 }

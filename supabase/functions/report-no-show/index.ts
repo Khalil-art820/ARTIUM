@@ -122,6 +122,49 @@ async function learnerLimits(adminClient: ReturnType<typeof createClient>) {
 // hasn't happened yet; indefinitely after, the report stops being credible.
 const NO_SHOW_WINDOW_MS = 48 * 60 * 60 * 1000;
 
+// Paris wall clock for an instant, e.g. "Mon 4 Jan 2027, 18:30 (Paris time)".
+function parisInstantLabel(iso: string): string {
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return iso;
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Europe/Paris", weekday: "short", day: "numeric", month: "short", year: "numeric",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(d);
+  const g = (t: string) => parts.find((x) => x.type === t)?.value ?? "";
+  return `${g("weekday")} ${g("day")} ${g("month")} ${g("year")}, ${g("hour")}:${g("minute")} (Paris time)`;
+}
+
+// Same Resend setup as notify-decision / send-conservatory-code (RESEND_API_KEY, MAIL_FROM).
+// Throws on any failure; the caller logs it and carries on.
+async function emailTeacher(teacherId: string, sessionDate: string, sessionTime: string, respondBy: string) {
+  const key = Deno.env.get("RESEND_API_KEY");
+  const from = Deno.env.get("MAIL_FROM");
+  if (!key || !from) throw new Error("mail not configured");
+  const adminClient = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+  const { data: teacherUser, error: userErr } = await adminClient.auth.admin.getUserById(teacherId);
+  const to = teacherUser?.user?.email;
+  if (userErr || !to) throw new Error("teacher email not found");
+  const lesson = formatLessonDate(sessionDate, sessionTime);
+  const deadline = parisInstantLabel(respondBy);
+  const res = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      from,
+      to: [to],
+      subject: "A student reported a missed lesson on Artium",
+      text: [
+        `A student reported that you didn't attend your lesson on ${lesson}.`,
+        ``,
+        `The payment is on hold. Please reply in Artium (Sessions) by ${deadline}. If you don't reply by then, the student is refunded automatically.`,
+        ``,
+        `Open Artium: https://art-ium.com`,
+      ].join("\n"),
+    }),
+  });
+  if (!res.ok) throw new Error(`resend ${res.status}`);
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: CORS });
@@ -269,6 +312,17 @@ Deno.serve(async (req) => {
         body,
       });
       if (dmError) console.error("report-no-show: teacher notice not sent for session", sessionId, dmError.message);
+
+      // Also by email (best effort, never fails the report): a teacher who doesn't open the
+      // app would otherwise be refunded against automatically. Only for a claim with a reply
+      // deadline; the student's statement is never in the mail.
+      if (claim.kind === "no_show_claim" && claim.respond_by) {
+        try {
+          await emailTeacher(lessonSession.teacher_id, lessonSession.session_date, lessonSession.session_time, claim.respond_by);
+        } catch (mailErr) {
+          console.error("report-no-show: teacher email failed for session", sessionId, (mailErr as Error)?.message);
+        }
+      }
     }
 
     return json({

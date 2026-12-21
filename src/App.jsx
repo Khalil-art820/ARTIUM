@@ -124,6 +124,12 @@ const SERVER_ERR_MSG = {
   self_booking: "You can't book a lesson with yourself.",
   lesson_needs_accepted_request: "This student hasn't been accepted yet. Accept their lesson request first.",
   withdraw_original_passed: "The original time has passed or is too close, so it can't be restored. You can cancel the lesson or suggest another time.",
+  dm_new_people_limit: "You've reached today's limit for starting new conversations. You can still reply to people you already talk to. Please try again tomorrow.",
+  code_address_limit: "Too many codes requested for that address. Try again in an hour.",
+  code_ip_limit: "Too many codes requested from your connection. Try again in an hour.",
+  code_busy: "We're receiving a lot of requests right now. Please try again in a little while.",
+  code_email_limit: "Too many wrong codes for that address. Try again in an hour.",
+  code_attempts_exhausted: "Too many attempts. Ask for a new code.",
 };
 // A profile write the database refused for the country rule raises a message
 // containing the code; turn it into the plain sentence.
@@ -3977,6 +3983,7 @@ export default function App() {
       if (error) {
         // Refused (a block, or offline): say so instead of "Sending…" forever.
         console.error("send message failed", error.message);
+        if (/dm_new_people_limit/.test(error.message || "")) window.alert(SERVER_ERR_MSG.dm_new_people_limit);
         setConversations((c) => ({ ...c, [peer]: (c[peer] || []).map((m) => (m.optimistic && m.text === body && !m.failed ? { ...m, failed: true } : m)) }));
       } else if (dmLoadRef.current) dmLoadRef.current();
     });
@@ -9757,7 +9764,7 @@ async function sendConservatoryCode(email, conservatoryId) {
   // carries. Read that first and fall back only if there is nothing there.
   if (error) {
     const detail = await error.context?.json?.().catch(() => null);
-    return { error: detail?.error || "Could not send the code. Please try again." };
+    return { error: SERVER_ERR_MSG[detail?.code] || detail?.error || "Could not send the code. Please try again." };
   }
   if (data?.error) return { error: data.error };
   return {};
@@ -9769,7 +9776,7 @@ async function verifyConservatoryCode(email, code) {
   });
   if (error) {
     const detail = await error.context?.json?.().catch(() => null);
-    return { error: detail?.error || "That code didn't match. Please check and try again." };
+    return { error: SERVER_ERR_MSG[detail?.code] || detail?.error || "That code didn't match. Please check and try again." };
   }
   if (data?.error) return { error: data.error };
   return {};
@@ -22028,7 +22035,7 @@ function AdminSessionReviews({ card, onOpenPayment, refreshTick = 0 }) {
                         {c.clicked_by_party === "deleted_account" ? PARTY_LABEL.deleted_account : nameOf(c.clicked_by)}: Clicked the {c.provider === "meet" ? "Meet" : "Zoom"} link at {parisStamp(c.clicked_at)} ({relToStart(r, c.clicked_at)})
                       </p>
                     ))}
-                    <p style={{ margin: "3px 0 0", fontSize: 11.5, color: C.ivoryDim }}>A click shows the link was opened, not that the person attended.</p>
+                    <p style={{ margin: "3px 0 0", fontSize: 11.5, color: C.ivoryDim }}>Clicks are reported by each person's own app (self-reported): they are not proof of attendance.</p>
                   </div>
                   <p style={{ margin: 0, fontSize: 12.5, color: C.ivory }}>
                     <b>"The session took place":</b> teacher {r.teacher_confirmed_at ? `confirmed ${parisStamp(r.teacher_confirmed_at)}` : "no"} · learner {r.learner_confirmed_at ? `confirmed ${parisStamp(r.learner_confirmed_at)}` : "no"}

@@ -2138,5 +2138,12 @@
  "That file is too large.": "Dat bestand is te groot.",
  "That file is over 20 MB.": "Dat bestand is groter dan 20 MB.",
  "Connections are between approved members.": "Verbindingen zijn alleen tussen goedgekeurde leden.",
- "You can't connect with this member.": "Je kunt geen verbinding maken met dit lid."
+ "You can't connect with this member.": "Je kunt geen verbinding maken met dit lid.",
+ "You've reached today's limit for starting new conversations. You can still reply to people you already talk to. Please try again tomorrow.": "Je hebt de limiet van vandaag voor nieuwe gesprekken bereikt. Je kunt nog wel antwoorden aan mensen met wie je al praat. Probeer het morgen opnieuw.",
+ "Too many codes requested from your connection. Try again in an hour.": "Er zijn te veel codes aangevraagd vanaf je verbinding. Probeer het over een uur opnieuw.",
+ "We're receiving a lot of requests right now. Please try again in a little while.": "We ontvangen op dit moment veel aanvragen. Probeer het over een poosje opnieuw.",
+ "Too many wrong codes for that address. Try again in an hour.": "Te veel foute codes voor dit adres. Probeer het over een uur opnieuw.",
+ "Too many attempts. Ask for a new code.": "Te veel pogingen. Vraag een nieuwe code aan.",
+ "Clicks are reported by each person's own app (self-reported): they are not proof of attendance.": "Klikken worden gemeld door de app van de persoon zelf (zelfgerapporteerd): ze vormen geen bewijs van aanwezigheid.",
+ "Too many codes requested for that address. Try again in an hour.": "Er zijn te veel codes aangevraagd voor dit adres. Probeer het over een uur opnieuw."
 }

@@ -32,6 +32,10 @@ const CODE_TTL_MINUTES = 15;
 // mail cannon. Counted over the window below, per address.
 const MAX_PER_HOUR = 5;
 const WINDOW_MINUTES = 60;
+// Per connection (hash of the client IP) and over the whole service, per hour. Counted in the
+// database (register_conservatory_code_send) so parallel requests cannot slip past.
+const MAX_PER_IP_HOUR = 10;
+const MAX_GLOBAL_HOUR = 200;
 
 // The addresses people reach for when a form asks for an email, none of which
 // belong to an institution. Kept in step with FREE_MAIL in the client — the
@@ -122,7 +126,24 @@ Deno.serve(async (req) => {
     .gte("created_at", since);
   if (countError) return json({ error: countError.message }, 500);
   if ((count ?? 0) >= MAX_PER_HOUR) {
-    return json({ error: "Too many codes requested for that address. Try again in an hour." }, 429);
+    return json({ error: "Too many codes requested for that address. Try again in an hour.", code: "code_address_limit" }, 429);
+  }
+
+  // The caller's connection, stored only as a salted SHA-256 (never the address itself).
+  // cf-connecting-ip is set by the platform's proxy; the forwarded headers are the fallback.
+  // No header at all: only the per-connection cap is skipped, the global one still applies.
+  const ip = (req.headers.get("cf-connecting-ip") || req.headers.get("x-real-ip")
+    || (req.headers.get("x-forwarded-for") || "").split(",")[0] || "").trim();
+  const ipHash = ip ? await sha256(`artium-code-ip:${Deno.env.get("SUPABASE_URL")}:${ip}`) : null;
+  const { data: gate, error: gateError } = await admin.rpc("register_conservatory_code_send", {
+    p_ip_hash: ipHash, p_max_per_ip: MAX_PER_IP_HOUR, p_max_global: MAX_GLOBAL_HOUR,
+  });
+  if (gateError) return json({ error: gateError.message }, 500);
+  if (gate === "ip_limit") {
+    return json({ error: "Too many codes requested from your connection. Try again in an hour.", code: "code_ip_limit" }, 429);
+  }
+  if (gate !== "ok") {
+    return json({ error: "We're receiving a lot of requests right now. Please try again in a little while.", code: "code_busy" }, 429);
   }
 
   const code = sixDigits();

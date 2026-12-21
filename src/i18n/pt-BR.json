@@ -2138,5 +2138,12 @@
  "That file is too large.": "Esse arquivo é grande demais.",
  "That file is over 20 MB.": "Esse arquivo passa de 20 MB.",
  "Connections are between approved members.": "As conexões são entre membros aprovados.",
- "You can't connect with this member.": "Você não pode se conectar com este membro."
+ "You can't connect with this member.": "Você não pode se conectar com este membro.",
+ "You've reached today's limit for starting new conversations. You can still reply to people you already talk to. Please try again tomorrow.": "Você atingiu o limite de hoje para iniciar novas conversas. Você ainda pode responder a quem já conversa com você. Tente novamente amanhã.",
+ "Too many codes requested from your connection. Try again in an hour.": "Muitos códigos solicitados a partir da sua conexão. Tente novamente em uma hora.",
+ "We're receiving a lot of requests right now. Please try again in a little while.": "Estamos recebendo muitas solicitações agora. Tente novamente em instantes.",
+ "Too many wrong codes for that address. Try again in an hour.": "Muitos códigos incorretos para esse endereço. Tente novamente em uma hora.",
+ "Too many attempts. Ask for a new code.": "Muitas tentativas. Solicite um novo código.",
+ "Clicks are reported by each person's own app (self-reported): they are not proof of attendance.": "Os cliques são informados pelo app de cada pessoa (autodeclarados): não são prova de presença.",
+ "Too many codes requested for that address. Try again in an hour.": "Muitos códigos solicitados para esse endereço. Tente novamente em uma hora."
 }

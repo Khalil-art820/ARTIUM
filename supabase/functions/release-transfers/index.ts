@@ -636,7 +636,9 @@ async function processOne(p: Payment): Promise<Outcome> {
       if (!count) return await hold(p, "session_cancelled");
     } else if (lesson.status !== "confirmed" && !disputeWon) {
       // A paid session being rescheduled (proposal pending): wait an hour, but
-      // not forever. More than 7 days past the ORIGINAL start (frozen at
+      // not forever. (A learner's suggestion lapses at the original start, see
+      // lapseStaleCounters; this is what is left: teacher-proposed moves and rows
+      // without a readable original.) More than 7 days past the ORIGINAL start (frozen at
       // payment) it needs an admin; it is never paid automatically.
       const originalStartMs = p.lesson_start_at
         ? new Date(p.lesson_start_at).getTime()
@@ -938,6 +940,25 @@ async function notifyPaymentWindows(): Promise<void> {
   }
 }
 
+// A learner's suggested new time on a PAID lesson that nobody agreed to before the ORIGINAL
+// start lapses: the booking goes back to its original time (owner decision, security audit
+// M3). The database function does the validated restore (service role only); here the two
+// people get one message each run per lesson. Never throws into the run; a failed message
+// is only logged (the restore itself is already saved).
+async function lapseStaleCounters(): Promise<void> {
+  const { data, error } = await adminClient.rpc("lapse_stale_counter_proposals");
+  if (error) { console.error("release-transfers: counter lapse failed", error.message); return; }
+  for (const r of (data ?? []) as { session_id: string; teacher_id: string | null; learner_id: string | null; session_date: string; session_time: string }[]) {
+    if (!r.teacher_id || !r.learner_id) continue;
+    const { error: sendError } = await adminClient.from("direct_messages").insert({
+      sender_id: r.teacher_id,
+      recipient_id: r.learner_id,
+      body: `The new time suggested for the lesson on ${formatLessonDate(r.session_date, r.session_time)} was not agreed before it started, so the lesson stayed at its original time.`,
+    });
+    if (sendError) console.error("release-transfers: lapse message failed for session", r.session_id);
+  }
+}
+
 Deno.serve(async (req) => {
   if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
 
@@ -954,6 +975,7 @@ Deno.serve(async (req) => {
 
   try {
     await recoverStuck();
+    try { await lapseStaleCounters(); } catch (err) { console.error("release-transfers: counter lapse crashed", errorCode(err)); }
     await scheduleMissed();
     await resumeCountryHolds();
     await resumePayoutHolds();

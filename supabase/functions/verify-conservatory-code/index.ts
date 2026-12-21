@@ -22,6 +22,8 @@ const CORS = {
 // per code, and a wrong guess counts even when the code has already expired,
 // so burning through them is never a way to learn anything.
 const MAX_ATTEMPTS = 5;
+// Across all codes for one address, so asking for fresh codes does not reset the count.
+const MAX_ATTEMPTS_PER_EMAIL_HOUR = 10;
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -85,14 +87,19 @@ Deno.serve(async (req) => {
   const nope = () => json({ error: "That code didn't match. Please check and try again." }, 400);
   if (!row) return nope();
 
-  if (row.attempts >= MAX_ATTEMPTS) {
-    return json({ error: "Too many attempts. Ask for a new code." }, 429);
+  // Count the attempt before judging it, so a client that hangs up on a wrong answer still
+  // pays for it. One atomic statement in the database (parallel guesses cannot all see the
+  // same count) that also caps attempts per address per hour across every code.
+  const { data: gate, error: gateError } = await admin.rpc("register_conservatory_code_attempt", {
+    p_id: row.id, p_email: email, p_max_per_code: MAX_ATTEMPTS, p_max_per_hour: MAX_ATTEMPTS_PER_EMAIL_HOUR,
+  });
+  if (gateError) return json({ error: gateError.message }, 500);
+  if (gate === "email_limit") {
+    return json({ error: "Too many wrong codes for that address. Try again in an hour.", code: "code_email_limit" }, 429);
   }
-
-  // Count the attempt before judging it, so a client that hangs up on a wrong
-  // answer still pays for it.
-  await admin.from("conservatory_email_codes")
-    .update({ attempts: row.attempts + 1 }).eq("id", row.id);
+  if (gate !== "ok") {
+    return json({ error: "Too many attempts. Ask for a new code.", code: "code_attempts_exhausted" }, 429);
+  }
 
   if (new Date(row.expires_at).getTime() < Date.now()) return nope();
   if (!timingSafeEqual(await sha256(code), row.code_hash)) return nope();
