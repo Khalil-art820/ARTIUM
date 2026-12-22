@@ -236,7 +236,7 @@ export default function DirectMessages({ people, conversations, activeId, setAct
           <div className="dm-empty">
             {folder === "requests" ? (<>
               <p className="dm-empty-t">No message requests</p>
-              <p className="dm-empty-d">Messages from people you're not connected with appear here.</p>
+              <p className="dm-empty-d">Messages from people outside your circle appear here.</p>
             </>) : folder === "blocked" ? (<>
               <p className="dm-empty-t">No one blocked</p>
               <p className="dm-empty-d">Conversations with people you block appear here.</p>

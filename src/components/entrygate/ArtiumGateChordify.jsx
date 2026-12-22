@@ -335,7 +335,7 @@ export default function ArtiumGateChordify({
             {/* The member counter is the way to your profile. */}
             {/* Your avatar and your number of connections; none, no pill. */}
             <button type="button" className="cg-count" onClick={onAvatar} disabled={!onAvatar}
-              title={onAvatar ? "My profile" : "Your account"} aria-label={onAvatar ? `My profile — ${connCount || 0} connections` : "Your account"}>
+              title={onAvatar ? "My profile" : "Your account"} aria-label={onAvatar ? `My profile — ${connCount || 0} in my circle` : "Your account"}>
               <span className="tm-hm">
                 <span className="tm-hm-faces" aria-hidden="true">
                   {avatarPhotoUrl ? <img src={avatarPhotoUrl} alt="" /> : <span className="tm-hm-me">{accountInitials(avatarName)}</span>}

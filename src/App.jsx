@@ -6040,7 +6040,7 @@ export default function App() {
               )}
               <span className="artium-net-right">
                 <button type="button" className="artium-net-count tm-count-btn" onClick={myProfile ? goToProfile : undefined} disabled={!myProfile}
-                  title={myProfile ? "My profile" : "Members"} aria-label={myProfile ? `My profile — ${myConnCount} connections` : "Your account"}>
+                  title={myProfile ? "My profile" : "Members"} aria-label={myProfile ? `My profile — ${myConnCount} in my circle` : "Your account"}>
                   {MODERN ? <MeCounter photoUrl={myProfile?.photoUrl || accountPhotoUrl} name={myProfile?.name || accountName} count={myConnCount} /> : <><Users size={15} strokeWidth={1.8} />{Object.values(studentsByCons).flat().length}</>}
                 </button>
                 {/* The bell's own button, glyph swapped for the play
@@ -6746,7 +6746,7 @@ function Landing({ myConnCount = 0, onLogout, onApply, onBack, onPreview, onProf
               .artium-net-puck now, the bell's own class, so the two can
               never drift apart in size or material again. */}
           <button type="button" className="artium-gx-count tm-count-btn" onClick={myProfile ? onProfile : undefined} disabled={!myProfile}
-            title={myProfile ? "My profile" : "Your account"} aria-label={myProfile ? `My profile — ${myConnCount} connections` : "Your account"}>
+            title={myProfile ? "My profile" : "Your account"} aria-label={myProfile ? `My profile — ${myConnCount} in my circle` : "Your account"}>
             {MODERN ? <MeCounter photoUrl={myProfile?.photoUrl || avatarPhotoUrl} name={myProfile?.name || avatarName} count={myConnCount} /> : <><Users size={16} strokeWidth={1.8} />{memberCount}</>}
           </button>
           {onMusicToggle && (
@@ -13247,7 +13247,7 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
                       {p.photo_url ? <img src={p.photo_url} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : <UserPlus size={18} strokeWidth={2} />}
                     </span>
                     <span style={{ flex: 1, minWidth: 0 }}>
-                      <p className="tm-ntitle" style={{ margin: 0, fontSize: 15, fontWeight: 600, color: C.ivory, lineHeight: 1.3 }}>{first} wants to connect</p>
+                      <p className="tm-ntitle" style={{ margin: 0, fontSize: 15, fontWeight: 600, color: C.ivory, lineHeight: 1.3 }}>{first} wants to join your circle</p>
                       <span style={{ display: "flex", gap: 8, marginTop: 8 }}>
                         <button type="button" className="tm-conn-yes" onClick={() => conn.accept(r.id)}>Accept</button>
                         <button type="button" className="tm-conn-no" onClick={() => conn.remove(r.id)}>Decline</button>
@@ -13268,7 +13268,7 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
                     </span>
                     <span style={{ flex: 1, minWidth: 0 }}>
                       <p className="tm-ntitle" style={{ margin: 0, fontSize: 15, fontWeight: 600, color: C.ivory, lineHeight: 1.3 }}>{first} accepted your request</p>
-                      <p className="tm-nsub" style={{ margin: "2px 0 0", fontSize: 13, color: C.ivoryDim, lineHeight: 1.3 }}>You're connected — {first} is on your globe now</p>
+                      <p className="tm-nsub" style={{ margin: "2px 0 0", fontSize: 13, color: C.ivoryDim, lineHeight: 1.3 }}>In your circle — {first} is on your globe now</p>
                     </span>
                   </button>
                 );
@@ -13613,7 +13613,7 @@ function SignupPromptModal({ onClose, onSignup }) {
         <div className="mx-auto mb-5 flex items-center justify-center rounded-full" style={{ width: 56, height: 56, background: C.brass }}>
           <Users size={24} color={C.inkText} />
         </div>
-        <h3 style={{ fontFamily: FONT_DISPLAY, fontSize: 22, fontWeight: 600 }}>Sign up to connect</h3>
+        <h3 style={{ fontFamily: FONT_DISPLAY, fontSize: 22, fontWeight: 600 }}>Sign up to build your circle</h3>
         <p className="mt-3 text-sm" style={{ color: C.ivoryDim, lineHeight: 1.6 }}>
           Create your Artium profile to browse pianists, view their repertoire, and message students at conservatories around the world.
         </p>
@@ -14170,6 +14170,13 @@ function NxHall() {
 // Every mounted copy of this hook polls, and an action anywhere tells the
 // others to reload at once.
 const CONN_EVENT = "artium-connections-changed";
+// The database's refusals (enforce_connection) still say "connection"; shown in the app's wording.
+const CIRCLE_ERRORS = {
+  "Connections are between conservatory students.": "Circles are for conservatory students.",
+  "Connections are between approved members.": "Circles are for approved members.",
+  "You can't connect with this member.": "You can't add this member to your circle.",
+  "A connection request can only be accepted.": "A circle invitation can only be accepted.",
+};
 function useConnections(myId) {
   const [rows, setRows] = useState([]);
   const [ready, setReady] = useState(false);
@@ -14216,12 +14223,12 @@ function useConnections(myId) {
   const changed = () => window.dispatchEvent(new Event(CONN_EVENT));
   async function request(otherId) {
     const { error } = await supabase.from("connections").insert({ requester_id: myId, addressee_id: otherId });
-    if (error) window.alert(error.message.includes("duplicate") ? "You're already connected or a request is waiting." : error.message);
+    if (error) window.alert(error.message.includes("duplicate") ? "They're already in your circle, or an invitation is waiting." : CIRCLE_ERRORS[error.message] || error.message);
     changed();
   }
   async function accept(id) {
     const { error } = await supabase.from("connections").update({ status: "accepted" }).eq("id", id);
-    if (error) window.alert(error.message);
+    if (error) window.alert(CIRCLE_ERRORS[error.message] || error.message);
     changed();
   }
   async function remove(id) {
@@ -14240,18 +14247,18 @@ function NxConnectPill({ state, onConnect, onCancel, onAccept, onRemove }) {
   const pill = (cls, label, fn, aria) => (
     <span role="button" tabIndex={0} className={`nx-connect ${cls}`} onClick={act(fn)} onKeyDown={key(fn)} aria-label={aria}>{label}</span>
   );
-  if (state === "connected") return pill("is-connected", <><CheckIcon size={11} strokeWidth={3} />Connected</>, () => { if (window.confirm("Remove this connection?")) onRemove(); }, "Connected — remove connection");
-  if (state === "sent") return pill("is-sent", "Requested", () => { if (window.confirm("Cancel your connection request?")) onCancel(); }, "Request sent — cancel it");
-  if (state === "received") return pill("is-received", "Accept", onAccept, "Accept connection request");
-  return pill("", <><UserPlus size={11} strokeWidth={2.4} />Connect</>, onConnect, "Send a connection request");
+  if (state === "connected") return pill("is-connected", <><CheckIcon size={11} strokeWidth={3} />In your circle</>, () => { if (window.confirm("Remove from your circle?")) onRemove(); }, "In your circle — remove from circle");
+  if (state === "sent") return pill("is-sent", "Requested", () => { if (window.confirm("Cancel your circle invitation?")) onCancel(); }, "Request sent — cancel it");
+  if (state === "received") return pill("is-received", "Accept", onAccept, "Accept circle invitation");
+  return pill("", <><UserPlus size={11} strokeWidth={2.4} />Add to circle</>, onConnect, "Invite to your circle");
 }
 
 // The profile page's version of the card pill: a full button, same states.
 function ConnectButton({ state, onConnect, onCancel, onAccept, onRemove }) {
-  const cfg = state === "connected" ? { cls: "is-connected", icon: <CheckIcon size={15} strokeWidth={3} />, label: "Connected", fn: () => { if (window.confirm("Remove this connection?")) onRemove(); } }
-    : state === "sent" ? { cls: "is-sent", icon: null, label: "Requested", fn: () => { if (window.confirm("Cancel your connection request?")) onCancel(); } }
+  const cfg = state === "connected" ? { cls: "is-connected", icon: <CheckIcon size={15} strokeWidth={3} />, label: "In your circle", fn: () => { if (window.confirm("Remove from your circle?")) onRemove(); } }
+    : state === "sent" ? { cls: "is-sent", icon: null, label: "Requested", fn: () => { if (window.confirm("Cancel your circle invitation?")) onCancel(); } }
     : state === "received" ? { cls: "is-received", icon: <CheckIcon size={15} strokeWidth={3} />, label: "Accept request", fn: onAccept }
-    : { cls: "", icon: <UserPlus size={15} strokeWidth={2.2} />, label: "Connect", fn: onConnect };
+    : { cls: "", icon: <UserPlus size={15} strokeWidth={2.2} />, label: "Add to circle", fn: onConnect };
   return <button type="button" className={`pf-connect ${cfg.cls}`} onClick={cfg.fn}>{cfg.icon}{cfg.label}</button>;
 }
 
@@ -14326,7 +14333,7 @@ function NxMusicianCard({ m, reason = "", mutual = 0, sample, state, onOpen, onC
               </span>
               <span>{(() => {
                 const name = sample ? (sample.name || "").split(" ")[0] : "Someone";
-                return mutual === 1 ? `${name} is a mutual connection` : `${name} and ${mutual - 1} other mutual connections`;
+                return mutual === 1 ? `${name} is in both your circles` : `${name} and ${mutual - 1} others in both your circles`;
               })()}</span>
             </span>
           )}
@@ -14334,13 +14341,13 @@ function NxMusicianCard({ m, reason = "", mutual = 0, sample, state, onOpen, onC
       </button>
       <div className="mc-actions">
         {state === "connected" ? (
-          <span className="mc-btn is-connected"><Check size={15} strokeWidth={2.4} />Connected</span>
+          <span className="mc-btn is-connected"><Check size={15} strokeWidth={2.4} />In your circle</span>
         ) : state === "sent" ? (
           <button type="button" className="mc-btn is-pending" onClick={onCancel}>Pending</button>
         ) : state === "received" ? (
           <button type="button" className="mc-btn" onClick={onAccept}>Accept</button>
         ) : (
-          <button type="button" className="mc-btn" onClick={onConnect}>Connect</button>
+          <button type="button" className="mc-btn" onClick={onConnect}>Add to circle</button>
         )}
       </div>
     </article>
@@ -14394,7 +14401,7 @@ function NxPeopleYouMayKnow({ members: realMembers, myId, conn, consById, onOpen
     const myCons = me?.conservatoryId ? (consById[me.conservatoryId]?.short || consById[me.conservatoryId]?.name || "") : "";
     const myInst = me?.instrumentList?.[0] || "";
     return [
-      take("mutual", "People you may know based on your connections", (x) => (mutualMap[x.id]?.n || 0) > 0),
+      take("mutual", "People you may know through your circle", (x) => (mutualMap[x.id]?.n || 0) > 0),
       myCons && take("cons", `People you may know from ${myCons}`, (x) => x.conservatoryId === me.conservatoryId),
       myInst && take("inst", `People you may know who play ${myInst}`, (x) => me.instrumentList.some((i) => x.instrumentList.includes(i))),
       me?.country && take("country", `People you may know in ${me.country}`, (x) => x.country === me.country),
@@ -14448,7 +14455,7 @@ function NxPeopleYouMayKnow({ members: realMembers, myId, conn, consById, onOpen
     }
   }, [members, myId, dismissed, conn.byOther, mutualMap, me, consById]);
 
-  if (!sections.length) return <div className="nx-empty"><p>You're connected with everyone so far — new musicians will show up here.</p></div>;
+  if (!sections.length) return <div className="nx-empty"><p>Everyone so far is in your circle — new musicians will show up here.</p></div>;
   return (
     <div className="pk">
       {sections.map((sec) => {
@@ -14756,7 +14763,7 @@ function NetworkExplorer({ students, allCons, myId, myConservatoryId, onOpenStud
   const subFor = (key) => {
     const name = (v) => (key === "cons" ? (consById[v]?.short || consById[v]?.name || v) : v);
     if (filters[key].length) return filters[key].map(name).join(" · ");
-    if (useConn && !filterBase.length) return "No connections yet";
+    if (useConn && !filterBase.length) return "Your circle is empty";
     const opts = optionsFor(key).filter((o) => o.n > 0);
     const shown = opts.slice(0, 2).map((o) => (key === "cons" ? name(o.v) : o.label));
     return shown.length ? shown.join(" · ") + (opts.length > 2 ? " · +" : "") : "Any";
@@ -14787,7 +14794,7 @@ function NetworkExplorer({ students, allCons, myId, myConservatoryId, onOpenStud
                   ))}
                 </span>
                 <span className="nx-head-text">
-                  <span className="nx-head-n">{n === 1 ? "1 connection" : `${n} connections`}</span>
+                  <span className="nx-head-n">{n === 1 ? "1 in your circle" : `${n} in your circle`}</span>
                   <span className="nx-head-sub">{cities === 1 ? "in 1 city" : `in ${cities} cities`}</span>
                 </span>
               </div>
@@ -14915,7 +14922,7 @@ function NetworkExplorer({ students, allCons, myId, myConservatoryId, onOpenStud
           {members.length === 0 ? (
             <p>{learnerMode ? "No teachers yet — check back as more conservatory students start teaching." : "No musicians have joined yet — the network is just getting started."}</p>
           ) : tab === "featured" && useConn ? (
-            <p>You're connected with everyone so far — new musicians will show up here.</p>
+            <p>Everyone so far is in your circle — new musicians will show up here.</p>
           ) : tab === "nearby" && !myCountry ? (
             <p>Add your conservatory to your profile to see musicians in your country.</p>
           ) : tab === "nearby" ? (
@@ -14995,7 +15002,7 @@ function NetworkExplorer({ students, allCons, myId, myConservatoryId, onOpenStud
           footer={<>
             <button type="button" className="nx-clear" onClick={() => setFilters((f) => ({ ...f, [sheet]: [] }))}>Clear</button>
             <button type="button" className="nx-done" onClick={() => setSheet(null)}>{useConn
-              ? (filtered.length === 1 ? `Show ${filtered.length} connection` : `Show ${filtered.length} connections`)
+              ? `Show ${filtered.length} from your circle`
               : learnerMode
                 ? (filtered.length === 1 ? `Show ${filtered.length} teacher` : `Show ${filtered.length} teachers`)
                 : (filtered.length === 1 ? `Show ${filtered.length} musician` : `Show ${filtered.length} musicians`)}</button>
@@ -15560,7 +15567,7 @@ function StudentProfile({ student, conservatory, onBack, onMessage, locked, onAp
           </p>
           {conservatory && <p style={{ fontSize: 13, color: C.ivoryDim, margin: "1px 0 0" }}>{conservatory.name}, {conservatory.city}</p>}
           {connCount != null && (
-            <p className="pf-conn-count"><Users size={13} strokeWidth={2} /><b>{connCount}</b> {connCount === 1 ? "connection" : "connections"}</p>
+            <p className="pf-conn-count"><Users size={13} strokeWidth={2} /><b>{connCount}</b> in their circle</p>
           )}
         </div>
         <div style={{ flexShrink: 0 }}>
@@ -15705,10 +15712,10 @@ function MusicianProfile({ student, conservatory, connCount, onBack, onMessage, 
   const fmt = (sec) => (Number.isFinite(sec) ? `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, "0")}` : "");
   // Facebook's pair: the relationship in grey, Message in solid burgundy.
   // Before you're connected, Connect takes the burgundy and Message the grey.
-  const cfg = connect && (connect.state === "connected" ? { cls: "is-grey", label: "Connected", icon: <IconConnected />, fn: () => { if (window.confirm("Remove this connection?")) connect.onRemove(); } }
-    : connect.state === "sent" ? { cls: "is-grey", label: "Requested", icon: null, fn: () => { if (window.confirm("Cancel your connection request?")) connect.onCancel(); } }
+  const cfg = connect && (connect.state === "connected" ? { cls: "is-grey", label: "In your circle", icon: <IconConnected />, fn: () => { if (window.confirm("Remove from your circle?")) connect.onRemove(); } }
+    : connect.state === "sent" ? { cls: "is-grey", label: "Requested", icon: null, fn: () => { if (window.confirm("Cancel your circle invitation?")) connect.onCancel(); } }
     : connect.state === "received" ? { cls: "is-solid", label: "Accept request", icon: <UserPlus size={19} strokeWidth={2.2} />, fn: connect.onAccept }
-    : { cls: "is-solid", label: "Connect", icon: <UserPlus size={19} strokeWidth={2.2} />, fn: connect.onConnect });
+    : { cls: "is-solid", label: "Add to circle", icon: <UserPlus size={19} strokeWidth={2.2} />, fn: connect.onConnect });
   const messageSolid = !cfg || connect.state === "connected" || connect.state === "sent";
   const hasCover = s.coverPhotoUrl && brokenCover !== s.coverPhotoUrl;
   const shownConn = conns ? (allConn ? conns.list : conns.list.slice(0, 4)) : [];
@@ -15771,7 +15778,7 @@ function MusicianProfile({ student, conservatory, connCount, onBack, onMessage, 
             <div className="mp-sub-row">
               {!owner && !learnerView && nConn != null && (
                 <button type="button" className="mp-conn-count" onClick={openConnections} disabled={!nConn}>
-                  {nConn === 1 ? "1 connection" : `${nConn} connections`}
+                  {nConn === 1 ? "1 in their circle" : `${nConn} in their circle`}
                 </button>
               )}
               {likes && (
@@ -15869,7 +15876,7 @@ function MusicianProfile({ student, conservatory, connCount, onBack, onMessage, 
         {conns ? (
           <section className="mp-sec" ref={connRef}>
             <div className="mp-h-row">
-              <h2 className="mp-h">Connections</h2>
+              <h2 className="mp-h">Circle</h2>
               {conns.list.length > 4
                 ? <button type="button" className="mp-see" onClick={() => setAllConn((v) => !v)}>{allConn ? "Show less" : `See all (${conns.list.length})`}</button>
                 : <span className="mp-n">{conns.list.length}</span>}
@@ -15878,7 +15885,7 @@ function MusicianProfile({ student, conservatory, connCount, onBack, onMessage, 
               <div key={p.id} className="mp-conn-req">
                 <button type="button" className="nx-grow" onClick={() => conns.onOpen(p.id)}>
                   <NxFace m={{ name: p.name, photoUrl: p.photo }} size={44} />
-                  <span><b data-no-translate="">{p.name}{p.verified && <NxVerified size={17} />}</b><em>Wants to connect</em></span>
+                  <span><b data-no-translate="">{p.name}{p.verified && <NxVerified size={17} />}</b><em>Wants to join your circle</em></span>
                 </button>
                 <span className="mp-row-acts">
                   <button type="button" className="is-yes" onClick={() => conns.onAccept(p.connId)}>Accept</button>
@@ -15887,7 +15894,7 @@ function MusicianProfile({ student, conservatory, connCount, onBack, onMessage, 
               </div>
             ))}
             {conns.list.length === 0 && conns.incoming.length === 0 && (
-              <p className="mp-quiet">No connections yet. Find musicians on the Network page and tap Connect.</p>
+              <p className="mp-quiet">Your circle is empty. Find musicians on the Network page and tap Add to circle.</p>
             )}
             {/* The same rows as the globe's and the profile's people panels. */}
             {shownConn.map((p) => (
@@ -15977,9 +15984,9 @@ function MusicianProfile({ student, conservatory, connCount, onBack, onMessage, 
 
       {/* The same sheet the globe opens for people at one place. */}
       {connSheet && (
-        <NxSheet title={connSheet === "loading" ? "Connections" : connSheet.length === 1 ? "1 connection" : `${connSheet.length} connections`} onClose={() => setConnSheet(null)}>
+        <NxSheet title={connSheet === "loading" ? "Circle" : connSheet.length === 1 ? "1 in their circle" : `${connSheet.length} in their circle`} onClose={() => setConnSheet(null)}>
           {connSheet === "loading" ? <p className="mp-quiet" style={{ padding: "8px 4px" }}>Loading…</p>
-            : connSheet.length === 0 ? <p className="mp-quiet" style={{ padding: "8px 4px" }}>No connections to show.</p>
+            : connSheet.length === 0 ? <p className="mp-quiet" style={{ padding: "8px 4px" }}>No one in your circle to show.</p>
             : connSheet.map((p) => {
               const c = findConservatory(p.conservatoryId);
               return (
@@ -16012,7 +16019,7 @@ function MyConnections({ list, incoming, onOpen, onAccept, onDecline }) {
   return (
     <div className="mc-card">
       <div className="mc-head">
-        <span className="mc-label">Connections</span>
+        <span className="mc-label">Circle</span>
         <span className="mc-count">{list.length}</span>
       </div>
       {incoming.length > 0 && (
@@ -16021,7 +16028,7 @@ function MyConnections({ list, incoming, onOpen, onAccept, onDecline }) {
             <div key={p.id} className="mc-row">
               <button type="button" className="mc-who" onClick={() => onOpen(p.id)}>
                 {face(p)}
-                <span><b>{p.name}</b><em>Wants to connect</em></span>
+                <span><b>{p.name}</b><em>Wants to join your circle</em></span>
               </button>
               <span className="mc-acts">
                 <button type="button" className="tm-conn-yes" onClick={() => onAccept(p.connId)}>Accept</button>
@@ -16032,7 +16039,7 @@ function MyConnections({ list, incoming, onOpen, onAccept, onDecline }) {
         </div>
       )}
       {list.length === 0 ? (
-        <p className="mc-empty">No connections yet. Find musicians in Network → Nearby or All and tap Connect.</p>
+        <p className="mc-empty">Your circle is empty. Find musicians in Network → Nearby or All and tap Add to circle.</p>
       ) : (
         <div className="mc-list">
           {list.map((p) => (
@@ -17818,7 +17825,7 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
         )}
         <span className="artium-net-right">
           <button type="button" className="artium-net-count tm-count-btn" onClick={openMyProfile}
-            title="My profile" aria-label={`My profile — ${learnerTeacherCount} connections`}>
+            title="My profile" aria-label={`My profile — ${learnerTeacherCount} in my circle`}>
             {MODERN ? <MeCounter photoUrl={learner?.photoUrl || avatarPhotoUrl} name={learner?.name || avatarName} count={learnerTeacherCount} /> : <><Users size={15} strokeWidth={1.8} />{memberCount}</>}
           </button>
           <button
