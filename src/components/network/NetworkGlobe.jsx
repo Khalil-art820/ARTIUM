@@ -3,7 +3,8 @@ import Globe from "react-globe.gl";
 import * as THREE from "three";
 
 /**
- * The Network tab's globe: a night Earth in the app's teal — deep ocean,
+ * The Network tab's globe. Today (v9, 2026-12-22): a bright map Earth in the
+ * owner's map colours — see EARTH_URL below. Its history: a night Earth in the app's teal — deep ocean,
  * green land with lit coastlines, and gold city lights that glow on the shaded
  * side too (NASA Black Marble 2016 lights over Natural Earth 10m coastlines and lakes,
  * recoloured with gold continent borders into public/earth-*-artium-v4.jpg
@@ -18,17 +19,24 @@ import * as THREE from "three";
  * own visibility test, so a face never floats through the sphere.
  */
 
-const EARTH_URL = "/earth-night-artium-v8.jpg";      // v8: "Mix B" — charcoal sea, light grey land, cities as dark amber dots (owner, 2026-12-10); v7: Ocean blues; v6: teal
-const LIGHTS_URL = "/earth-lights-artium-v6.jpg";
-const EARTH_HD_URL = "/earth-night-artium-hd-v8.jpg";     // 8192 x 4096
-const LIGHTS_HD_URL = "/earth-lights-artium-hd-v6.jpg";   // 8192 x 4096
+// v9: the owner's map colours (2026-12-22): cyan sea lighter over shallow water,
+// mint land, cream where dry, white ice; coastlines and lakes drawn from Natural
+// Earth 10m at each size (scripts/globe-map-colours.py). v8: "Mix B" — charcoal
+// sea, light grey land, amber city dots (2026-12-10); v7: Ocean blues; v6: teal.
+const EARTH_URL = "/earth-night-artium-v9.jpg";
+const EARTH_HD_URL = "/earth-night-artium-hd-v9.jpg";     // 8192 x 4096
 // Regional HD tiles (scripts/globe-hd-tiles.py): 15 x 15 degree squares at
 // 2048 px, about 6x the 8K map, laid over the globe where you zoom past what
 // the 8K map can show sharply. Only land squares exist; the list is index.json.
 const TILE_BASE = "/globe-tiles/v4/";   // grey lines, desert levelled to the 8K map (v2: white, v1: gold)
-const TILE_NIGHT_BASE = "/globe-tiles/v6/";   // v4's night tiles in "Mix B" (v5: Ocean blues); lights and index stay in v4
-// The cities are drawn into the Mix B pictures as dots, so the lights no longer glow on top.
-const LIGHTS_GLOW = 0;
+const TILE_NIGHT_BASE = "/globe-tiles/v7/";   // the map colours, same squares as v4 (v6: "Mix B", v5: Ocean blues); the index stays in v4
+// Light on the map pictures (owner's map colours, 2026-12-22): the direct light
+// at 62% plus the picture's own glow at 40%, so the shaded side keeps the chosen
+// colours (sea #51B3D8 at the lower edge instead of a grey #48A0C1; top #60CFF8)
+// while the globe still reads as a sphere. Towns are drawn into the pictures,
+// so the old city-lights pictures are no longer loaded.
+const MAP_DIFFUSE = 0.62;
+const MAP_GLOW = 0.4;
 const TILE_ALT = 0.55;     // below this altitude the tiles take over
 const TILE_MAX = 8;        // at most this many in memory (each ~40 MB on the GPU)
 const MINT = "#42C9B8";
@@ -233,16 +241,14 @@ export default function NetworkGlobe({ members, links = [], conservatories, focu
   }, []);
 
 
-  // The globe image is the lit texture; the lights alone are also the
-  // emissive map, so cities keep glowing where the light falls away.
-  const material = React.useMemo(() => {
-    const lights = new THREE.TextureLoader().load(LIGHTS_URL);
-    lights.colorSpace = THREE.SRGBColorSpace;
-    return new THREE.MeshPhongMaterial({
-      color: new THREE.Color("#FFFFFF"), emissive: new THREE.Color("#FFFFFF"), emissiveMap: lights, emissiveIntensity: LIGHTS_GLOW,
-      shininess: 8, specular: new THREE.Color("#1A1A1A"),
-    });
-  }, []);
+  // The globe image is the lit texture and also its own faint glow (MAP_GLOW),
+  // with the direct light turned down to match (MAP_DIFFUSE): the side away from
+  // the light keeps its colours instead of going grey. The library resets the
+  // colour once its image loads, so both are applied again in the sharpen step.
+  const material = React.useMemo(() => new THREE.MeshPhongMaterial({
+    color: new THREE.Color(MAP_DIFFUSE, MAP_DIFFUSE, MAP_DIFFUSE), emissive: new THREE.Color("#FFFFFF"), emissiveIntensity: MAP_GLOW,
+    shininess: 8, specular: new THREE.Color("#1A1A1A"),
+  }), []);
   React.useEffect(() => () => { material.emissiveMap?.dispose(); material.dispose(); }, [material]);
 
   // Camera, controls, frame budget, and pausing when off-screen.
@@ -290,20 +296,26 @@ export default function NetworkGlobe({ members, links = [], conservatories, focu
       }, { threshold: 0.01 });
       io.observe(wrapRef.current);
     }
-    // Sharp map at a slant: full anisotropic filtering on both textures (the
-    // globe image arrives a moment after ready, so wait for it).
+    // Sharp map at a slant: full anisotropic filtering (the globe image arrives
+    // a moment after ready, so wait for it). Then the map's own glow and the
+    // turned-down direct light (see `material`), which the library's image
+    // load resets.
     let tries = 0;
     const sharpen = setInterval(() => {
       try {
         const max = g.renderer().capabilities.getMaxAnisotropy();
         // `material` is the one passed as globeMaterial; the library puts the
         // globe image on it as .map.
-        let done = true;
-        for (const tex of [material.map, material.emissiveMap]) {
-          if (!tex) { done = false; continue; }
+        const tex = material.map;
+        if (tex) {
           if (tex.anisotropy !== max) { tex.anisotropy = max; tex.needsUpdate = true; }
+          if (material.emissiveMap !== tex || !material.color) {
+            material.emissiveMap = tex;
+            material.color = new THREE.Color(MAP_DIFFUSE, MAP_DIFFUSE, MAP_DIFFUSE);
+            material.needsUpdate = true;
+          }
         }
-        if (done || ++tries > 40) clearInterval(sharpen);
+        if (tex || ++tries > 40) clearInterval(sharpen);
       } catch { clearInterval(sharpen); }
     }, 250);
     return () => { detach && detach(); io && io.disconnect(); clearTimeout(idleTimer.current); clearInterval(sharpen); };
@@ -319,7 +331,7 @@ export default function NetworkGlobe({ members, links = [], conservatories, focu
     try { globeRef.current.renderer().setPixelRatio(Math.min(dpr, zoomedIn ? 3 : 1.75)); } catch { /* not ready */ }
   }, [ready, zoomedIn]);
 
-  // The first zoom-in swaps in the 8K map and lights (about 2.2 MB, fetched only then),
+  // The first zoom-in swaps in the 8K map (about 3.1 MB, fetched only then),
   // on devices whose GPU takes a texture that size. It stays for the visit.
   const hdLoaded = React.useRef(false);
   React.useEffect(() => {
@@ -336,12 +348,10 @@ export default function NetworkGlobe({ members, links = [], conservatories, focu
     const prep = (tex) => { tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = aniso; return tex; };
     loader.load(EARTH_HD_URL, (tex) => {
       const old = material.map;
-      material.map = prep(tex); material.needsUpdate = true;
-      if (old && old !== tex) old.dispose();
-    });
-    loader.load(LIGHTS_HD_URL, (tex) => {
-      const old = material.emissiveMap;
-      material.emissiveMap = prep(tex); material.needsUpdate = true;
+      material.map = prep(tex);
+      material.emissiveMap = tex;   // the map is its own glow (see `material`)
+      material.color = new THREE.Color(MAP_DIFFUSE, MAP_DIFFUSE, MAP_DIFFUSE);
+      material.needsUpdate = true;
       if (old && old !== tex) old.dispose();
     });
   }, [ready, zoomedIn, material]);
@@ -405,7 +415,7 @@ export default function NetworkGlobe({ members, links = [], conservatories, focu
       geo.setAttribute("normal", new THREE.Float32BufferAttribute(nrm, 3));   // straight out, as on the globe
       geo.setIndex(idx);
       const mat = new THREE.MeshPhongMaterial({
-        color: new THREE.Color("#FFFFFF"), emissive: new THREE.Color("#FFFFFF"), emissiveIntensity: LIGHTS_GLOW,
+        color: new THREE.Color(MAP_DIFFUSE, MAP_DIFFUSE, MAP_DIFFUSE), emissive: new THREE.Color("#FFFFFF"), emissiveIntensity: MAP_GLOW,
         shininess: 8, specular: new THREE.Color("#1A1A1A"), transparent: true, opacity: 0, side: THREE.DoubleSide,
         polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
       });
@@ -414,14 +424,15 @@ export default function NetworkGlobe({ members, links = [], conservatories, focu
       const t = { mesh, seen: now };
       map.set(name, t);
       scene.add(mesh);
-      // Shown once both images are in, so a half-loaded tile never flashes.
+      // Shown once its image is in, so a half-loaded tile never flashes. The
+      // image is also its own glow, as on the globe (see `material`).
       const loader = new THREE.TextureLoader();
       const aniso = renderer.capabilities.getMaxAnisotropy();
       const prep = (tex) => { tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = aniso; return tex; };
-      let n = 0;
-      const done = () => { if (++n === 2 && map.get(name) === t) { mat.opacity = 1; mat.transparent = false; mat.needsUpdate = true; } };
-      loader.load(`${TILE_NIGHT_BASE}${name}-night.jpg`, (tex) => { mat.map = prep(tex); mat.needsUpdate = true; done(); });
-      loader.load(`${TILE_BASE}${name}-lights.jpg`, (tex) => { mat.emissiveMap = prep(tex); mat.needsUpdate = true; done(); });
+      loader.load(`${TILE_NIGHT_BASE}${name}-night.jpg`, (tex) => {
+        mat.map = prep(tex); mat.emissiveMap = tex; mat.needsUpdate = true;
+        if (map.get(name) === t) { mat.opacity = 1; mat.transparent = false; mat.needsUpdate = true; }
+      });
     }
     // Free the least recently seen beyond the cap.
     if (map.size > TILE_MAX) {

@@ -1961,8 +1961,9 @@ html.theme-modern .terms-progress span span{height:auto;padding:0;border:0;backg
    "People you may know …" headings in black; the globe's loading disc and the
    faces' glow on it in the Ocean blues (the globe itself: v7 textures). */
 html.theme-modern .pk-title{color:#000000 !important}
-/* Mix B globe (owner, 2026-12-10): charcoal and light grey, Ocean accents. */
-html.theme-modern .nx-globe-skel span{background:radial-gradient(circle at 38% 32%,#4A5058,#2E343A 60%,#1C2126)}
+/* Map-colours globe (owner, 2026-12-22): cyan sea, mint land; the loading disc in the same cyan.
+   (Mix B, 2026-12-10, was charcoal and light grey.) */
+html.theme-modern .nx-globe-skel span{background:radial-gradient(circle at 38% 32%,#A3E1F8,#5CC9F2 60%,#3FB0DC)}
 @keyframes ngGlow{from{filter:drop-shadow(0 0 3px rgba(19,117,173,.45))}to{filter:drop-shadow(0 0 8px rgba(19,117,173,.75))}}
 @media (prefers-reduced-motion:reduce){html.theme-modern .ng-marker .ng-face,html.theme-modern .ng-marker .ng-group{filter:drop-shadow(0 0 6px rgba(19,117,173,.65))}}
 /* Continent names: dark with a white halo, readable on the light land and the charcoal sea's edge. */
