@@ -14333,7 +14333,7 @@ function NxMusicianCard({ m, reason = "", mutual = 0, sample, state, onOpen, onC
               </span>
               <span>{(() => {
                 const name = sample ? (sample.name || "").split(" ")[0] : "Someone";
-                return mutual === 1 ? `${name} is in both your circles` : `${name} and ${mutual - 1} others in both your circles`;
+                return mutual === 1 ? `${name} is in both your circles` : mutual === 2 ? `${name} and 1 other in both your circles` : `${name} and ${mutual - 1} others in both your circles`;
               })()}</span>
             </span>
           )}
