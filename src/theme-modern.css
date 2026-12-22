@@ -2022,3 +2022,9 @@ html.theme-modern .pk .mc-dot::before{content:"·";position:static;display:inlin
 html.theme-modern .pk .mc-tags{margin-top:6px;max-height:22px;overflow:hidden}
 html.theme-modern .pk .mc-actions{margin:8px 0 0 !important}
 html.theme-modern .pk .mc-btn{height:32px}
+/* Contrast (owner, 2026-12-23): the section behind the cards in a soft neutral
+   grey (no cream on this page), the cards pure white. Conservatory names wrap
+   onto as many lines as they need instead of ending in "…". */
+html.theme-modern .pk,html.theme-modern .pk-sec,html.theme-modern .pk .mc-list{background:#F2F3F4 !important}
+html.theme-modern .pk .mc{background:#FFFFFF !important;border-color:#E3E5E7 !important}
+html.theme-modern .pk .mc-school{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.3;text-wrap:balance}
