@@ -2028,3 +2028,7 @@ html.theme-modern .pk .mc-btn{height:32px}
 html.theme-modern .pk,html.theme-modern .pk-sec,html.theme-modern .pk .mc-list{background:#F2F3F4 !important}
 html.theme-modern .pk .mc{background:#FFFFFF !important;border-color:#E3E5E7 !important}
 html.theme-modern .pk .mc-school{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.3;text-wrap:balance}
+/* Musicians' names wrap too (owner, 2026-12-23); the verified tick follows the last word. */
+html.theme-modern .pk .mc-name{display:block !important;height:auto;white-space:normal;text-align:center;text-wrap:balance;overflow-wrap:anywhere;hyphens:auto;-webkit-hyphens:auto}
+html.theme-modern .pk .mc-name > span:first-child{display:inline;white-space:normal;overflow:visible;text-overflow:clip}
+html.theme-modern .pk .mc-name .nx-verified{display:inline-flex;vertical-align:-2px;margin-left:4px}
