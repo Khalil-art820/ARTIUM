@@ -2004,3 +2004,21 @@ html.theme-modern .tm-side-tools .artium-net-puck.tm-notif-btn{position:relative
 /* The shared empty message in the new design: the "No teachers yet" card,
    sitting inside whatever page padding is already there. */
 html.theme-modern .tm-side-empty.tm-empty-card{margin:12px 0 16px}
+
+/* ---- Suggestion cards under the globe (owner, 2026-12-23): no shadow, and
+   closer to a square (was 165 x 297 on a phone, 1.8 times taller than wide).
+   A hairline border keeps them apart on the white page; a smaller photo, city
+   and level on one line, the tags on one row (a tag that doesn't fit is left
+   out rather than wrapping) and tighter spacing take the height down. */
+html.theme-modern .pk .mc{box-shadow:none !important;border-color:#E4E4E4 !important;padding:10px 10px 10px}
+html.theme-modern .pk .mc-photo{width:56px !important;height:56px !important}
+html.theme-modern .pk .mc-photo img,html.theme-modern .pk .mc-photo b{font-size:18px}
+html.theme-modern .pk .mc-main{margin-top:6px}
+html.theme-modern .pk .mc-meta > span{flex-direction:row;justify-content:center;max-width:100%}
+html.theme-modern .pk .mc-meta > span > span{flex:0 1 auto;min-width:0}
+html.theme-modern .pk .mc-meta > span > span:first-child{flex-shrink:0;max-width:72%;text-align:right}
+html.theme-modern .pk .mc-meta > span > span.mc-dot{text-align:left}
+html.theme-modern .pk .mc-dot::before{content:"·";position:static;display:inline;padding:0 4px}
+html.theme-modern .pk .mc-tags{margin-top:6px;max-height:22px;overflow:hidden}
+html.theme-modern .pk .mc-actions{margin:8px 0 0 !important}
+html.theme-modern .pk .mc-btn{height:32px}
