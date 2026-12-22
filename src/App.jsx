@@ -7927,7 +7927,7 @@ function PianistDiscover({ students, onOpen, bell = null }) {
                         <span className="mc-name"><span data-no-translate="">{p.name}</span>{p.conservatoryVerified && <NxVerified size={18} />}</span>
                         {level && <span className="mc-school" data-no-translate="">{level}</span>}
                         {place && <span className="mc-school">{place}</span>}
-                        <span className="mc-tags"><span className="mc-tag"><Piano size={14} strokeWidth={1.8} />Piano</span></span>
+                        <span className="mc-tags"><span className="mc-tag"><Music2 size={14} strokeWidth={1.8} />Piano</span></span>
                         {p.bio && <span className="mc-bio" data-no-translate="">{p.bio}</span>}
                       </span>
                     </span>
@@ -14319,7 +14319,7 @@ function NxMusicianCard({ m, reason = "", mutual = 0, sample, state, onOpen, onC
           )}
           {tags.length > 0 && (
             <span className="mc-tags">
-              {tags.map((t, i) => <span key={t} className="mc-tag">{i < m.instrumentList.length && (/piano/i.test(t) ? <Piano size={14} strokeWidth={1.8} /> : <Music2 size={14} strokeWidth={1.8} />)}{t}</span>)}
+              {tags.map((t, i) => <span key={t} className="mc-tag">{i < m.instrumentList.length && <Music2 size={14} strokeWidth={1.8} />}{t}</span>)}
             </span>
           )}
           {m.bio && <span className="mc-bio" data-no-translate="">{m.bio}</span>}
@@ -14897,7 +14897,9 @@ function NetworkExplorer({ students, allCons, myId, myConservatoryId, onOpenStud
           <button type="button" role="radio" aria-checked={demoGlobe} className={demoGlobe ? "is-on" : ""} onClick={() => { if (!demoGlobe) toggleDemo(); }}>Demo</button>
         </div>
       )}
-      {demoGlobe && <p className="nx-demo-note">Demo: made-up musicians to try the globe. Nothing is sent.</p>}
+      {/* Always takes its line (hidden on My network), so switching back from Demo
+          doesn't move the switch or the cards below (owner, 2026-12-23). */}
+      {(canDemo || demoGlobe) && <p className="nx-demo-note" style={demoGlobe ? undefined : { visibility: "hidden" }} aria-hidden={demoGlobe ? undefined : "true"}>Demo: made-up musicians to try the globe. Nothing is sent.</p>}
 
       {/* Students: people you may know (LinkedIn-style). Learners and guests:
           the teacher carousel as before. */}
@@ -14955,7 +14957,7 @@ function NetworkExplorer({ students, allCons, myId, myConservatoryId, onOpenStud
                     {(m.placeName || m.placeCountry) && <span className="mc-school">{[m.placeName, m.placeCountry].filter(Boolean).join(", ")}</span>}
                     {inst && (
                       <span className="mc-tags">
-                        <span className="mc-tag">{/piano/i.test(inst) ? <Piano size={14} strokeWidth={1.8} /> : <Music2 size={14} strokeWidth={1.8} />}{inst}</span>
+                        <span className="mc-tag"><Music2 size={14} strokeWidth={1.8} />{inst}</span>
                       </span>
                     )}
                     {blurb && <span className="mc-bio" data-no-translate="">{blurb}</span>}

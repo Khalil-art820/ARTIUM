@@ -2014,12 +2014,12 @@ html.theme-modern .pk .mc{box-shadow:none !important;border-color:#E4E4E4 !impor
 html.theme-modern .pk .mc-photo{width:68px !important;height:68px !important}
 html.theme-modern .pk .mc-photo img,html.theme-modern .pk .mc-photo b{font-size:22px}
 html.theme-modern .pk .mc-main{margin-top:6px}
-html.theme-modern .pk .mc-meta > span{flex-direction:row;justify-content:center;max-width:100%}
-html.theme-modern .pk .mc-meta > span > span{flex:0 1 auto;min-width:0}
-html.theme-modern .pk .mc-meta > span > span:first-child{flex-shrink:0;max-width:72%;text-align:right}
-html.theme-modern .pk .mc-meta > span > span.mc-dot{text-align:left}
-html.theme-modern .pk .mc-dot::before{content:"·";position:static;display:inline;padding:0 4px}
-html.theme-modern .pk .mc-tags{margin-top:6px;max-height:22px;overflow:hidden}
+/* City and level read in full (owner, 2026-12-23): the city on one line, the
+   level under it, each wrapping only if it is longer than the card, never "…". */
+html.theme-modern .pk .mc-meta{overflow:visible}
+html.theme-modern .pk .mc-meta > span{display:flex;flex-direction:column;align-items:center;max-width:100%}
+html.theme-modern .pk .mc-meta > span > span{display:block;max-width:100%;overflow:visible;white-space:normal;text-overflow:clip;text-align:center;text-wrap:balance}
+html.theme-modern .pk .mc-tags{margin-top:6px;max-height:none;overflow:visible}
 html.theme-modern .pk .mc-actions{margin:8px 0 0 !important}
 html.theme-modern .pk .mc-btn{height:32px}
 /* Contrast (owner, 2026-12-23): the section behind the cards in a soft neutral
@@ -2032,3 +2032,5 @@ html.theme-modern .pk .mc-school{white-space:normal;overflow:visible;text-overfl
 html.theme-modern .pk .mc-name{display:block !important;height:auto;white-space:normal;text-align:center;text-wrap:balance;overflow-wrap:anywhere;hyphens:auto;-webkit-hyphens:auto}
 html.theme-modern .pk .mc-name > span:first-child{display:inline;white-space:normal;overflow:visible;text-overflow:clip}
 html.theme-modern .pk .mc-name .nx-verified{display:inline-flex;vertical-align:-2px;margin-left:4px}
+/* Every tag shows (wrapping to a second row) and the "Also loves ..." line wraps (owner, 2026-12-23). */
+html.theme-modern .pk .mc-why{white-space:normal;overflow:visible;text-overflow:clip;text-wrap:balance}
