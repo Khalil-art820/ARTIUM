@@ -2011,8 +2011,8 @@ html.theme-modern .tm-side-empty.tm-empty-card{margin:12px 0 16px}
    and level on one line, the tags on one row (a tag that doesn't fit is left
    out rather than wrapping) and tighter spacing take the height down. */
 html.theme-modern .pk .mc{box-shadow:none !important;border-color:#E4E4E4 !important;padding:10px 10px 10px}
-html.theme-modern .pk .mc-photo{width:56px !important;height:56px !important}
-html.theme-modern .pk .mc-photo img,html.theme-modern .pk .mc-photo b{font-size:18px}
+html.theme-modern .pk .mc-photo{width:68px !important;height:68px !important}
+html.theme-modern .pk .mc-photo img,html.theme-modern .pk .mc-photo b{font-size:22px}
 html.theme-modern .pk .mc-main{margin-top:6px}
 html.theme-modern .pk .mc-meta > span{flex-direction:row;justify-content:center;max-width:100%}
 html.theme-modern .pk .mc-meta > span > span{flex:0 1 auto;min-width:0}
