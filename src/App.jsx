@@ -15986,7 +15986,7 @@ function MusicianProfile({ student, conservatory, connCount, onBack, onMessage, 
       {connSheet && (
         <NxSheet title={connSheet === "loading" ? "Circle" : connSheet.length === 1 ? "1 in their circle" : `${connSheet.length} in their circle`} onClose={() => setConnSheet(null)}>
           {connSheet === "loading" ? <p className="mp-quiet" style={{ padding: "8px 4px" }}>Loading…</p>
-            : connSheet.length === 0 ? <p className="mp-quiet" style={{ padding: "8px 4px" }}>No one in your circle to show.</p>
+            : connSheet.length === 0 ? <p className="mp-quiet" style={{ padding: "8px 4px" }}>No one in their circle to show.</p>
             : connSheet.map((p) => {
               const c = findConservatory(p.conservatoryId);
               return (
