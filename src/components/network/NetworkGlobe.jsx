@@ -81,7 +81,7 @@ const FAN_ALTITUDE = 0.95;
 const DEEP_ALTITUDE = 0.3;   // every city its own marker below this   // the same "zoomed in" as the HD map swap
 const MAX_MARKERS = 60;
 const PX_PER_DEG = 7.2;
-const BUBBLE_PX = 52;        // a one-face bubble and its +N, with a margin
+const BUBBLE_PX = 62;        // a one-face bubble and its +N, with a margin (faces 28% larger, owner 2026-12-23)
 const degFor = (px, altitude) => (px * altitude) / PX_PER_DEG;
 // Distance in degrees, longitude shrunk toward the poles.
 const dist = (a, b) => Math.hypot(a.lat - b.lat, (a.lng - b.lng) * Math.max(0.15, Math.cos((a.lat * Math.PI) / 180)));
@@ -163,9 +163,9 @@ function groupMarkers(members, altitude, selectedId) {
     const n = c.members.length;
     c.ring = zoomedIn && c.places.length === 1 && n > 1 && n <= FAN_MAX;
     c.ringPx = Math.max(30, (n * 33) / (2 * Math.PI));   // room for the city name in the middle
-    c.rPx = n === 1 ? 22 : c.ring ? c.ringPx + 18 : 28;   // face (+label) or one-face bubble
+    c.rPx = n === 1 ? 27 : c.ring ? c.ringPx + 18 : 33;   // face (+label) or one-face bubble
   }
-  const items = selected ? [{ lat: selected.lat, lng: selected.lng, rPx: 24, fixed: true }, ...clusters] : clusters;
+  const items = selected ? [{ lat: selected.lat, lng: selected.lng, rPx: 30, fixed: true }, ...clusters] : clusters;
   // At deep zoom the rare overlapping cities are nudged apart.
   if (deep) relax(items, altitude);
   if (selected) out.push({ kind: "member", id: selected.id, lat: items[0].lat, lng: items[0].lng, member: selected, selected: true, place: selected.placeName || "" });
@@ -667,14 +667,14 @@ export default function NetworkGlobe({ members, links = [], conservatories, focu
             if (d.kind === "member") {
               const m = d.member;
               el.setAttribute("aria-label", `${m.name}${m.instrumentLabel ? `, ${m.instrumentLabel}` : ""}`);
-              el.innerHTML = faceHTML(m, d.selected ? 32 : 25, d.selected ? 4 : 2) + (d.place ? `<span class="ng-place">${esc(d.place)}</span>` : "");
+              el.innerHTML = faceHTML(m, d.selected ? 40 : 32, d.selected ? 4 : 2) + (d.place ? `<span class="ng-place">${esc(d.place)}</span>` : "");
               el.__tap = () => onSelectMember(m.id);
               el.onclick = (e) => { e.stopPropagation(); el.__tap(); };
             } else {
               // One portrait (the first in order: the earliest connection), a
               // "+N" for everyone else here, and the city (or "N cities").
               el.setAttribute("aria-label", `${d.members.length} musicians${d.place ? ` in ${d.place}` : " here"} — open the list`);
-              el.innerHTML = `<span class="ng-group">${faceHTML(d.members[0], 23, 2)}<span class="ng-more">+${d.members.length - 1}</span></span>`
+              el.innerHTML = `<span class="ng-group">${faceHTML(d.members[0], 30, 2)}<span class="ng-more">+${d.members.length - 1}</span></span>`
                 + (d.place ? `<span class="ng-place">${esc(d.place)}</span>` : "");
               el.__tap = () => onSelectGroup(d.members);
               el.onclick = (e) => { e.stopPropagation(); el.__tap(); };
