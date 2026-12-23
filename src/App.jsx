@@ -14288,6 +14288,8 @@ function useMutualConnections(myId) {
 // the size, reads the cards' real heights, then sets the tallest as --mc-h on
 // that section's list (the stylesheet's min-height for its cards); releasing
 // first keeps it from ever growing on its own. The button stays at the bottom.
+// Rule (owner, 2026-12-23): cards side by side have their tags on the same
+// line: in each row, the tags drop to the line of the lowest ones (--tag-shift).
 function useEqualCardHeights(ref) {
   React.useLayoutEffect(() => {
     const root = ref.current;
@@ -14297,7 +14299,21 @@ function useEqualCardHeights(ref) {
       raf = 0;
       root.style.removeProperty("--mc-h");
       const lists = [...root.querySelectorAll(".mc-list")];
+      const cards = [...root.querySelectorAll(".mc")];
       lists.forEach((l) => l.style.removeProperty("--mc-h"));
+      cards.forEach((c) => c.style.removeProperty("--tag-shift"));
+      const rows = {};
+      cards.forEach((c) => {
+        const tags = c.querySelector(".mc-tags");
+        if (!tags) return;
+        const top = c.getBoundingClientRect().top;
+        const key = String(Math.round(top));
+        (rows[key] = rows[key] || []).push([c, tags.getBoundingClientRect().top - top]);
+      });
+      Object.values(rows).forEach((row) => {
+        const lowest = Math.max(...row.map(([, at]) => at));
+        row.forEach(([c, at]) => { if (lowest - at > 0.5) c.style.setProperty("--tag-shift", `${(lowest - at).toFixed(1)}px`); });
+      });
       const sizes = lists.map((l) => {
         let tallest = 0;
         l.querySelectorAll(".mc").forEach((c) => { tallest = Math.max(tallest, c.getBoundingClientRect().height); });

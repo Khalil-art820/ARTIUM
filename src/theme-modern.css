@@ -2074,3 +2074,5 @@ html.theme-modern .nx-spin-hint{width:max-content;max-width:calc(100% - 20px);wh
 html.theme-modern .nx-spin-hint > span{text-align:center;text-wrap:balance}
 /* Thicker arrows (owner, 2026-12-23). */
 html.theme-modern .nx-spin-hint svg{stroke-width:2.75}
+/* Tags level with the card beside them (owner, 2026-12-23): --tag-shift is set by the app per row. */
+html.theme-modern .pk .mc-tags{margin-top:calc(5px + var(--tag-shift, 0px))}
