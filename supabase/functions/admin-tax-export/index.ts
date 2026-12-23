@@ -20,7 +20,7 @@
 //   commission_eur     gross_eur minus net_to_teacher_eur (Artium's fee,
 //                      reduced proportionally by refunds)
 // Quarters follow the payment's created_at (Paris), the only payment date the
-// ledger keeps.
+// ledger keeps. The computation lives in ../_shared/dac7Totals.ts.
 //
 // Tax identifiers (tin, siret, vat, business_reg): decrypted only when the
 // caller holds the 'view_tax_ids' permission (has_admin_permission, evaluated
@@ -32,6 +32,7 @@
 // returned ('tax.export': year, rows, with_tax_ids, by); if the audit can't be
 // written nothing is returned. Identifier values are never logged.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { dac7Reportable, loadYearPayments, sumPayments } from "../_shared/dac7Totals.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -43,12 +44,6 @@ const CORS = {
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { ...CORS, "Content-Type": "application/json" } });
 }
-
-// DAC7 applies to residents of EU member states.
-const EU = new Set([
-  "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "HU", "IE",
-  "IT", "LV", "LT", "LU", "MT", "NL", "PL", "PT", "RO", "SK", "SI", "ES", "SE",
-]);
 
 // ---------------------------------------------------------------------
 // Decryption: same format as save-payout-profile. base64(0x01 || iv (12) ||
@@ -95,11 +90,6 @@ function cell(v: unknown) {
   return /[;"\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 const eur = (cents: number) => (cents / 100).toFixed(2).replace(".", ",");
-
-type Sums = { n: number; gross: number; commission: number; net: number };
-const zero = (): Sums => ({ n: 0, gross: 0, commission: 0, net: 0 });
-
-const parisMonth = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Paris", month: "numeric" });
 
 const COLUMNS = [
   "profile_id", "legal_first_name", "legal_last_name", "company_name", "legal_status", "birth_date",
@@ -160,41 +150,9 @@ Deno.serve(async (req) => {
     if (permError) throw new Error("permission check failed");
     const withTaxIds = allowed === true;
 
-    // ---- the year's paid lessons (Paris calendar year; January is +01:00) ----
-    const from = `${year}-01-01T00:00:00+01:00`;
-    const to = `${year + 1}-01-01T00:00:00+01:00`;
-    const perTeacher = new Map<string, { q: Sums[]; total: Sums }>();
-    for (let offset = 0; ; offset += 1000) {
-      const { data: rows, error } = await adminClient
-        .from("payments")
-        .select("teacher_profile_id, created_at, gross_amount_cents, teacher_amount_cents, refunded_cents")
-        .eq("kind", "lesson")
-        .in("status", ["paid", "partially_refunded"])
-        .not("teacher_profile_id", "is", null)
-        .gte("created_at", from)
-        .lt("created_at", to)
-        .order("created_at", { ascending: true })
-        .order("id", { ascending: true })
-        .range(offset, offset + 999);
-      if (error) throw new Error("payments read failed");
-      for (const r of rows ?? []) {
-        const gross = r.gross_amount_cents as number;
-        const refunded = Math.min(r.refunded_cents as number, gross);
-        const share = r.teacher_amount_cents as number;
-        const net = share - (gross > 0 ? Math.round(share * refunded / gross) : 0);
-        const grossNet = gross - refunded;
-        const quarter = Math.floor((Number(parisMonth.format(new Date(r.created_at as string))) - 1) / 3);
-        let t = perTeacher.get(r.teacher_profile_id as string);
-        if (!t) perTeacher.set(r.teacher_profile_id as string, t = { q: [zero(), zero(), zero(), zero()], total: zero() });
-        for (const s of [t.q[quarter], t.total]) {
-          s.n += 1;
-          s.gross += grossNet;
-          s.net += net;
-          s.commission += grossNet - net;
-        }
-      }
-      if (!rows || rows.length < 1000) break;
-    }
+    // ---- the year's paid lessons (Paris calendar year) ----
+    // Same computation as the teacher's yearly statement (tax-statement).
+    const perTeacher = sumPayments(await loadYearPayments(adminClient, year));
 
     // ---- who they are ----
     const ids = [...perTeacher.keys()];
@@ -246,7 +204,7 @@ Deno.serve(async (req) => {
       const c = compliance.get(id) ?? {};
       const t = taxIds.get(id);
       const money = perTeacher.get(id)!;
-      const reportable = c.residence_country ? (EU.has(c.residence_country) ? "yes" : "no") : "unknown";
+      const reportable = dac7Reportable(c.residence_country);
       // Blank stays blank; a value is hidden unless the caller holds the permission.
       const personal = (v: unknown) => (withTaxIds || v === null || v === undefined || v === "" ? v : "•••");
       const row: unknown[] = [

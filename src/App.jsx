@@ -89,6 +89,8 @@ import DirectMessages, { Thread as DmThread } from "./components/chat/DirectMess
 import { setLanguage, currentLanguage } from "./i18n/runtime.js";
 import PayoutSection from "./components/payout/PayoutSection.jsx";
 import { PO } from "./components/payout/tokens.js";
+import { StatementSheet } from "./components/payout/StatementView.jsx";
+import { taxStatement } from "./components/payout/statementApi.js";
 import { EligibleCountries, eligibleCountryNames } from "./components/payout/ui.jsx";
 // Dates in the chosen language (English keeps the day-month British order).
 const DATE_LOCALES = { en: "en-GB", de: "de-DE", es: "es-ES", fr: "fr-FR", nl: "nl-NL", it: "it-IT", "pt-BR": "pt-BR", pl: "pl-PL" };
@@ -22605,6 +22607,100 @@ function AdminTaxExport({ card }) {
       <button disabled={busy} onClick={doExport} style={adminBtn(true)}>{busy ? "Preparing…" : "Export CSV"}</button>
       {msg && <p className="text-sm" style={{ color: /^(Done|Refund requested)/.test(msg) ? OK_C : C.burgundy }}>{msg}</p>}
       <p className="text-sm" style={{ margin: "14px 0 0", color: C.ivoryDim }}>[Accountant to confirm] which teachers are reportable and whether amounts are reported gross or net.</p>
+      <AdminTaxStatements key={year} year={year} />
+    </div>
+  );
+}
+
+// The DAC7 copy each paid teacher gets by 31 January. Lives inside the Tax &
+// DAC7 card and follows its year (remounted when the year changes).
+const TAX_STATEMENT_ERR = {
+  forbidden: "This needs the tax-data permission (ask the owner).",
+  invalid_year: "That year isn't valid.",
+  not_found: "Nothing found for this teacher and year.",
+  not_published: "Publish this year's statements first.",
+  not_complete: "This year isn't over yet.",
+  no_email: "Your account has no email address to send the test to.",
+  server_error: "Something went wrong, or this isn't switched on yet. Please try again.",
+};
+
+function AdminTaxStatements({ year }) {
+  const [overview, setOverview] = useState(null);
+  const [loadErr, setLoadErr] = useState("");
+  const [pick, setPick] = useState("");
+  const [preview, setPreview] = useState(null);   // profile_id being previewed
+  const [busy, setBusy] = useState("");            // "test" | "publish" | "email"
+  const [msg, setMsg] = useState(null);            // { ok, text }
+  const errText = (code) => TAX_STATEMENT_ERR[code] || TAX_STATEMENT_ERR.server_error;
+
+  const load = React.useCallback(async () => {
+    const r = await taxStatement({ action: "admin_overview", year });
+    if (r.data) { setOverview(r.data); setLoadErr(""); } else setLoadErr(r.error);
+  }, [year]);
+  React.useEffect(() => { load(); }, [load]);
+
+  async function run(kind, body, done) {
+    setBusy(kind); setMsg(null);
+    const r = await taxStatement(body);
+    if (r.data) { setMsg({ ok: true, text: done(r.data) }); if (kind !== "test") await load(); }
+    else setMsg({ ok: false, text: errText(r.error) });
+    setBusy("");
+  }
+  const publish = () => {
+    if (!window.confirm(`Publish the ${year} statements? Every teacher paid in ${year} will be able to see their statement in the app.`)) return;
+    run("publish", { action: "admin_publish", year }, () => "Published.");
+  };
+
+  const o = overview;
+  const people = o?.people || [];
+  const paper = people.filter((p) => !p.paperless);
+  const text = { margin: "0 0 10px", color: C.ivoryDim };
+  return (
+    <div style={{ marginTop: 18, paddingTop: 14, borderTop: `1px solid ${C.inkLine}` }}>
+      <p style={{ margin: "0 0 8px", fontSize: 15, fontWeight: 700, color: C.ivory }}>Yearly statements to teachers</p>
+      {loadErr && <p className="text-sm" style={{ margin: "0 0 10px", color: C.burgundy }}>{errText(loadErr)}</p>}
+      {!o && !loadErr && <p className="text-sm" style={text}>Loading…</p>}
+      {o && <>
+        <p className="text-sm" style={{ ...text, color: C.ivory }}>
+          {o.teachers} {o.teachers === 1 ? "teacher" : "teachers"} paid in {year}; {o.paperless} by email, {o.paper} on paper.<br />
+          {o.published_at ? `Published on ${new Date(o.published_at).toLocaleDateString("en-GB")}` : "Not published"}.<br />
+          Emailed {o.emailed}, failed {o.email_failed}, {o.left_to_email} left.
+          {o.needs_review > 0 && <><br />{o.needs_review} need review: the first send may have gone out over a day ago, so they aren't sent again automatically. Check the Resend log, then mark each one sent or clear it to retry.</>}
+        </p>
+        {people.length > 0 && (
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 12 }}>
+            <select value={pick} onChange={(e) => { setPick(e.target.value); setMsg(null); }} aria-label="Teacher" style={{ flex: "1 1 200px", minWidth: 0, padding: "9px 12px", borderRadius: 10, border: `1px solid ${C.inkLine}`, background: warm("0.03"), color: C.ivory, fontSize: 14 }}>
+              <option value="">Choose a teacher…</option>
+              {people.map((p) => <option key={p.profile_id} value={p.profile_id} data-no-translate="">{p.name || "(no name)"}{p.email_status === "sent" ? " · emailed" : p.email_status === "failed" ? " · email failed" : p.email_status === "needs_review" ? " · needs review" : ""}</option>)}
+            </select>
+            <button disabled={!pick} onClick={() => setPreview(pick)} style={{ ...adminBtn(false), opacity: pick ? 1 : 0.5 }}>Preview</button>
+            <button disabled={!pick || !!busy} onClick={() => run("test", { action: "admin_send_test", year, profile_id: pick }, (d) => `Test sent to ${d.to}`)} style={{ ...adminBtn(false), opacity: pick ? 1 : 0.5 }}>{busy === "test" ? "Sending…" : "Send me a test email"}</button>
+          </div>
+        )}
+        {!o.published_at ? (
+          <div style={{ marginBottom: 10 }}>
+            <button disabled={!o.complete || !!busy} onClick={publish} style={{ ...adminBtn(true), opacity: o.complete ? 1 : 0.5, cursor: o.complete ? "pointer" : "default" }}>{busy === "publish" ? "Publishing…" : `Publish statements for ${year}`}</button>
+            {!o.complete && <p className="text-sm" style={{ ...text, margin: "6px 0 0" }}>Available from 1 January {year + 1}, once the year is over.</p>}
+          </div>
+        ) : (
+          <div style={{ marginBottom: 10 }}>
+            <button disabled={!!busy || !o.left_to_email} onClick={() => run("email", { action: "admin_email_batch", year }, (d) => `Sent ${d.sent}, failed ${d.failed}, ${d.left} left.`)} style={{ ...adminBtn(true), opacity: o.left_to_email ? 1 : 0.5 }}>{busy === "email" ? "Sending…" : `Email the statements (${o.left_to_email} left)`}</button>
+          </div>
+        )}
+      </>}
+      {msg && <p role="status" className="text-sm" style={{ margin: "0 0 10px", color: msg.ok ? OK_C : C.burgundy }}>{msg.text}</p>}
+      {paper.length > 0 && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 10 }}>
+          {paper.map((p) => (
+            <div key={p.profile_id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "7px 12px", border: `1px solid ${C.inkLine}`, borderRadius: 10, background: warm("0.03"), fontSize: 13, color: C.ivory }}>
+              <span style={{ overflowWrap: "anywhere" }}>Asked for paper: <b data-no-translate="">{p.name || "(no name)"}</b></span>
+              <button onClick={() => setPreview(p.profile_id)} style={adminBtn(false)}>Preview &amp; print</button>
+            </div>
+          ))}
+        </div>
+      )}
+      <p className="text-sm" style={{ margin: "4px 0 0", color: C.ivoryDim }}>[Accountant to confirm] the statement's content and wording before publishing.</p>
+      {preview && <StatementSheet request={{ action: "admin_statement", year, profile_id: preview }} adminPreview fontFamily={FONT_BODY} onClose={() => setPreview(null)} />}
     </div>
   );
 }

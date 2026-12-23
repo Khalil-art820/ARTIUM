@@ -4,6 +4,7 @@ import { PO } from "./tokens.js";
 import { DocGlyph, OkCircleIcon } from "./icons.jsx";
 import { Button, Checkbox, EligibleCountries, Hero, PoStyle, eligibleCountryNames } from "./ui.jsx";
 import PayoutFlow, { statusText } from "./PayoutFlow.jsx";
+import TaxStatements from "./TaxStatements.jsx";
 import { fetchPayoutAccount, fetchPayoutProfile, refreshStripeStatus } from "./api.js";
 
 // The body of Settings → Payout account: the entry card, the status card, and
@@ -185,6 +186,8 @@ function StatusView({ profile: p, account, compliance, countries, deps, onContin
         <p style={{ margin: "2px 0 0 29px", fontSize: 13, color: PO.textSecondary }}>Save paper, and get your documents online instead of in the mail.</p>
         {paperMsg && <p role="alert" style={{ margin: "6px 0 0 29px", fontSize: 13, color: PO.error }}>{paperMsg}</p>}
       </details>
+
+      <TaxStatements fontFamily={deps.fontFamily} />
 
       {/* "Update" takes the place of the old "Done" button (owner, 2026-12-20):
           the back arrow at the top already closes the page. */}
