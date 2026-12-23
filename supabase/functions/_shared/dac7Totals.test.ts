@@ -69,3 +69,14 @@ Deno.test("frozen figures round-trip, and a late refund shows as a difference", 
   assert.ok(!sameTotals(frozen, sumPayments([row(), row({ refunded_cents: 100 })]).get("t1")));
   assert.ok(!sameTotals(frozen, undefined));
 });
+
+Deno.test("sandbox payments are left out; live and unlinked ones count", () => {
+  const totals = sumPayments([
+    row({ checkout_session_id: "cs_test_a1" }),
+    row({ teacher_profile_id: "t2", checkout_session_id: "cs_test_b2" }),
+    row({ checkout_session_id: "cs_live_c3" }),
+    row({ checkout_session_id: null }),
+  ]);
+  assert.equal(totals.get("t1")!.total.n, 2);
+  assert.equal(totals.has("t2"), false);
+});

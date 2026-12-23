@@ -9,6 +9,15 @@
 //   commission  gross minus net
 // Quarters follow the payment's created_at (Paris), the only payment date the
 // ledger keeps.
+//
+// Sandbox payments are left out (owner, 2026-12-23): the live site and the
+// Stripe sandbox share one database, and the only marker of a sandbox payment
+// is its Checkout Session id ("cs_test_..." vs "cs_live_..."). A row with no
+// session id (the link failed after checkout) is kept: it can't be shown to
+// be a test, and leaving out a real lesson is the worse mistake.
+
+export const isSandboxPayment = (checkoutSessionId: string | null | undefined) =>
+  typeof checkoutSessionId === "string" && checkoutSessionId.startsWith("cs_test_");
 
 export type Sums = { n: number; gross: number; commission: number; net: number };
 export type TeacherTotals = { q: Sums[]; total: Sums };
@@ -18,6 +27,7 @@ export type PaymentRow = {
   gross_amount_cents: number;
   teacher_amount_cents: number;
   refunded_cents: number;
+  checkout_session_id?: string | null;
 };
 
 const zero = (): Sums => ({ n: 0, gross: 0, commission: 0, net: 0 });
@@ -27,6 +37,7 @@ const parisMonth = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Paris", 
 export function sumPayments(rows: PaymentRow[]): Map<string, TeacherTotals> {
   const perTeacher = new Map<string, TeacherTotals>();
   for (const r of rows) {
+    if (isSandboxPayment(r.checkout_session_id)) continue;
     const gross = r.gross_amount_cents;
     const refunded = Math.min(r.refunded_cents, gross);
     const share = r.teacher_amount_cents;
@@ -62,7 +73,7 @@ export async function loadYearPayments(client: any, year: number, teacherIds?: s
     for (let offset = 0; ; offset += 1000) {
       let query = client
         .from("payments")
-        .select("teacher_profile_id, created_at, gross_amount_cents, teacher_amount_cents, refunded_cents")
+        .select("teacher_profile_id, created_at, gross_amount_cents, teacher_amount_cents, refunded_cents, checkout_session_id")
         .eq("kind", "lesson")
         .in("status", ["paid", "partially_refunded"])
         .not("teacher_profile_id", "is", null)
