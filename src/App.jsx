@@ -14283,6 +14283,67 @@ function useMutualConnections(myId) {
   }, [myId]);
   return map;
 }
+// Every card in a list the height of the tallest one (owner, 2026-12-23). A
+// card's middle (.mc-main) grows to fill its grid row, so its natural height
+// is its height minus that free space; the tallest goes in --mc-h, which the
+// stylesheet uses as every card's min-height. The button stays at the bottom.
+function useEqualCardHeights(ref) {
+  React.useLayoutEffect(() => {
+    const root = ref.current;
+    if (!root || typeof ResizeObserver === "undefined") return undefined;
+    let raf = 0;
+    const measure = () => {
+      raf = 0;
+      let tallest = 0;
+      root.querySelectorAll(".mc").forEach((card) => {
+        const main = card.querySelector(".mc-main");
+        if (!main) return;
+        let bottom = 0;
+        for (const el of main.children) { const r = el.getBoundingClientRect(); if (r.height) bottom = Math.max(bottom, r.bottom); }
+        if (!bottom) return;
+        const slack = Math.max(0, main.getBoundingClientRect().bottom - bottom);
+        tallest = Math.max(tallest, card.getBoundingClientRect().height - slack);
+      });
+      const v = tallest ? `${Math.ceil(tallest)}px` : "";
+      if (root.style.getPropertyValue("--mc-h") !== v) {
+        if (v) root.style.setProperty("--mc-h", v); else root.style.removeProperty("--mc-h");
+      }
+    };
+    const ro = new ResizeObserver(() => { if (!raf) raf = requestAnimationFrame(measure); });
+    ro.observe(root);
+    root.querySelectorAll(".mc-main > *").forEach((el) => ro.observe(el));
+    measure();
+    return () => { ro.disconnect(); if (raf) cancelAnimationFrame(raf); };
+  });
+}
+// City and level: "City · Level" on one line when it fits the card, else the
+// city with the level under it (owner, 2026-12-23). A hidden one-line copy is
+// measured, so it follows the language and the card's width.
+function NxCardMeta({ place, year }) {
+  const ref = useRef(null);
+  const [one, setOne] = useState(false);
+  React.useLayoutEffect(() => {
+    const box = ref.current;
+    const twin = box && box.querySelector(".mc-twin > span");
+    const main = box && box.closest(".mc-main");
+    if (!twin || !main) { setOne(false); return undefined; }
+    const check = () => setOne(twin.offsetWidth <= main.clientWidth);
+    check();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const ro = new ResizeObserver(check);
+    ro.observe(twin); ro.observe(main);
+    return () => ro.disconnect();
+  }, [place, year]);
+  return (
+    <span className={`mc-meta${one ? " is-one" : ""}`} ref={ref}>
+      <span>
+        {place && <span><MapPin size={14} strokeWidth={1.7} />{place}</span>}
+        {year && <span className={place ? "mc-dot" : ""}>{year}</span>}
+      </span>
+      {place && year && <span className="mc-twin" aria-hidden="true"><span><span>{place}</span><span className="mc-dot">{year}</span></span></span>}
+    </span>
+  );
+}
 // One musician's networking card: round photo; name + verified, school,
 // place · year, instrument and style tags, a two-line bio; Connect (with its
 // pending and connected states) and an X for Not interested. The card opens
@@ -14311,12 +14372,7 @@ function NxMusicianCard({ m, reason = "", mutual = 0, sample, state, onOpen, onC
           {m.consName && <span className="mc-school" data-no-translate="">{m.consName}</span>}
           {/* Suggestions for you: why this person (what you have in common). */}
           {reason && <span className="mc-why">{reason}</span>}
-          {(place || m.year) && (
-            <span className="mc-meta"><span>
-              {place && <span><MapPin size={14} strokeWidth={1.7} />{place}</span>}
-              {m.year && <span className={place ? "mc-dot" : ""}>{m.year}</span>}
-            </span></span>
-          )}
+          {(place || m.year) && <NxCardMeta place={place} year={m.year} />}
           {tags.length > 0 && (
             <span className="mc-tags">
               {tags.map((t, i) => <span key={t} className="mc-tag">{i < m.instrumentList.length && <Music2 size={14} strokeWidth={1.8} />}{t}</span>)}
@@ -14455,9 +14511,11 @@ function NxPeopleYouMayKnow({ members: realMembers, myId, conn, consById, onOpen
     }
   }, [members, myId, dismissed, conn.byOther, mutualMap, me, consById]);
 
+  const pkRef = useRef(null);
+  useEqualCardHeights(pkRef);
   if (!sections.length) return <div className="nx-empty"><p>Everyone so far is in your circle — new musicians will show up here.</p></div>;
   return (
-    <div className="pk">
+    <div className="pk" ref={pkRef}>
       {sections.map((sec) => {
         // Four at first, four more each "Show more"; "Show less" once all are out.
         const count = Math.min(sec.people.length, open[sec.key] || 4);
@@ -14579,6 +14637,8 @@ function NetworkExplorer({ students, allCons, myId, myConservatoryId, onOpenStud
   const connLive = useConnections(learnerMode || connectionsOverride ? null : myId);
   const conn = connectionsOverride || connLive;
   const useConn = !learnerMode && conn.ready;
+  const learnerPkRef = useRef(null);
+  useEqualCardHeights(learnerPkRef);
   // Learner mode: everyone shown is a teacher, so no "Open to teach" toggle,
   // and no Nearby (a learner has no conservatory to measure from).
   const noun = learnerMode ? "teacher" : "musician";
@@ -14939,7 +14999,7 @@ function NetworkExplorer({ students, allCons, myId, myConservatoryId, onOpenStud
       ) : learnerMode ? (
         // Teachers as the musicians' cards: two to a row. The whole card is
         // one tap target; the black pill is the price, not a second button.
-        <div className="pk"><div className="mc-list" role="list">
+        <div className="pk" ref={learnerPkRef}><div className="mc-list" role="list">
           {list.map((m) => {
             const inst = (m.instrumentList && m.instrumentList[0]) || m.instrumentLabel;
             const blurb = m.teaching?.pitch || m.bio;

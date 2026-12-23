@@ -2045,3 +2045,16 @@ html.theme-modern .pk .mc-tags{margin-top:5px;gap:3px 4px}
 html.theme-modern .pk .mc-tag{height:20px}
 html.theme-modern .pk .mc-actions{margin:7px 0 0 !important}
 html.theme-modern .pk .mc-btn{height:30px}
+/* Same size for every card (owner, 2026-12-23): --mc-h is the tallest card's
+   natural height, measured by the app. */
+html.theme-modern .pk .mc{min-height:var(--mc-h,0)}
+/* Tags on one row: the ones that don't fit are left out (no "..."). */
+html.theme-modern .pk .mc-tags{max-height:20px;overflow:hidden}
+/* City and level on one line when they fit ("is-one", decided by the app from
+   a hidden one-line copy), else stacked. */
+html.theme-modern .pk .mc-meta{position:relative}
+html.theme-modern .pk .mc-meta > span.mc-twin{position:absolute;left:0;top:0;display:block;width:0;height:0;margin:0;padding:0;overflow:hidden;visibility:hidden;pointer-events:none}
+html.theme-modern .pk .mc-meta > span.mc-twin > span{position:static;display:inline-block;max-width:none;padding:0;white-space:nowrap}
+html.theme-modern .pk .mc-meta.is-one > span:first-child{flex-direction:row;justify-content:center}
+html.theme-modern .pk .mc-meta.is-one > span:first-child > span{white-space:nowrap}
+html.theme-modern .pk .mc-twin .mc-dot::before,html.theme-modern .pk .mc-meta.is-one .mc-dot::before{content:"·";position:static;display:inline;padding:0 4px}
