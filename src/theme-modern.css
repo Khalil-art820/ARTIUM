@@ -2034,3 +2034,14 @@ html.theme-modern .pk .mc-name > span:first-child{display:inline;white-space:nor
 html.theme-modern .pk .mc-name .nx-verified{display:inline-flex;vertical-align:-2px;margin-left:4px}
 /* Every tag shows (wrapping to a second row) and the "Also loves ..." line wraps (owner, 2026-12-23). */
 html.theme-modern .pk .mc-why{white-space:normal;overflow:visible;text-overflow:clip;text-wrap:balance}
+/* A bit shorter again (owner, 2026-12-23) without hiding any text: tighter
+   padding, line spacing, tag pills and button. */
+html.theme-modern .pk .mc{padding:8px 10px 8px}
+html.theme-modern .pk .mc-main{margin-top:4px}
+html.theme-modern .pk .mc-name{margin-top:0;line-height:1.2 !important}
+html.theme-modern .pk .mc-school{line-height:1.25}
+html.theme-modern .pk .mc-meta{line-height:1.25}
+html.theme-modern .pk .mc-tags{margin-top:5px;gap:3px 4px}
+html.theme-modern .pk .mc-tag{height:20px}
+html.theme-modern .pk .mc-actions{margin:7px 0 0 !important}
+html.theme-modern .pk .mc-btn{height:30px}
