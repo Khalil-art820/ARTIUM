@@ -2058,3 +2058,6 @@ html.theme-modern .pk .mc-meta > span.mc-twin > span{position:static;display:inl
 html.theme-modern .pk .mc-meta.is-one > span:first-child{flex-direction:row;justify-content:center}
 html.theme-modern .pk .mc-meta.is-one > span:first-child > span{white-space:nowrap}
 html.theme-modern .pk .mc-twin .mc-dot::before,html.theme-modern .pk .mc-meta.is-one .mc-dot::before{content:"·";position:static;display:inline;padding:0 4px}
+/* The rotate hint (owner, 2026-12-23): white with black text, in the middle of the globe. */
+html.theme-modern .nx-spin-hint{top:50%;transform:translate(-50%,-50%);background:#FFFFFF;color:#000000;animation-name:nxSpinHintMid}
+@keyframes nxSpinHintMid{0%,100%{transform:translate(-50%,-50%)}50%{transform:translate(calc(-50% + 6px),-50%)}}
