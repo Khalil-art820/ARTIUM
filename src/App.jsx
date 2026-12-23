@@ -14283,10 +14283,11 @@ function useMutualConnections(myId) {
   }, [myId]);
   return map;
 }
-// Every card in a list the height of the tallest one (owner, 2026-12-23). A
-// card's middle (.mc-main) grows to fill its grid row, so its natural height
-// is its height minus that free space; the tallest goes in --mc-h, which the
-// stylesheet uses as every card's min-height. The button stays at the bottom.
+// Every card in a section the height of that section's tallest card (owner,
+// 2026-12-23), so no section shows empty space. Each measure first releases
+// the size, reads the cards' real heights, then sets the tallest as --mc-h on
+// that section's list (the stylesheet's min-height for its cards); releasing
+// first keeps it from ever growing on its own. The button stays at the bottom.
 function useEqualCardHeights(ref) {
   React.useLayoutEffect(() => {
     const root = ref.current;
@@ -14294,20 +14295,15 @@ function useEqualCardHeights(ref) {
     let raf = 0;
     const measure = () => {
       raf = 0;
-      let tallest = 0;
-      root.querySelectorAll(".mc").forEach((card) => {
-        const main = card.querySelector(".mc-main");
-        if (!main) return;
-        let bottom = 0;
-        for (const el of main.children) { const r = el.getBoundingClientRect(); if (r.height) bottom = Math.max(bottom, r.bottom); }
-        if (!bottom) return;
-        const slack = Math.max(0, main.getBoundingClientRect().bottom - bottom);
-        tallest = Math.max(tallest, card.getBoundingClientRect().height - slack);
+      root.style.removeProperty("--mc-h");
+      const lists = [...root.querySelectorAll(".mc-list")];
+      lists.forEach((l) => l.style.removeProperty("--mc-h"));
+      const sizes = lists.map((l) => {
+        let tallest = 0;
+        l.querySelectorAll(".mc").forEach((c) => { tallest = Math.max(tallest, c.getBoundingClientRect().height); });
+        return tallest ? `${Math.ceil(tallest)}px` : "";
       });
-      const v = tallest ? `${Math.ceil(tallest)}px` : "";
-      if (root.style.getPropertyValue("--mc-h") !== v) {
-        if (v) root.style.setProperty("--mc-h", v); else root.style.removeProperty("--mc-h");
-      }
+      lists.forEach((l, i) => { if (sizes[i]) l.style.setProperty("--mc-h", sizes[i]); });
     };
     const ro = new ResizeObserver(() => { if (!raf) raf = requestAnimationFrame(measure); });
     ro.observe(root);

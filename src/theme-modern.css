@@ -2045,8 +2045,8 @@ html.theme-modern .pk .mc-tags{margin-top:5px;gap:3px 4px}
 html.theme-modern .pk .mc-tag{height:20px}
 html.theme-modern .pk .mc-actions{margin:7px 0 0 !important}
 html.theme-modern .pk .mc-btn{height:30px}
-/* Same size for every card (owner, 2026-12-23): --mc-h is the tallest card's
-   natural height, measured by the app. */
+/* Same size for every card in a section (owner, 2026-12-23): --mc-h is the
+   section's tallest card's height, measured by the app. */
 html.theme-modern .pk .mc{min-height:var(--mc-h,0)}
 /* Tags on one row: the ones that don't fit are left out (no "..."). */
 html.theme-modern .pk .mc-tags{max-height:20px;overflow:hidden}
