@@ -14958,7 +14958,7 @@ function NetworkExplorer({ students, allCons, myId, myConservatoryId, onOpenStud
       )}
       {/* Always takes its line (hidden on My network), so switching back from Demo
           doesn't move the switch or the cards below (owner, 2026-12-23). */}
-      {(canDemo || demoGlobe) && <p className="nx-demo-note" style={demoGlobe ? undefined : { visibility: "hidden" }} aria-hidden={demoGlobe ? undefined : "true"}>Demo: made-up musicians to try the globe. Nothing is sent.</p>}
+      {(canDemo || demoGlobe) && <p className="nx-demo-note" style={demoGlobe ? undefined : { visibility: "hidden" }} aria-hidden={demoGlobe ? undefined : "true"}>Demo: made-up musicians to try the globe. Nothing is real.</p>}
 
       {/* Students: people you may know (LinkedIn-style). Learners and guests:
           the teacher carousel as before. */}
