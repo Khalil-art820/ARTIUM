@@ -22653,7 +22653,9 @@ function AdminTaxStatements({ year }) {
 
   const o = overview;
   const people = o?.people || [];
-  const paper = people.filter((p) => !p.paperless);
+  // By post: those who asked for paper, and those with no email address (e.g. a deleted account).
+  const paper = people.filter((p) => !p.paperless || p.email_status === "no_email");
+  const fmtDate = (d) => new Date(d).toLocaleDateString("en-GB");
   const text = { margin: "0 0 10px", color: C.ivoryDim };
   return (
     <div style={{ marginTop: 18, paddingTop: 14, borderTop: `1px solid ${C.inkLine}` }}>
@@ -22663,15 +22665,17 @@ function AdminTaxStatements({ year }) {
       {o && <>
         <p className="text-sm" style={{ ...text, color: C.ivory }}>
           {o.teachers} {o.teachers === 1 ? "teacher" : "teachers"} paid in {year}; {o.paperless} by email, {o.paper} on paper.<br />
-          {o.published_at ? `Published on ${new Date(o.published_at).toLocaleDateString("en-GB")}` : "Not published"}.<br />
+          {o.published_at ? `Published on ${fmtDate(o.published_at)}` : "Not published"}.{o.frozen_at ? ` Figures frozen on ${fmtDate(o.frozen_at)}.` : ""}<br />
           Emailed {o.emailed}, failed {o.email_failed}, {o.left_to_email} left.
+          {o.no_email > 0 && <><br />{o.no_email} {o.no_email === 1 ? "has" : "have"} no email address (for example a deleted account): send theirs by post.</>}
+          {o.changed_since_publish > 0 && <><br /><b style={{ color: C.burgundy }}>{o.changed_since_publish} {o.changed_since_publish === 1 ? "statement no longer matches" : "statements no longer match"} the live figures (for example a refund after publishing). A corrected filing and statement may be needed: ask the accountant.</b></>}
           {o.needs_review > 0 && <><br />{o.needs_review} need review: the first send may have gone out over a day ago, so they aren't sent again automatically. Check the Resend log, then mark each one sent or clear it to retry.</>}
         </p>
         {people.length > 0 && (
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 12 }}>
             <select value={pick} onChange={(e) => { setPick(e.target.value); setMsg(null); }} aria-label="Teacher" style={{ flex: "1 1 200px", minWidth: 0, padding: "9px 12px", borderRadius: 10, border: `1px solid ${C.inkLine}`, background: warm("0.03"), color: C.ivory, fontSize: 14 }}>
               <option value="">Choose a teacher…</option>
-              {people.map((p) => <option key={p.profile_id} value={p.profile_id} data-no-translate="">{p.name || "(no name)"}{p.email_status === "sent" ? " · emailed" : p.email_status === "failed" ? " · email failed" : p.email_status === "needs_review" ? " · needs review" : ""}</option>)}
+              {people.map((p) => <option key={p.profile_id} value={p.profile_id} data-no-translate="">{p.name || "(no name)"}{p.account_deleted ? " · account deleted" : ""}{p.email_status === "sent" ? " · emailed" : p.email_status === "failed" ? " · email failed" : p.email_status === "needs_review" ? " · needs review" : p.email_status === "no_email" ? " · no email" : ""}{p.changed_since_publish ? " · changed since publish" : ""}</option>)}
             </select>
             <button disabled={!pick} onClick={() => setPreview(pick)} style={{ ...adminBtn(false), opacity: pick ? 1 : 0.5 }}>Preview</button>
             <button disabled={!pick || !!busy} onClick={() => run("test", { action: "admin_send_test", year, profile_id: pick }, (d) => `Test sent to ${d.to}`)} style={{ ...adminBtn(false), opacity: pick ? 1 : 0.5 }}>{busy === "test" ? "Sending…" : "Send me a test email"}</button>
@@ -22685,6 +22689,12 @@ function AdminTaxStatements({ year }) {
         ) : (
           <div style={{ marginBottom: 10 }}>
             <button disabled={!!busy || !o.left_to_email} onClick={() => run("email", { action: "admin_email_batch", year }, (d) => `Sent ${d.sent}, failed ${d.failed}, ${d.left} left.`)} style={{ ...adminBtn(true), opacity: o.left_to_email ? 1 : 0.5 }}>{busy === "email" ? "Sending…" : `Email the statements (${o.left_to_email} left)`}</button>
+            {o.not_frozen > 0 && (
+              <div style={{ marginTop: 8 }}>
+                <button disabled={!!busy} onClick={() => run("publish", { action: "admin_publish", year }, () => "Missing statements published.")} style={adminBtn(false)}>{busy === "publish" ? "Publishing…" : `Publish the ${o.not_frozen} missing ${o.not_frozen === 1 ? "statement" : "statements"}`}</button>
+                <p className="text-sm" style={{ ...text, margin: "6px 0 0" }}>Teachers whose payment was confirmed after you published. Statements already published stay as they are.</p>
+              </div>
+            )}
           </div>
         )}
       </>}
@@ -22693,7 +22703,7 @@ function AdminTaxStatements({ year }) {
         <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 10 }}>
           {paper.map((p) => (
             <div key={p.profile_id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "7px 12px", border: `1px solid ${C.inkLine}`, borderRadius: 10, background: warm("0.03"), fontSize: 13, color: C.ivory }}>
-              <span style={{ overflowWrap: "anywhere" }}>Asked for paper: <b data-no-translate="">{p.name || "(no name)"}</b></span>
+              <span style={{ overflowWrap: "anywhere" }}>{p.paperless ? "No email address" : "Asked for paper"}{p.account_deleted ? " (account deleted)" : ""}: <b data-no-translate="">{p.name || "(no name)"}</b></span>
               <button onClick={() => setPreview(p.profile_id)} style={adminBtn(false)}>Preview &amp; print</button>
             </div>
           ))}

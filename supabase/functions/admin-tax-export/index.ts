@@ -22,6 +22,12 @@
 // Quarters follow the payment's created_at (Paris), the only payment date the
 // ledger keeps. The computation lives in ../_shared/dac7Totals.ts.
 //
+// Once a year's statements are published (tax-statement), the amount columns
+// come from the frozen copies, so what is filed is what teachers were sent,
+// and amounts_frozen is 'yes'. Identity and identifiers are always read live.
+// A teacher with no frozen copy keeps live amounts and 'no'.
+// Needs migration 20261223000000_tax_statements.sql.
+//
 // Tax identifiers (tin, siret, vat, business_reg): decrypted only when the
 // caller holds the 'view_tax_ids' permission (has_admin_permission, evaluated
 // with the caller's own JWT). Otherwise they appear masked ("•••" + last 2) and
@@ -32,7 +38,9 @@
 // returned ('tax.export': year, rows, with_tax_ids, by); if the audit can't be
 // written nothing is returned. Identifier values are never logged.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { dac7Reportable, loadYearPayments, sumPayments } from "../_shared/dac7Totals.ts";
+import {
+  dac7Reportable, loadFrozen, loadYearPayments, publishedAt, sumPayments, totalsFromStatement,
+} from "../_shared/dac7Totals.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -101,6 +109,7 @@ const COLUMNS = [
     `${q}_lessons_count`, `${q}_gross_eur`, `${q}_commission_eur`, `${q}_net_to_teacher_eur`,
   ]),
   "bank_account_identifier",
+  "amounts_frozen",
 ];
 
 const chunk = <T>(a: T[], n: number) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n));
@@ -153,6 +162,10 @@ Deno.serve(async (req) => {
     // ---- the year's paid lessons (Paris calendar year) ----
     // Same computation as the teacher's yearly statement (tax-statement).
     const perTeacher = sumPayments(await loadYearPayments(adminClient, year));
+    // Published: the frozen amounts win. A teacher whose lessons were all
+    // refunded since then is still listed with them.
+    const frozen = await publishedAt(adminClient, year) ? await loadFrozen(adminClient, year) : new Map();
+    for (const [id, f] of frozen) perTeacher.set(id, totalsFromStatement(f.statement));
 
     // ---- who they are ----
     const ids = [...perTeacher.keys()];
@@ -216,7 +229,7 @@ Deno.serve(async (req) => {
         await identifier(id, "vat"), await identifier(id, "business_reg"), withTaxIds ? "yes" : "no",
       ];
       for (const s of [...money.q, money.total]) row.push(s.n, eur(s.gross), eur(s.commission), eur(s.net));
-      row.push("held by Stripe (not available to the platform)");
+      row.push("held by Stripe (not available to the platform)", frozen.has(id) ? "yes" : "no");
       lines.push(row.map(cell).join(";"));
     }
 

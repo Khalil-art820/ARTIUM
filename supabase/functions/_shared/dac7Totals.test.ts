@@ -1,6 +1,6 @@
 // deno test supabase/functions/_shared/dac7Totals.test.ts
 import assert from "node:assert/strict";
-import { dac7Reportable, type PaymentRow, sumPayments } from "./dac7Totals.ts";
+import { dac7Reportable, type PaymentRow, sameTotals, sumPayments, totalsFromStatement } from "./dac7Totals.ts";
 
 const row = (over: Partial<PaymentRow> = {}): PaymentRow => ({
   teacher_profile_id: "t1",
@@ -59,4 +59,13 @@ Deno.test("reportable follows EU residence", () => {
   assert.equal(dac7Reportable("FR"), "yes");
   assert.equal(dac7Reportable("CH"), "no");
   assert.equal(dac7Reportable(null), "unknown");
+});
+
+Deno.test("frozen figures round-trip, and a late refund shows as a difference", () => {
+  const live = sumPayments([row(), row()]).get("t1")!;
+  const amounts = (s: typeof live.total) => ({ lessons: s.n, gross_cents: s.gross, commission_cents: s.commission, net_cents: s.net });
+  const frozen = totalsFromStatement({ quarters: live.q.map((s, i) => ({ q: i + 1, ...amounts(s) })), total: amounts(live.total) });
+  assert.ok(sameTotals(frozen, live));
+  assert.ok(!sameTotals(frozen, sumPayments([row(), row({ refunded_cents: 100 })]).get("t1")));
+  assert.ok(!sameTotals(frozen, undefined));
 });

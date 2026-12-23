@@ -24,11 +24,22 @@
 // { error: 'forbidden' | 'invalid_year' | 'not_found' | 'not_published' |
 //          'not_complete' | 'no_email' | 'server_error' }.
 //
-// The figures are computed from the ledger on every call, with the same code
-// as the CSV export (../_shared/dac7Totals.ts). Logs carry codes, never
-// personal data.
+// The figures come from the ledger with the same code as the CSV export
+// (../_shared/dac7Totals.ts). admin_publish freezes every teacher's statement
+// in tax_statements; from then on my_statement, admin_statement, the e-mails
+// and the export read that copy. Publishing again only adds teachers who have
+// none yet. To correct one: delete its tax_statements row AND its
+// tax_statement_emails row for that year in SQL, then publish again and run an
+// e-mail batch (the corrected copy has a new frozen_at, so a new
+// Idempotency-Key). Logs carry codes, never personal data.
+//
+// Deleted accounts: their payments and tax records stay (see the migration),
+// so they remain in admin_overview ('no_email') and admin_statement.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { dac7Reportable, loadYearPayments, sumPayments, type TeacherTotals } from "../_shared/dac7Totals.ts";
+import {
+  dac7Reportable, loadFrozen, loadYearPayments, publishedAt, sameTotals, sumPayments, type TeacherTotals,
+  totalsFromStatement,
+} from "../_shared/dac7Totals.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -90,16 +101,8 @@ async function byProfile(admin: any, table: string, columns: string, ids: string
 }
 
 // deno-lint-ignore no-explicit-any
-async function publishedAt(admin: any, year: number): Promise<string | null> {
-  const { data, error } = await admin.from("tax_statement_years").select("published_at").eq("year", year).maybeSingle();
-  if (error) throw new Error("tax_statement_years read failed");
-  return data?.published_at ?? null;
-}
-
-// deno-lint-ignore no-explicit-any
-async function buildStatements(admin: any, year: number, totals: Map<string, TeacherTotals>, ids: string[]) {
-  const [published, profiles, compliance, taxIds] = await Promise.all([
-    publishedAt(admin, year),
+async function buildStatements(admin: any, year: number, totals: Map<string, TeacherTotals>, ids: string[], published: string | null) {
+  const [profiles, compliance, taxIds] = await Promise.all([
     byProfile(admin, "teacher_payout_profile",
       "profile_id, legal_first_name, legal_last_name, company_name, legal_status, birth_date, address_line1, address_line2, postal_code, city, address_country", ids),
     byProfile(admin, "teacher_compliance", "profile_id, residence_country, tax_residence_country", ids),
@@ -121,6 +124,8 @@ async function buildStatements(admin: any, year: number, totals: Map<string, Tea
       year,
       generated_at: new Date().toISOString(),
       published_at: published,
+      // Set on the stored copy; null on a live preview.
+      frozen_at: null as string | null,
       platform: PLATFORM,
       seller: {
         first_name: p.legal_first_name ?? null,
@@ -152,12 +157,52 @@ async function buildStatements(admin: any, year: number, totals: Map<string, Tea
 
 type Statement = Awaited<ReturnType<typeof buildStatements>> extends Map<string, infer S> ? S : never;
 
-// null when this teacher had no paid lesson that year.
+// The frozen copy if the year is published and this teacher has one, else a
+// live preview (published_at and frozen_at null). null when there is neither.
 // deno-lint-ignore no-explicit-any
 async function statementFor(admin: any, year: number, id: string): Promise<Statement | null> {
+  const published = await publishedAt(admin, year);
+  if (published) {
+    const copy = (await loadFrozen<Statement>(admin, year, id)).get(id);
+    if (copy) return { ...copy.statement, published_at: published, frozen_at: copy.frozen_at };
+  }
   const totals = sumPayments(await loadYearPayments(admin, year, [id]));
   if (!totals.has(id)) return null;
-  return (await buildStatements(admin, year, totals, [id])).get(id)!;
+  return (await buildStatements(admin, year, totals, [id], null)).get(id)!;
+}
+
+// Stores every teacher's statement and publishes the year. Already published:
+// stored copies are left alone, only missing ones are added.
+// deno-lint-ignore no-explicit-any
+async function publish(admin: any, year: number, userId: string) {
+  const already = await publishedAt(admin, year);
+  const published = already ?? new Date().toISOString();
+  const totals = sumPayments(await loadYearPayments(admin, year));
+  const statements = await buildStatements(admin, year, totals, [...totals.keys()], published);
+  const rows = [...statements].map(([profile_id, s]) => ({
+    year,
+    profile_id,
+    statement: { ...s, frozen_at: s.generated_at },
+    frozen_at: s.generated_at,
+  }));
+  // One request, so all or nothing. Copies first: the year is never published
+  // without them.
+  if (rows.length) {
+    const { error } = await admin.from("tax_statements")
+      .upsert(rows, { onConflict: "year,profile_id", ignoreDuplicates: !!already });
+    if (error) throw new Error("tax_statements write failed");
+  }
+  const { error } = await admin.from("tax_statement_years")
+    .upsert({ year, published_at: published, published_by: userId }, { onConflict: "year", ignoreDuplicates: true });
+  if (error) throw new Error("tax_statement_years write failed");
+  return await publishedAt(admin, year);
+}
+
+function emailStatus(row: Row | undefined, hasAccount: boolean): "sent" | "failed" | "needs_review" | "no_email" | null {
+  if (needsReview(row)) return "needs_review";
+  if (row?.status === "sent") return "sent";
+  if (!hasAccount || row?.last_error === "no_email") return "no_email";
+  return row ? "failed" : null;
 }
 
 // ---------------------------------------------------------------------
@@ -297,17 +342,19 @@ async function claim(admin: any, year: number, profileId: string, existing: Row 
 // deno-lint-ignore no-explicit-any
 async function emailBatch(admin: any, year: number) {
   const config = mailConfig();
-  const totals = sumPayments(await loadYearPayments(admin, year));
-  const ids = [...totals.keys()];
-  const [profiles, emails] = await Promise.all([
+  const frozen = await loadFrozen<Statement>(admin, year);
+  const ids = [...frozen.keys()];
+  const [accounts, profiles, emails] = await Promise.all([
+    byProfile(admin, "profiles", "id", ids, undefined, "id"),
     byProfile(admin, "teacher_payout_profile", "profile_id, paperless_dac7", ids),
     byProfile(admin, "tax_statement_emails", "profile_id, status, attempts, last_error, updated_at, first_send_at", ids, year),
   ]);
 
   // Everyone who wants it by e-mail, hasn't had it and can safely be tried.
-  // No payout profile counts as paperless.
+  // No payout profile counts as paperless. A deleted account has no address.
   const waiting = ids.filter((id) =>
-    profiles.get(id)?.paperless_dac7 !== false && emails.get(id)?.status !== "sent" && !needsReview(emails.get(id))
+    accounts.has(id) && profiles.get(id)?.paperless_dac7 !== false && emails.get(id)?.status !== "sent" &&
+    !needsReview(emails.get(id))
   );
   // Never tried first, then the longest ago, so failures can't block the queue.
   const lastTry = (id: string) => Date.parse(emails.get(id)?.updated_at ?? "") || 0;
@@ -315,7 +362,6 @@ async function emailBatch(admin: any, year: number) {
     .filter((id) => !(emails.get(id)?.last_error === "sending" && Date.now() - lastTry(id) < IN_FLIGHT_MS))
     .sort((a, b) => lastTry(a) - lastTry(b) || a.localeCompare(b))
     .slice(0, BATCH_SIZE);
-  const statements = await buildStatements(admin, year, totals, picked);
 
   let sent = 0, failed = 0, called = false;
   for (const id of picked) {
@@ -330,8 +376,9 @@ async function emailBatch(admin: any, year: number) {
     if (!code) {
       if (called) await new Promise((resolve) => setTimeout(resolve, SEND_GAP_MS));
       called = true;
-      code = await send(config, to, statementMail(statements.get(id)!, config.appUrl, config.replyTo),
-        `tax-statement-${year}-${id}`);
+      code = await send(config, to, statementMail(frozen.get(id)!.statement, config.appUrl, config.replyTo),
+        // frozen_at in the key: a corrected (re-frozen) statement is a new mail.
+        `tax-statement-${year}-${id}-${Date.parse(frozen.get(id)!.frozen_at)}`);
     }
 
     const now = new Date().toISOString();
@@ -386,13 +433,13 @@ Deno.serve(async (req) => {
     const action = String(body?.action ?? "");
 
     if (action === "my_years") {
-      const { data, error } = await admin.from("tax_statement_years").select("year").order("year", { ascending: false });
-      if (error) throw new Error("tax_statement_years read failed");
-      const years: number[] = [];
-      for (const { year } of data ?? []) {
-        if ((await loadYearPayments(admin, year, [user.id])).length > 0) years.push(year);
-      }
-      return json({ years });
+      const [published, mine] = await Promise.all([
+        admin.from("tax_statement_years").select("year").order("year", { ascending: false }),
+        admin.from("tax_statements").select("year").eq("profile_id", user.id),
+      ]);
+      if (published.error || mine.error) throw new Error("tax_statements read failed");
+      const held = new Set((mine.data ?? []).map((r: Row) => r.year));
+      return json({ years: (published.data ?? []).map((r: Row) => r.year).filter((y: number) => held.has(y)) });
     }
 
     if (action !== "my_statement" && !ADMIN_ACTIONS.includes(action)) return json({ error: "not_found" }, 404);
@@ -417,17 +464,21 @@ Deno.serve(async (req) => {
     if (action === "my_statement") {
       if (!await publishedAt(admin, year)) return json({ error: "not_found" }, 404);
       const statement = await statementFor(admin, year, user.id);
-      return statement ? json({ statement }) : json({ error: "not_found" }, 404);
+      // Only the stored copy: never a live preview.
+      return statement?.frozen_at ? json({ statement }) : json({ error: "not_found" }, 404);
     }
 
     if (action === "admin_overview") {
-      const ids = [...sumPayments(await loadYearPayments(admin, year)).keys()];
-      const [published, profiles, accounts, emails] = await Promise.all([
-        publishedAt(admin, year),
+      const published = await publishedAt(admin, year);
+      const live = sumPayments(await loadYearPayments(admin, year));
+      const frozen = published ? await loadFrozen<Statement>(admin, year) : new Map<string, { statement: Statement; frozen_at: string }>();
+      // Both, so that a teacher refunded in full since publishing stays listed.
+      const ids = [...new Set([...live.keys(), ...frozen.keys()])];
+      const [profiles, accounts, emails] = await Promise.all([
         byProfile(admin, "teacher_payout_profile",
           "profile_id, legal_first_name, legal_last_name, company_name, paperless_dac7", ids),
         byProfile(admin, "profiles", "id, name", ids, undefined, "id"),
-        byProfile(admin, "tax_statement_emails", "profile_id, status, first_send_at", ids, year),
+        byProfile(admin, "tax_statement_emails", "profile_id, status, last_error, first_send_at", ids, year),
       ]);
       const people = ids.map((id) => {
         const p = profiles.get(id);
@@ -437,9 +488,12 @@ Deno.serve(async (req) => {
           sortKey: `${p?.legal_last_name || p?.company_name || name} ${p?.legal_first_name ?? ""} ${id}`,
           profile_id: id,
           name,
-          paperless: p?.paperless_dac7 !== false,
-          email_status: (needsReview(emails.get(id)) ? "needs_review" : emails.get(id)?.status ?? null) as
-            "sent" | "failed" | "needs_review" | null,
+          paperless: profiles.get(id)?.paperless_dac7 !== false,
+          email_status: emailStatus(emails.get(id), accounts.has(id)),
+          account_deleted: !accounts.has(id),
+          frozen: frozen.has(id),
+          changed_since_publish: frozen.has(id) &&
+            !sameTotals(live.get(id), totalsFromStatement(frozen.get(id)!.statement)),
         };
       }).sort((a, b) => a.sortKey.localeCompare(b.sortKey)).map(({ sortKey: _, ...person }) => person);
       const count = (test: (p: typeof people[number]) => boolean) => people.filter(test).length;
@@ -447,13 +501,20 @@ Deno.serve(async (req) => {
         year,
         complete,
         published_at: published,
+        frozen_at: [...frozen.values()].map((f) => f.frozen_at).sort()[0] ?? null,
+        changed_since_publish: count((p) => p.changed_since_publish),
+        not_frozen: published ? count((p) => !p.frozen) : 0,
         teachers: people.length,
         paperless: count((p) => p.paperless),
         paper: count((p) => !p.paperless),
         emailed: count((p) => p.email_status === "sent"),
         email_failed: count((p) => p.email_status === "failed"),
         needs_review: count((p) => p.email_status === "needs_review"),
-        left_to_email: count((p) => p.paperless && p.email_status !== "sent" && p.email_status !== "needs_review"),
+        no_email: count((p) => p.email_status === "no_email"),
+        left_to_email: count((p) =>
+          p.paperless && !p.account_deleted && (!published || p.frozen) &&
+          p.email_status !== "sent" && p.email_status !== "needs_review"
+        ),
         people,
       });
     }
@@ -501,11 +562,7 @@ Deno.serve(async (req) => {
       if (!complete) return json({ error: "not_complete" }, 409);
       // Audit first: no record, no publication.
       await audit(admin, "tax.statements_publish", String(year), { year, by: user.id });
-      // Already published: the first published_at stays.
-      const { error } = await admin.from("tax_statement_years")
-        .upsert({ year, published_by: user.id }, { onConflict: "year", ignoreDuplicates: true });
-      if (error) throw new Error("tax_statement_years write failed");
-      return json({ ok: true, published_at: await publishedAt(admin, year) });
+      return json({ ok: true, published_at: await publish(admin, year, user.id) });
     }
 
     // admin_email_batch

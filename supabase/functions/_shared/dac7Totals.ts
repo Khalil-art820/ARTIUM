@@ -90,3 +90,49 @@ const EU = new Set([
 export function dac7Reportable(residenceCountry: string | null | undefined): "yes" | "no" | "unknown" {
   return residenceCountry ? (EU.has(residenceCountry) ? "yes" : "no") : "unknown";
 }
+
+// ---------------------------------------------------------------------
+// Frozen statements (tax_statements): what teachers were sent for a
+// published year. The export files the same amounts.
+// ---------------------------------------------------------------------
+export type Amounts = { lessons: number; gross_cents: number; commission_cents: number; net_cents: number };
+export type FrozenFigures = { quarters: (Amounts & { q: number })[]; total: Amounts };
+
+export function totalsFromStatement(s: FrozenFigures): TeacherTotals {
+  const sums = (a: Amounts): Sums => ({ n: a.lessons, gross: a.gross_cents, commission: a.commission_cents, net: a.net_cents });
+  return { q: s.quarters.map(sums), total: sums(s.total) };
+}
+
+// No entry (undefined) counts as all zeros: every lesson since refunded in full.
+export function sameTotals(a: TeacherTotals | undefined, b: TeacherTotals | undefined): boolean {
+  const flat = (t: TeacherTotals | undefined) =>
+    [0, 1, 2, 3, 4].flatMap((i) => {
+      const s = (i < 4 ? t?.q[i] : t?.total) ?? zero();
+      return [s.n, s.gross, s.commission, s.net];
+    }).join();
+  return flat(a) === flat(b);
+}
+
+// null when the year isn't published.
+// deno-lint-ignore no-explicit-any
+export async function publishedAt(client: any, year: number): Promise<string | null> {
+  const { data, error } = await client.from("tax_statement_years").select("published_at").eq("year", year).maybeSingle();
+  if (error) throw new Error("tax_statement_years read failed");
+  return data?.published_at ?? null;
+}
+
+// The stored copies for a year, keyed by teacher. The caller checks that the
+// year is published.
+// deno-lint-ignore no-explicit-any
+export async function loadFrozen<S = FrozenFigures>(client: any, year: number, teacherId?: string) {
+  const out = new Map<string, { statement: S; frozen_at: string }>();
+  for (let offset = 0; ; offset += 1000) {
+    let query = client.from("tax_statements").select("profile_id, statement, frozen_at").eq("year", year);
+    if (teacherId) query = query.eq("profile_id", teacherId);
+    const { data: rows, error } = await query.order("profile_id", { ascending: true }).range(offset, offset + 999);
+    if (error) throw new Error("tax_statements read failed");
+    for (const r of rows ?? []) out.set(r.profile_id, { statement: r.statement as S, frozen_at: r.frozen_at });
+    if (!rows || rows.length < 1000) break;
+  }
+  return out;
+}
