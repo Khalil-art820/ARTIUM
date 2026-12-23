@@ -14371,7 +14371,7 @@ function NxMusicianCard({ m, reason = "", mutual = 0, sample, state, onOpen, onC
   // instrument and two of them.
   const tags = [...m.instrumentList.slice(0, 2), ...(m.tastes || []).slice(0, m.instrumentList.length >= 2 ? 1 : 2)].filter(Boolean);
   return (
-    <article className="mc" role="listitem">
+    <article className={`mc${mutual > 0 ? " has-mutual" : ""}`} role="listitem">
       {state !== "connected" && (
         <button type="button" className="mc-x" onClick={onDismiss} aria-label="Not interested"><X size={15} strokeWidth={2.2} /></button>
       )}

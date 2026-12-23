@@ -2076,3 +2076,8 @@ html.theme-modern .nx-spin-hint > span{text-align:center;text-wrap:balance}
 html.theme-modern .nx-spin-hint svg{stroke-width:2.75}
 /* Tags level with the card beside them (owner, 2026-12-23): --tag-shift is set by the app per row. */
 html.theme-modern .pk .mc-tags{margin-top:calc(5px + var(--tag-shift, 0px))}
+/* Rule (owner, 2026-12-23): one tag's height (20px) between the tags and the
+   button, except on cards with the "in both your circles" line. The tags sit
+   at the bottom of the text, so any spare room in a card goes above them. */
+html.theme-modern .pk .mc:not(.has-mutual) .mc-tags{margin-top:auto;padding-top:5px;max-height:25px}
+html.theme-modern .pk .mc:not(.has-mutual) .mc-actions{margin-top:20px !important}
