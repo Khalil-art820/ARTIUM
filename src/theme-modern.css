@@ -2065,3 +2065,10 @@ html.theme-modern .nx-spin-hint{top:50%;transform:translate(-50%,-50%);backgroun
    right after it (owner, 2026-12-23). */
 html.theme-modern .nx-spin-hint{gap:8px;padding:10px 14px;font-size:14.5px;line-height:1.2}
 html.theme-modern .nx-spin-hint svg{flex:none;width:20px;height:20px}
+/* The hint's text in the section titles' style (owner, 2026-12-23): Fira Sans
+   600, 17px, black. */
+html.theme-modern .nx-spin-hint{font:600 17px/1.25 'Fira Sans',system-ui,-apple-system,sans-serif;letter-spacing:normal;color:#000000;gap:8px;padding:10px 14px}
+html.theme-modern .nx-spin-hint svg{width:21px;height:21px}
+/* On a narrow phone or in a longer language the text wraps instead of running off the globe. */
+html.theme-modern .nx-spin-hint{width:max-content;max-width:calc(100% - 20px);white-space:normal}
+html.theme-modern .nx-spin-hint > span{text-align:center;text-wrap:balance}
