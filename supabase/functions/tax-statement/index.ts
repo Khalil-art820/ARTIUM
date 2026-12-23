@@ -33,6 +33,11 @@
 // e-mail batch (the corrected copy has a new frozen_at, so a new
 // Idempotency-Key). Logs carry codes, never personal data.
 //
+// Sandbox: include_sandbox: true, read on admin_overview, admin_statement and
+// admin_send_test only, gives live figures that count Stripe test payments
+// (the stored copies are neither read nor written) and marks the answer
+// sandbox: true. Everything else always leaves test payments out.
+//
 // Deleted accounts: their payments and tax records stay (see the migration),
 // so they remain in admin_overview ('no_email') and admin_statement.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -155,20 +160,23 @@ async function buildStatements(admin: any, year: number, totals: Map<string, Tea
   }));
 }
 
-type Statement = Awaited<ReturnType<typeof buildStatements>> extends Map<string, infer S> ? S : never;
+// sandbox: set only on an admin's test view.
+type Statement = (Awaited<ReturnType<typeof buildStatements>> extends Map<string, infer S> ? S : never) & { sandbox?: boolean };
 
 // The frozen copy if the year is published and this teacher has one, else a
 // live preview (published_at and frozen_at null). null when there is neither.
+// sandbox: always live, test payments counted, stored copies not read.
 // deno-lint-ignore no-explicit-any
-async function statementFor(admin: any, year: number, id: string): Promise<Statement | null> {
-  const published = await publishedAt(admin, year);
+async function statementFor(admin: any, year: number, id: string, sandbox = false): Promise<Statement | null> {
+  const published = sandbox ? null : await publishedAt(admin, year);
   if (published) {
     const copy = (await loadFrozen<Statement>(admin, year, id)).get(id);
     if (copy) return { ...copy.statement, published_at: published, frozen_at: copy.frozen_at };
   }
-  const totals = sumPayments(await loadYearPayments(admin, year, [id]));
+  const totals = sumPayments(await loadYearPayments(admin, year, [id]), { includeSandbox: sandbox });
   if (!totals.has(id)) return null;
-  return (await buildStatements(admin, year, totals, [id], null)).get(id)!;
+  const statement = (await buildStatements(admin, year, totals, [id], null)).get(id)!;
+  return sandbox ? { ...statement, sandbox: true } : statement;
 }
 
 // Stores every teacher's statement and publishes the year. Already published:
@@ -224,6 +232,7 @@ function statementMail(s: Statement, appUrl: string, replyTo: string) {
   const residence = seller.residence_country ? countryName(seller.residence_country) : "not on file";
   const tin = seller.tin_masked ?? (seller.no_tin_issued ? "none issued" : "not on file");
 
+  const notice = s.sandbox ? "This test includes Stripe sandbox (test) payments." : "";
   const greeting = `Hi ${seller.first_name?.trim() || "there"},`;
   const intro = `This is the yearly statement of the lessons you were paid for through Artium in ${year}, which Artium reports to the French tax administration (DGFiP) under the EU DAC7 rules.`;
   const header = ["Period", "Lessons", "Paid by students", "Artium commission", "Paid to you"];
@@ -240,6 +249,7 @@ function statementMail(s: Statement, appUrl: string, replyTo: string) {
   const reply = replyTo ? "If something looks wrong, just reply to this email." : "";
 
   const text = [
+    ...(notice ? [notice, ""] : []),
     greeting, "",
     intro, "",
     ...table.map((r) => `${r[0]}: ${r[1]} lessons, paid by students ${r[2]}, Artium commission ${r[3]}, paid to you ${r[4]}`), "",
@@ -254,7 +264,7 @@ function statementMail(s: Statement, appUrl: string, replyTo: string) {
       `<${tag} style="border:1px solid #ddd;padding:6px 8px;text-align:${i ? "right" : "left"}">${escapeHtml(c)}</${tag}>`
     ).join("")}</tr>`;
   const html = `<div style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;font-size:15px;line-height:1.6;color:#1a1a1a">${
-    p(greeting)
+    (notice ? p(notice) : "") + p(greeting)
   }${p(intro)}<table style="border-collapse:collapse;font-size:13px;margin:0 0 12px">${tr(header, "th")}${
     table.map((r) => tr(r, "td")).join("")
   }</table><p style="margin:0 0 12px">Identity on file:<br>${identity.map(escapeHtml).join("<br>")}</p>${
@@ -457,6 +467,10 @@ Deno.serve(async (req) => {
       }
     }
 
+    // Honoured on these three alone; every one of them is past the admin check.
+    const sandbox = body?.include_sandbox === true &&
+      ["admin_overview", "admin_statement", "admin_send_test"].includes(action);
+
     const year = body?.year;
     if (!Number.isInteger(year) || year < 2024 || year > parisYear()) return json({ error: "invalid_year" }, 400);
     const complete = year < parisYear();
@@ -470,8 +484,10 @@ Deno.serve(async (req) => {
 
     if (action === "admin_overview") {
       const published = await publishedAt(admin, year);
-      const live = sumPayments(await loadYearPayments(admin, year));
-      const frozen = published ? await loadFrozen<Statement>(admin, year) : new Map<string, { statement: Statement; frozen_at: string }>();
+      const live = sumPayments(await loadYearPayments(admin, year), { includeSandbox: sandbox });
+      const frozen = published && !sandbox
+        ? await loadFrozen<Statement>(admin, year)
+        : new Map<string, { statement: Statement; frozen_at: string }>();
       // Both, so that a teacher refunded in full since publishing stays listed.
       const ids = [...new Set([...live.keys(), ...frozen.keys()])];
       const [profiles, accounts, emails] = await Promise.all([
@@ -503,7 +519,7 @@ Deno.serve(async (req) => {
         published_at: published,
         frozen_at: [...frozen.values()].map((f) => f.frozen_at).sort()[0] ?? null,
         changed_since_publish: count((p) => p.changed_since_publish),
-        not_frozen: published ? count((p) => !p.frozen) : 0,
+        not_frozen: published && !sandbox ? count((p) => !p.frozen) : 0,
         teachers: people.length,
         paperless: count((p) => p.paperless),
         paper: count((p) => !p.paperless),
@@ -516,15 +532,16 @@ Deno.serve(async (req) => {
           p.email_status !== "sent" && p.email_status !== "needs_review"
         ),
         people,
+        ...(sandbox ? { sandbox: true } : {}),
       });
     }
 
     if (action === "admin_statement" || action === "admin_send_test") {
       const profileId = String(body?.profile_id ?? "").toLowerCase();
       if (!UUID.test(profileId)) return json({ error: "not_found" }, 404);
-      const statement = await statementFor(admin, year, profileId);
+      const statement = await statementFor(admin, year, profileId, sandbox);
       if (!statement) return json({ error: "not_found" }, 404);
-      const changes = { year, profile_id: profileId, by: user.id };
+      const changes = { year, profile_id: profileId, by: user.id, include_sandbox: sandbox };
 
       if (action === "admin_statement") {
         // Audit first: no record, no data.
@@ -551,11 +568,11 @@ Deno.serve(async (req) => {
       const config = mailConfig();
       await audit(admin, "tax.statement_test", profileId, changes);
       const mail = statementMail(statement, config.appUrl, config.replyTo);
-      if (await send(config, user.email, { ...mail, subject: `[TEST] ${mail.subject}` })) {
+      if (await send(config, user.email, { ...mail, subject: `[TEST] ${sandbox ? "[SANDBOX] " : ""}${mail.subject}` })) {
         return json({ error: "server_error" }, 502);
       }
       const [local, domain] = user.email.split("@");
-      return json({ ok: true, to: `${local.slice(0, 1)}•••@${domain}` });
+      return json({ ok: true, to: `${local.slice(0, 1)}•••@${domain}`, ...(sandbox ? { sandbox: true } : {}) });
     }
 
     if (action === "admin_publish") {

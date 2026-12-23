@@ -80,3 +80,10 @@ Deno.test("sandbox payments are left out; live and unlinked ones count", () => {
   assert.equal(totals.get("t1")!.total.n, 2);
   assert.equal(totals.has("t2"), false);
 });
+
+Deno.test("sandbox rows are counted only when asked for", () => {
+  const rows = [row({ checkout_session_id: "cs_live_1" }), row({ checkout_session_id: "cs_test_1" })];
+  assert.equal(sumPayments(rows).get("t1")!.total.n, 1);
+  assert.equal(sumPayments(rows, { includeSandbox: false }).get("t1")!.total.n, 1);
+  assert.equal(sumPayments(rows, { includeSandbox: true }).get("t1")!.total.n, 2);
+});

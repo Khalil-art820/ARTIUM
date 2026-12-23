@@ -34,10 +34,12 @@ const zero = (): Sums => ({ n: 0, gross: 0, commission: 0, net: 0 });
 
 const parisMonth = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Paris", month: "numeric" });
 
-export function sumPayments(rows: PaymentRow[]): Map<string, TeacherTotals> {
+// includeSandbox is for the admin's test views only (tax-statement): never for
+// anything filed, frozen, published or sent to a teacher.
+export function sumPayments(rows: PaymentRow[], { includeSandbox = false } = {}): Map<string, TeacherTotals> {
   const perTeacher = new Map<string, TeacherTotals>();
   for (const r of rows) {
-    if (isSandboxPayment(r.checkout_session_id)) continue;
+    if (!includeSandbox && isSandboxPayment(r.checkout_session_id)) continue;
     const gross = r.gross_amount_cents;
     const refunded = Math.min(r.refunded_cents, gross);
     const share = r.teacher_amount_cents;

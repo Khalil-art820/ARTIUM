@@ -82,6 +82,12 @@ export default function StatementView({ statement, adminPreview = false }) {
   return (
     <article className="ts-paper" style={{ maxWidth: 720, margin: "0 auto", padding: "22px 18px 26px", background: "#fff", border: `1px solid ${PO.cardBorder}`, borderRadius: 8, boxShadow: PO.cardShadow, color: PO.text }}>
       <style>{SHEET_CSS}</style>
+      {/* Admin-only test view: never shown to teachers, and never printed. */}
+      {adminPreview && s.sandbox && (
+        <p className="ts-chrome" role="status" style={{ margin: "0 0 10px", padding: "10px 12px", borderRadius: 10, background: "#FDECEC", color: "#A61B1B", fontSize: 13.5, fontWeight: 700 }}>
+          Includes Stripe sandbox (test) payments: not real figures.
+        </p>
+      )}
       {adminPreview && !s.published_at && (
         <p className="ts-chrome" role="status" style={{ margin: "0 0 16px", padding: "10px 12px", borderRadius: 10, background: PO.amberBg, color: PO.amber, fontSize: 13.5, fontWeight: 700 }}>
           {`Preview — teachers can't see this until you publish ${s.year}`}

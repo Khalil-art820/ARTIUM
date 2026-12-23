@@ -22631,12 +22631,17 @@ function AdminTaxStatements({ year }) {
   const [preview, setPreview] = useState(null);   // profile_id being previewed
   const [busy, setBusy] = useState("");            // "test" | "publish" | "email"
   const [msg, setMsg] = useState(null);            // { ok, text }
+  // Admin-only testing aid: include Stripe sandbox payments in the overview,
+  // the preview and the test email. Publishing, the teachers' emails and the
+  // accountant's export never include them (the server ignores it there).
+  const [sandbox, setSandbox] = useState(false);
+  const sb = sandbox ? { include_sandbox: true } : {};
   const errText = (code) => TAX_STATEMENT_ERR[code] || TAX_STATEMENT_ERR.server_error;
 
   const load = React.useCallback(async () => {
-    const r = await taxStatement({ action: "admin_overview", year });
+    const r = await taxStatement({ action: "admin_overview", year, ...(sandbox ? { include_sandbox: true } : {}) });
     if (r.data) { setOverview(r.data); setLoadErr(""); } else setLoadErr(r.error);
-  }, [year]);
+  }, [year, sandbox]);
   React.useEffect(() => { load(); }, [load]);
 
   async function run(kind, body, done) {
@@ -22660,6 +22665,11 @@ function AdminTaxStatements({ year }) {
   return (
     <div style={{ marginTop: 18, paddingTop: 14, borderTop: `1px solid ${C.inkLine}` }}>
       <p style={{ margin: "0 0 8px", fontSize: 15, fontWeight: 700, color: C.ivory }}>Yearly statements to teachers</p>
+      <label style={{ display: "flex", gap: 8, alignItems: "flex-start", margin: "0 0 10px", fontSize: 13.5, color: C.ivoryDim, cursor: "pointer" }}>
+        <input type="checkbox" checked={sandbox} onChange={(e) => { setSandbox(e.target.checked); setPick(""); setMsg(null); setOverview(null); }} style={{ marginTop: 3 }} />
+        <span>Include Stripe sandbox (test) payments, for testing only. Applies to the list, the preview and the test email; publishing, the emails to teachers and the CSV export never include them.</span>
+      </label>
+      {sandbox && o?.sandbox && <p className="text-sm" style={{ margin: "0 0 10px", color: C.burgundy, fontWeight: 700 }}>Showing sandbox figures: not real.</p>}
       {loadErr && <p className="text-sm" style={{ margin: "0 0 10px", color: C.burgundy }}>{errText(loadErr)}</p>}
       {!o && !loadErr && <p className="text-sm" style={text}>Loading…</p>}
       {o && <>
@@ -22678,10 +22688,12 @@ function AdminTaxStatements({ year }) {
               {people.map((p) => <option key={p.profile_id} value={p.profile_id} data-no-translate="">{p.name || "(no name)"}{p.account_deleted ? " · account deleted" : ""}{p.email_status === "sent" ? " · emailed" : p.email_status === "failed" ? " · email failed" : p.email_status === "needs_review" ? " · needs review" : p.email_status === "no_email" ? " · no email" : ""}{p.changed_since_publish ? " · changed since publish" : ""}</option>)}
             </select>
             <button disabled={!pick} onClick={() => setPreview(pick)} style={{ ...adminBtn(false), opacity: pick ? 1 : 0.5 }}>Preview</button>
-            <button disabled={!pick || !!busy} onClick={() => run("test", { action: "admin_send_test", year, profile_id: pick }, (d) => `Test sent to ${d.to}`)} style={{ ...adminBtn(false), opacity: pick ? 1 : 0.5 }}>{busy === "test" ? "Sending…" : "Send me a test email"}</button>
+            <button disabled={!pick || !!busy} onClick={() => run("test", { action: "admin_send_test", year, profile_id: pick, ...sb }, (d) => `Test sent to ${d.to}`)} style={{ ...adminBtn(false), opacity: pick ? 1 : 0.5 }}>{busy === "test" ? "Sending…" : "Send me a test email"}</button>
           </div>
         )}
-        {!o.published_at ? (
+        {sandbox ? (
+          <p className="text-sm" style={{ ...text, margin: "0 0 10px" }}>Publishing and emailing teachers always use real payments only: turn the sandbox option off to use them.</p>
+        ) : !o.published_at ? (
           <div style={{ marginBottom: 10 }}>
             <button disabled={!o.complete || !!busy} onClick={publish} style={{ ...adminBtn(true), opacity: o.complete ? 1 : 0.5, cursor: o.complete ? "pointer" : "default" }}>{busy === "publish" ? "Publishing…" : `Publish statements for ${year}`}</button>
             {!o.complete && <p className="text-sm" style={{ ...text, margin: "6px 0 0" }}>Available from 1 January {year + 1}, once the year is over.</p>}
@@ -22710,7 +22722,7 @@ function AdminTaxStatements({ year }) {
         </div>
       )}
       <p className="text-sm" style={{ margin: "4px 0 0", color: C.ivoryDim }}>[Accountant to confirm] the statement's content and wording before publishing.</p>
-      {preview && <StatementSheet request={{ action: "admin_statement", year, profile_id: preview }} adminPreview fontFamily={FONT_BODY} onClose={() => setPreview(null)} />}
+      {preview && <StatementSheet request={{ action: "admin_statement", year, profile_id: preview, ...sb }} adminPreview fontFamily={FONT_BODY} onClose={() => setPreview(null)} />}
     </div>
   );
 }
