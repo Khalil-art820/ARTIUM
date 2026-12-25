@@ -5973,6 +5973,7 @@ export default function App() {
           // Lessons tab's pills row (owner, 2026-12-12).
           bell={lessonsBell}
           inquiryRequest={hirerInquiryReq}
+          me={myProfile ? { photoUrl: myProfile.photoUrl || accountPhotoUrl, name: myProfile.name || accountName, count: myConnCount, onProfile: goToProfile } : null}
           students={myProfile ? students.filter((s) => s.id !== myProfile.id) : students}
           onHome={goHome}
           onLogout={handleLogout}
@@ -7837,7 +7838,7 @@ function BookingsList({ inquiries, role, students, onOpen }) {
  * heading, stats row, rows) without the globe, because a hirer is not
  * browsing conservatories, they're browsing pianists.
  */
-function PianistDiscover({ students, onOpen, bell = null }) {
+function PianistDiscover({ students, onOpen, bell = null, onBack = null, me = null }) {
   const [q, setQ] = useState("");
   const consCount = new Set(students.map((p) => p.conservatoryId).filter(Boolean)).size;
   const availableCount = students.filter((p) => p.online).length;
@@ -7851,10 +7852,22 @@ function PianistDiscover({ students, onOpen, bell = null }) {
   return (
     <div className="artium-aw cc cc-disc">
       <header className="artium-aw-bar">
-        <span />
+        {/* Back to Home, like the other pages (owner, 2026-12-25). */}
+        {onBack ? (
+          <button className={`artium-net-puck${MODERN ? " tm-back-plain" : ""}`} onClick={onBack} aria-label="Back"><BackArrow /></button>
+        ) : <span />}
         {MODERN ? <span className="artium-net-word" aria-label="Artium"><ArtiumWordmark className="awm awm--bar" title="" /></span> : <GateLogo word={21} />}
         <span className="artium-aw-bar-right">
-          <span className="artium-aw-count">{MODERN ? <HeaderMembers count={students.length} faces={students} /> : <><Users size={16} strokeWidth={1.8} />{students.length}</>}</span>
+          {/* A musician sees their own photo and circle count here, as on every
+              other page, not the pianists' faces, which read as someone
+              else's profile (owner, 2026-12-25). */}
+          {me ? (
+            <button type="button" className="artium-aw-count tm-count-btn" onClick={me.onProfile} title="My profile" aria-label={`My profile — ${me.count || 0} in my circle`}>
+              <MeCounter photoUrl={me.photoUrl} name={me.name} count={me.count || 0} />
+            </button>
+          ) : (
+            <span className="artium-aw-count">{MODERN ? <HeaderMembers count={students.length} faces={students} /> : <><Users size={16} strokeWidth={1.8} />{students.length}</>}</span>
+          )}
           {bell}
         </span>
       </header>
@@ -8286,7 +8299,7 @@ function HirerNotificationBell({ inquiries, attention, loaded, students, onOpen 
   );
 }
 
-function HirerApp({ authUser, students, onHome, initialTab, nameOverride, tabRequest, musicianBar, onShowRequests, requestsDot, bell = null, inquiryRequest = null }) {
+function HirerApp({ authUser, students, onHome, initialTab, nameOverride, tabRequest, musicianBar, onShowRequests, requestsDot, bell = null, inquiryRequest = null, me = null }) {
   const meta = authUser?.user_metadata || {};
   const hirerName = nameOverride || meta.hirer_name || "";
   const hirerEmail = authUser?.email || "";
@@ -8368,7 +8381,7 @@ function HirerApp({ authUser, students, onHome, initialTab, nameOverride, tabReq
           <HirerPianistProfile student={selectedPianist} conservatory={findConservatory(selectedPianist?.conservatoryId)}
             onBack={() => setSelectedPianistId(null)} onContact={() => setComposing(true)} />
         ) : tab === "pianists" ? (
-          <PianistDiscover students={pianists} onOpen={setSelectedPianistId} bell={pageBell} />
+          <PianistDiscover students={pianists} onOpen={setSelectedPianistId} bell={pageBell} onBack={onHome} me={me} />
         ) : (
           <div className="cc-page" style={{ padding: "24px 0 0" }}>
             {!musicianBar && <SidePills items={[]} extra={<span className="tm-side-tools">{pageBell}</span>} />}

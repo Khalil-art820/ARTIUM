@@ -82,7 +82,9 @@ html.theme-modern .cc .artium-aw-teach,html.theme-modern .cc .cc-fee-chip{backgr
 html.theme-modern .cc .artium-aw-inst img{filter:grayscale(1) contrast(1.05)}
 
 /* ---- The hirer's Pianists page ---- */
-html.theme-modern .cc-disc .artium-aw-bar{background:#FFFFFF !important;border-bottom:1px solid #EDEDED;grid-template-columns:1fr auto}
+html.theme-modern .cc-disc .artium-aw-bar{background:#FFFFFF !important;border-bottom:1px solid #EDEDED;grid-template-columns:auto 1fr auto;column-gap:10px}
+/* With no back arrow (the empty first span is hidden) the wordmark and the right side still split the bar. */
+html.theme-modern .cc-disc .artium-aw-bar:has(> span:first-child){grid-template-columns:auto 1fr}
 html.theme-modern .cc-disc .artium-aw-bar > span:first-child{display:none}
 html.theme-modern .cc-disc .artium-net-word{display:inline-flex;align-items:center;color:#1C1C1C}
 html.theme-modern .cc-disc .artium-aw-bar .artium-aw-count,html.theme-modern .cc-disc .artium-aw-bar .artium-aw-count svg{color:#1C1C1C}
