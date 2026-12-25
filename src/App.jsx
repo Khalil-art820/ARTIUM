@@ -5973,7 +5973,12 @@ export default function App() {
           // Lessons tab's pills row (owner, 2026-12-12).
           bell={lessonsBell}
           inquiryRequest={hirerInquiryReq}
-          me={myProfile ? { photoUrl: myProfile.photoUrl || accountPhotoUrl, name: myProfile.name || accountName, count: myConnCount, onProfile: goToProfile } : null}
+          // Their own avatar in the top bar (owner, 2026-12-25): a musician's
+          // photo and circle count, opening their profile; someone who only
+          // hires gets their own initials (no profile or circle to open).
+          me={myProfile
+            ? { photoUrl: myProfile.photoUrl || accountPhotoUrl, name: myProfile.name || accountName, count: myConnCount, onProfile: goToProfile }
+            : { photoUrl: accountPhotoUrl, name: authUser?.user_metadata?.hirer_name || accountName, count: 0, onProfile: null }}
           students={myProfile ? students.filter((s) => s.id !== myProfile.id) : students}
           onHome={goHome}
           onLogout={handleLogout}
@@ -7862,7 +7867,8 @@ function PianistDiscover({ students, onOpen, bell = null, onBack = null, me = nu
               other page, not the pianists' faces, which read as someone
               else's profile (owner, 2026-12-25). */}
           {me ? (
-            <button type="button" className="artium-aw-count tm-count-btn" onClick={me.onProfile} title="My profile" aria-label={`My profile — ${me.count || 0} in my circle`}>
+            <button type="button" className="artium-aw-count tm-count-btn" onClick={me.onProfile || undefined} disabled={!me.onProfile}
+              title={me.onProfile ? "My profile" : "Your account"} aria-label={me.onProfile ? `My profile — ${me.count || 0} in my circle` : "Your account"}>
               <MeCounter photoUrl={me.photoUrl} name={me.name} count={me.count || 0} />
             </button>
           ) : (
