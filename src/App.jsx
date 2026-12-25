@@ -22602,7 +22602,7 @@ function AdminPayments({ card }) {
             {/* What the button does, in plain words (owner, 2026-12-26). */}
             {canClose && !askNote && (
               <p style={{ margin: "8px 0 0", fontSize: 11.5, lineHeight: 1.4, color: C.ivoryDim, opacity: 0.85 }}>
-                Close without payout: the teacher isn't paid and the learner isn't refunded; the money stays with Artium. For rare cases, such as fraud. If the teacher's share is in their Stripe account, it's taken back first. Needs a short note for the Audit log. It doesn't settle a bank dispute: that's done in Stripe.
+                Close without payout: the teacher isn't paid and the learner isn't refunded; the money stays with Artium. For rare cases, such as fraud. Everything happens here in Artium, nothing to do in Stripe afterwards: if the teacher's share is in their Stripe account, it's taken back automatically. Needs a short note for the Audit log. A bank dispute is separate: this button doesn't answer it; you answer it in Stripe (Payments > Disputes).
               </p>
             )}
             {canClose && askNote && (
