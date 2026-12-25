@@ -323,6 +323,20 @@ Deno.serve(async (req) => {
       // Preflight stops here: everything above holds whether or not the
       // lesson is confirmed yet. The checks below need the confirmed lesson.
       if (isPreflight) {
+        // Already paid (in another tab or on another device): say so, so the
+        // app accepts the lesson without opening a second payment (2026-12-25).
+        if (typeof sessionId === "string" && UUID_RE.test(sessionId)) {
+          const { data: paidCheck } = await adminClient
+            .from("lesson_sessions")
+            .select("paid")
+            .eq("id", sessionId)
+            .eq("teacher_id", teacherId)
+            .eq("learner_id", user.id)
+            .maybeSingle();
+          if (paidCheck?.paid) {
+            return new Response(JSON.stringify({ error: "already_paid" }), { status: 409, headers: { ...CORS, "Content-Type": "application/json" } });
+          }
+        }
         if (!locked) {
           return new Response(JSON.stringify({ ok: true }), { headers: { ...CORS, "Content-Type": "application/json" } });
         }

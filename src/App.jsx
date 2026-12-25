@@ -18949,6 +18949,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
   const teacherPriced = !!(teacher.teaching?.open && teacher.teaching?.price);
   async function approveSession(id) {
     let opensLater = "";
+    let paidAlready = false;
     // A priced, unpaid lesson: ask stripe-checkout first (preflight) whether a
     // payment could start, so a restricted account is refused before the lesson
     // is confirmed. Only a refusal that would also stop the payment blocks the
@@ -18957,6 +18958,8 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
     // through to the usual flow, which reports its own errors.
     if (teacherPriced && !sessions.find((x) => x.id === id)?.paid) {
       const pre = await callEdge("stripe-checkout", { kind: "lesson", teacherId: teacher.id, sessionId: id, preflight: true });
+      // Paid meanwhile (another tab or device): just accept it, no second payment.
+      if (!pre.ok && pre.code === "already_paid") paidAlready = true;
       if (!pre.ok && ["booking_restricted", "teacher_not_ready"].includes(pre.code)) {
         window.alert(serverErrMsg(pre.code, "Payment couldn't start. Please try again."));
         return;
@@ -18976,6 +18979,7 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
       }
       // A lesson already paid (the teacher moved it) is just accepted (2026-12-12).
       if (opensLater) { window.alert(`Lesson accepted. Payment opens on ${opensLater}; we'll remind you.`); return; }
+      if (paidAlready) { fetchLessonSessions(teacher.id, authUser.id).then(setSessions); return; }
       if (teacherPriced && !sessions.find((x) => x.id === id)?.paid) startPay(id);
     });
   }
@@ -19536,7 +19540,8 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
                 <p style={{ fontSize: 13, color: RED_C, margin: "0 0 16px", lineHeight: 1.5 }}>{SERVER_ERR_MSG.payment_disputed}</p>
               ) : (<>
               <p style={{ fontSize: 13, color: C.ivoryDim, margin: "0 0 6px", lineHeight: 1.5 }}>
-                Your lesson starts in {formatTimeUntilLabel(msUntil)}
+                {/* After the start, a whole sentence (it read "starts in any moment now"). */}
+                {msUntil > 0 ? <>Your lesson starts in {formatTimeUntilLabel(msUntil)}</> : "Your lesson has already started."}
               </p>
               {priced.fromOriginal && (
                 <p style={{ fontSize: 12.5, color: C.ivoryDim, margin: "0 0 6px", lineHeight: 1.5 }}>
@@ -21932,6 +21937,8 @@ function paymentChips(r) {
   if (r.last_transfer_error === "reversal_failed") out.push(adminChip("Take-back failed", "bad"));
   if (ts === "none" && !promo && (st === "paid" || st === "partially_refunded")) out.push(adminChip("Payout being scheduled", "n"));
   else if (ts === "none" && (st === "pending" || st === "expired" || st === "failed")) out.push(adminChip("Not paid", "n"));
+  // A payout due now (just released, or overdue) goes at the next run: say so rather than show the click's own time.
+  else if ((ts === "scheduled" || ts === "processing") && r.release_at && new Date(r.release_at).getTime() <= Date.now()) out.push(adminChip("Payout at the next run", "n"));
   else if (ts === "scheduled" || ts === "processing") out.push(adminChip(`Payout scheduled${r.release_at ? " " + new Date(r.release_at).toLocaleString("en-GB", { dateStyle: "short", timeStyle: "short" }) : ""}`, "n"));
   else if (ts === "transferred") out.push(adminChip("Paid out", "ok"));
   else if (ts === "partially_reversed") out.push(adminChip("Partly taken back", "n"));
