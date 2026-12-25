@@ -21908,6 +21908,29 @@ function lockedMoneyFlow(r) {
   if (back) return "Locked in the teacher's own Stripe account until payout; the refunded part was taken back";
   return "Locked in the teacher's own Stripe account until payout";
 }
+// A one-line explanation under each line of the admin payment page (owner,
+// 2026-12-26), so it can be read without knowing the payment model.
+const PAYMENT_LINE_HELP = {
+  "Created": "When the learner paid.",
+  "Lesson": "When the lesson is booked, in Paris time.",
+  "Type": "A lesson, or a promotion (Artium's own sale, no teacher payout).",
+  "Teacher": "Gives the lesson and receives the teacher's share.",
+  "Learner": "Paid for the lesson.",
+  "Gross": "What the learner paid in total.",
+  "Artium commission": "Artium's part of the price.",
+  "Teacher share": "The teacher's part: gross minus commission.",
+  "Refunded": "Returned to the learner so far. A bank dispute is not a refund.",
+  "Taken back from teacher": "Teacher's share Artium took back, after a refund or a bank dispute.",
+  "Payout due": "When the teacher is paid: lesson start + 48 h 10 min, unless it's held.",
+  "Paid out": "The day the teacher's share was released.",
+  "Payment status": "The learner's side: paid, partially_refunded, refunded or disputed.",
+  "Payout status": "The teacher's side: scheduled, held, transferred (paid), reversed (taken back) or not_applicable (no payout).",
+  "Note": "Why the payout is held or waiting, if it is.",
+  "Money flow": "Where the teacher's share is right now.",
+  "Payout to bank": "Whether Stripe has sent it on from the teacher's Stripe account to their bank.",
+  "Bank arrival": "When Stripe expects it in the teacher's bank.",
+  "Payout failure code": "Stripe's reason the bank refused the payout (no_account: the account doesn't exist).",
+};
 function lockedBankLine(r) {
   const label = lockedPayoutLabel(r)?.[0];
   if (label) return label;
@@ -22560,8 +22583,12 @@ function AdminPayments({ card }) {
             <div style={{ display: "flex", gap: 5, flexWrap: "wrap", marginBottom: 12 }}>{paymentChips(open)}</div>
             <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 14 }}>
               {lines.map(([k, v]) => (
-                <div key={k} style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "7px 12px", border: `1px solid ${C.inkLine}`, borderRadius: 10, background: warm("0.03"), fontSize: 13 }}>
-                  <span style={{ color: C.ivoryDim }}>{k}</span><span style={{ color: C.ivory, fontWeight: 600, textAlign: "right", overflowWrap: "anywhere" }}>{v}</span>
+                <div key={k} style={{ padding: "7px 12px", border: `1px solid ${C.inkLine}`, borderRadius: 10, background: warm("0.03"), fontSize: 13 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 12 }}>
+                    <span style={{ color: C.ivoryDim, flex: "none" }}>{k}</span>
+                    <span style={{ color: C.ivory, fontWeight: 600, textAlign: "right", overflowWrap: "break-word", minWidth: 0 }}>{v}</span>
+                  </div>
+                  {PAYMENT_LINE_HELP[k] && <span style={{ display: "block", marginTop: 3, fontSize: 11.5, lineHeight: 1.35, color: C.ivoryDim, opacity: 0.8 }}>{PAYMENT_LINE_HELP[k]}</span>}
                 </div>
               ))}
             </div>
