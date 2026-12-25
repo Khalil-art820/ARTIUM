@@ -21871,8 +21871,45 @@ const TRANSFER_REASON = {
   session_no_show: "Lesson was reported as a no-show and no decision has cleared it",
   missing_charge: "The Stripe charge or the teacher's payout account is missing on this payment",
   reversal_failed: "Taking back the teacher's share failed: it is retried automatically",
+  payout_failed: "The teacher's bank rejected the payout: release it once they've fixed their bank details",
 };
 const TRANSFER_REASON_GENERIC = "Payout held: check this payment before releasing";
+// Stripe codes the payout job keeps while it retries.
+const TRANSFER_RETRY_REASON = {
+  stripe_balance_insufficient: "not enough available money in the teacher's Stripe account yet",
+};
+// The payment page's notes follow where the payment stands now (owner,
+// 2026-12-25): a hold reason only while it's held, a retry note while it waits
+// for the next run, nothing once it's paid, refunded or decided (it used to
+// keep "investigation open" or "Payout held" for good).
+function paymentNoteText(r) {
+  const e = r?.last_transfer_error;
+  if (!e) return "—";
+  if (e === "reversal_failed") return TRANSFER_REASON.reversal_failed;
+  const ts = r.transfer_status, why = TRANSFER_RETRY_REASON[e];
+  if (ts === "held") return TRANSFER_REASON[e] || TRANSFER_REASON_GENERIC;
+  if (ts === "failed") return `Payout stopped after several tries${why ? `: ${why}` : ""}. Release it to try again.`;
+  if (ts === "scheduled" || ts === "processing") return `Retried automatically at the next payout run${why ? ` (last try: ${why})` : ""}.`;
+  return "—";
+}
+function lockedMoneyFlow(r) {
+  const ts = r.transfer_status, back = (Number(r.transfer_reversed_cents) || 0) > 0;
+  const refunded = r.status === "refunded" || r.status === "partially_refunded";
+  if (ts === "transferred") return "Released from the teacher's Stripe account to their bank";
+  if (ts === "partially_reversed") return "Released to the teacher's bank; part taken back from their Stripe account";
+  if (ts === "reversed" || (ts === "not_applicable" && back)) return refunded ? "Teacher's share taken back from their Stripe account and refunded to the learner" : "Teacher's share taken back from their Stripe account";
+  if (ts === "not_applicable") return "No payout";
+  if (back && r.status === "disputed") return "Teacher's share taken back from their Stripe account while the bank dispute is open";
+  if (back) return "Locked in the teacher's own Stripe account until payout; the refunded part was taken back";
+  return "Locked in the teacher's own Stripe account until payout";
+}
+function lockedBankLine(r) {
+  const label = lockedPayoutLabel(r)?.[0];
+  if (label) return label;
+  if (r.transfer_status === "reversed") return r.payout_status === "paid" ? "Paid out, then taken back from the teacher's Stripe account" : "Not paid out";
+  if (r.transfer_status === "not_applicable") return "Not paid out";
+  return "—";
+}
 // When the payout is due: the latest of release_at and the lesson start
 // (frozen at payment, or the live date and time) + 48 h 10 min. Null when the
 // row has no lesson time and no release_at.
@@ -22502,10 +22539,10 @@ function AdminPayments({ card }) {
           ["Refunded", adminEur(open.refunded_cents)], ["Taken back from teacher", adminEur(open.transfer_reversed_cents)],
           ["Payout due", (() => { const d = payoutDueAt(open); return d ? `${parisStamp(d)} (Paris time)` : "—"; })()], ["Paid out", fmtDate(open.transferred_at)],
           ["Payment status", String(open.status || "—")], ["Payout status", String(open.transfer_status || "—")],
-          ["Note", open.last_transfer_error ? (TRANSFER_REASON[open.last_transfer_error] || TRANSFER_REASON_GENERIC) : "—"],
+          ["Note", paymentNoteText(open)],
           ...(open.charge_flow === "locked" ? [
-            ["Money flow", "Locked in the teacher's own Stripe account until payout"],
-            ["Payout to bank", lockedPayoutLabel(open)?.[0] || "—"],
+            ["Money flow", lockedMoneyFlow(open)],
+            ["Payout to bank", lockedBankLine(open)],
             ["Bank arrival", open.payout_arrival_at ? fmtDate(open.payout_arrival_at) : "—"],
             ...(open.payout_failure_code ? [["Payout failure code", String(open.payout_failure_code)]] : []),
           ] : []),
