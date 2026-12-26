@@ -8560,7 +8560,7 @@ function HirerApp({ authUser, students, onHome, initialTab, nameOverride, tabReq
           <HirerPianistProfile student={selectedPianist} conservatory={findConservatory(selectedPianist?.conservatoryId)}
             onBack={() => setSelectedPianistId(null)} onContact={() => setComposing(true)} />
         ) : tab === "pianists" ? (
-          <PianistDiscover students={pianists} onOpen={setSelectedPianistId} bell={pageBell} onBack={onHome} me={me} />
+          <PianistDiscover students={pianists} onOpen={setSelectedPianistId} bell={pageBell} me={me} />
         ) : (
           <div className="cc-page" style={{ padding: "24px 0 0" }}>
             {!musicianBar && <SidePills items={[]} extra={<span className="tm-side-tools">{pageBell}</span>} />}
