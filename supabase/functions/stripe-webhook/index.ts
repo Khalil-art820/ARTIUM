@@ -6,6 +6,7 @@
 // what actually authenticates the caller.
 import Stripe from "npm:stripe@14.25.0";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { sendStripeAlert } from "../_shared/adminAlert.ts";
 import { payoutStatusesFor } from "../_shared/payoutStatus.ts";
 import { entitledCents, giveBackShare, isBusinessStripeError, lockedNetCents, lockedTransferIdFor, markLockedFullyRefunded, syncLockedReversed, takeBackShare, TOLERANCE_CENTS, type LockedRow } from "../_shared/lockedFlow.ts";
 
@@ -609,6 +610,7 @@ Deno.serve(async (req) => {
     return new Response(JSON.stringify({ received: true, ignored: true }), { headers: { "Content-Type": "application/json" } });
   }
 
+  let handlingFailed = false;
   try {
     switch (event.type) {
       case "checkout.session.completed":
@@ -1146,9 +1148,17 @@ Deno.serve(async (req) => {
 
     return new Response(JSON.stringify({ received: true }), { headers: { "Content-Type": "application/json" } });
   } catch (err) {
+    handlingFailed = true;
     console.error("stripe-webhook handler error", err.message);
     // Stripe retries on non-2xx, and every handler above is idempotent
     // (keyed on unique ids), so it's safe to ask for a retry here.
     return new Response(JSON.stringify({ error: err.message }), { status: 500, headers: { "Content-Type": "application/json" } });
+  } finally {
+    // Owner e-mail for a new dispute or fraud warning (ignores other events):
+    // after the money handling, in the background, and it never throws, so the
+    // response above is unaffected.
+    const alert = sendStripeAlert(stripe, adminClient, event, handlingFailed);
+    // deno-lint-ignore no-explicit-any
+    (globalThis as any).EdgeRuntime?.waitUntil?.(alert);
   }
 });
