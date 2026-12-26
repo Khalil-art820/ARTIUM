@@ -95,6 +95,30 @@ import { EligibleCountries, eligibleCountryNames } from "./components/payout/ui.
 // Dates in the chosen language (English keeps the day-month British order).
 const DATE_LOCALES = { en: "en-GB", de: "de-DE", es: "es-ES", fr: "fr-FR", nl: "nl-NL", it: "it-IT", "pt-BR": "pt-BR", pl: "pl-PL" };
 // Stable server error codes -> plain messages (never raw server/Stripe text).
+// Messages fetched per conversation at a time.
+const DM_PAGE = 50;
+const DM_COLUMNS = "id, sender_id, recipient_id, body, created_at, read_at, updated_at, edited_at, deleted_at, reply_to, sender_reaction, recipient_reaction";
+// A direct_messages row as the chat screens read it.
+function dmMessage(m, me) {
+  const mine = m.sender_id === me;
+  return {
+    id: m.id, from: mine ? "me" : "them", text: m.body, at: m.created_at, readAt: m.read_at || null,
+    editedAt: m.edited_at || null, deleted: !!m.deleted_at, replyTo: m.reply_to || null,
+    myReaction: (mine ? m.sender_reaction : m.recipient_reaction) || null,
+    theirReaction: (mine ? m.recipient_reaction : m.sender_reaction) || null,
+    rev: m.updated_at || `${m.created_at}|${m.read_at}`,
+  };
+}
+
+// A poll that rests while the app is hidden and runs once as soon as it's
+// visible again. Returns the function that stops it.
+function pollWhileVisible(fn, ms) {
+  const tick = () => { if (!document.hidden) fn(); };
+  const id = setInterval(tick, ms);
+  document.addEventListener("visibilitychange", tick);
+  return () => { clearInterval(id); document.removeEventListener("visibilitychange", tick); };
+}
+
 const SERVER_ERR_MSG = {
   teacher_not_ready: "This teacher isn't taking paid bookings yet.",
   not_eligible: "This teacher isn't taking paid bookings yet.",
@@ -1388,8 +1412,8 @@ function ArtiumRadio({ open, controllerRef, onPlayingChange, onClose, modern }) 
       }
     }
     loadTracks(true);
-    const id = setInterval(() => loadTracks(false), 60000);
-    return () => { live = false; clearInterval(id); };
+    const stop = pollWhileVisible(() => loadTracks(false), 60000);
+    return () => { live = false; stop(); };
   }, []);
 
   useEffect(() => {
@@ -2601,8 +2625,8 @@ function useMusicianLearnerAttention(myId, students) {
       } catch { /* keep the last answer */ }
     }
     load();
-    const t = setInterval(load, 15000);
-    return () => { live = false; clearInterval(t); };
+    const stop = pollWhileVisible(load, 15000);
+    return () => { live = false; stop(); };
   }, [myId, tick, students.length]); // eslint-disable-line react-hooks/exhaustive-deps
   return on;
 }
@@ -2659,8 +2683,8 @@ function useTabAttention({ authUser, myProfile, learnerProfile, students }) {
       } catch { /* keep the last answer */ }
     }
     load();
-    const t = setInterval(load, 15000);
-    return () => { live = false; clearInterval(t); };
+    const stop = pollWhileVisible(load, 15000);
+    return () => { live = false; stop(); };
   }, [authUser?.id, role, tick, students.length]);
   return state;
 }
@@ -3113,8 +3137,8 @@ export default function App() {
       });
     }
     load();
-    const id = setInterval(load, 8000);
-    return () => { live = false; clearInterval(id); };
+    const stop = pollWhileVisible(load, 8000);
+    return () => { live = false; stop(); };
   }, [authUser?.id, learnerProfile]);
 
   const [draft, setDraft] = useState(emptyDraft());
@@ -3175,75 +3199,215 @@ export default function App() {
   const [conversations, setConversations] = useState({});
   const [activeChatId, setActiveChatId] = useTabState("artium_chat", null);
 
-  // Load every direct_messages row this profile is a party to and group by
-  // the other person's id — every consumer (Messages tab, LearnerScreen's
-  // lesson room, the teacher's own lesson room below) reads { from, text }
-  // unchanged; the Messages tab also reads the rest.
-  // Polled rather than realtime, on updated_at: after the first load each
-  // poll asks only for rows that changed since the last one, which brings new
-  // messages, edits, unsends, reactions and read receipts in one query.
-  // Before 20261104000000_dm_instagram.sql has run, those columns don't exist
-  // yet, and the poll falls back to new messages by created_at.
+  // The signed-in member's conversations, grouped by the other person's id:
+  // every consumer (Messages tab, LearnerScreen's lesson room, the teacher's
+  // own lesson room below) reads { from, text } unchanged; the Messages tab
+  // also reads the rest.
+  // With 20261226000000_chat_refresh.sql: the first load brings only the last
+  // DM_PAGE messages of each conversation (dm_recent), older ones come through
+  // loadEarlier, and changes are pushed (Realtime) with a slow safety poll.
+  // Without it: the whole history first, then a poll every 4 seconds.
+  // Either way a poll asks only for rows whose updated_at moved, which brings
+  // new messages, edits, unsends, reactions and read receipts in one query,
+  // and it pauses while the app is hidden. Before 20261104000000_dm_instagram.sql
+  // has run, those columns don't exist and the poll goes by created_at.
   // Placeholder threads opened via openChat() with no messages yet are kept
   // across a poll (merged, not replaced) so they don't vanish from the list
   // before a first message exists in the database.
   const dmLoadRef = useRef(null);
+  const dmOwnerRef = useRef(null);
+  // Per conversation: { hasMore, oldest, replied, loading }.
+  const [dmPages, setDmPages] = useState({});
+  const dmPagesRef = useRef({});
+  function setDmPage(peer, patch) {
+    dmPagesRef.current = { ...dmPagesRef.current, [peer]: { ...dmPagesRef.current[peer], ...patch } };
+    setDmPages(dmPagesRef.current);
+  }
+  // Replied-to messages that are older than what's loaded.
+  const [dmQuotes, setDmQuotes] = useState({});
+  const dmQuoteAsked = useRef(new Set());
+  // Ids unsent here, so a row read just before the unsend can't bring one back.
+  const dmGoneRef = useRef(new Set());
+  const conversationsRef = useRef(conversations);
+  conversationsRef.current = conversations;
+
+  // One way in for every row, whether polled, pushed or paged in.
+  function mergeDmRows(me, rows, peers = []) {
+    setConversations((prev) => {
+      const next = { ...prev };
+      const copied = new Set();
+      let changed = false;
+      const edit = (peer) => {
+        if (!copied.has(peer)) { next[peer] = [...(next[peer] || [])]; copied.add(peer); }
+        changed = true;
+        return next[peer];
+      };
+      for (const peer of peers) if (!next[peer]) edit(peer);
+      for (const row of rows) {
+        const m = dmMessage(row, me);
+        const peer = row.sender_id === me ? row.recipient_id : row.sender_id;
+        if (!next[peer]) edit(peer);
+        const at = next[peer].findIndex((t) => t.id === m.id);
+        if (m.deleted) { if (at !== -1) edit(peer).splice(at, 1); continue; }
+        if (dmGoneRef.current.has(m.id)) continue;
+        if (at !== -1) {
+          // Same server version as last time: keep what's on screen.
+          if (next[peer][at].rev !== m.rev) edit(peer)[at] = m;
+          continue;
+        }
+        if (m.from === "me") {
+          const oi = next[peer].findIndex((t) => t.optimistic && t.from === "me" && t.text === m.text);
+          if (oi !== -1) { edit(peer)[oi] = m; continue; }
+        }
+        // A change to a message further back than what's loaded stays there:
+        // slipping it in would leave a hole in the history.
+        const page = dmPagesRef.current[peer];
+        if (page?.hasMore && page.oldest && Date.parse(m.at) < Date.parse(page.oldest)) continue;
+        edit(peer).push(m);
+      }
+      if (!changed) return prev;
+      for (const peer of copied) next[peer].sort((a, b) => (a.at && b.at ? Date.parse(a.at) - Date.parse(b.at) : 0));
+      return next;
+    });
+  }
+  async function loadDmQuotes(me, rows) {
+    const here = new Set(rows.map((r) => r.id));
+    Object.values(conversationsRef.current).forEach((t) => t.forEach((m) => { if (m.id) here.add(m.id); }));
+    const ids = [...new Set(rows.map((r) => r.reply_to).filter((id) => id && !here.has(id) && !dmQuoteAsked.current.has(id)))];
+    for (let k = 0; k < ids.length; k += 100) {
+      const chunk = ids.slice(k, k + 100);
+      chunk.forEach((id) => dmQuoteAsked.current.add(id));
+      const { data, error } = await supabase.from("direct_messages").select("id, sender_id, body, created_at, deleted_at").in("id", chunk);
+      if (error || dmOwnerRef.current !== me) { chunk.forEach((id) => dmQuoteAsked.current.delete(id)); return; }
+      setDmQuotes((q) => ({ ...q, ...Object.fromEntries((data || []).map((r) => [r.id, r.deleted_at ? null : { from: r.sender_id === me ? "me" : "them", text: r.body, at: r.created_at }])) }));
+    }
+  }
+
+  // Everything loaded for one account.
+  function forgetDms() {
+    setConversations({}); setDmPages({}); setDmQuotes({});
+    dmPagesRef.current = {}; conversationsRef.current = {};
+    dmQuoteAsked.current = new Set(); dmGoneRef.current = new Set();
+  }
   React.useEffect(() => {
-    if (!authUser?.id) return;
+    if (!authUser?.id) {
+      // Signed out: none of it stays in memory.
+      if (dmOwnerRef.current) { dmOwnerRef.current = null; forgetDms(); }
+      return;
+    }
+    const me = authUser.id;
+    // Another account in the same tab starts from nothing.
+    if (dmOwnerRef.current && dmOwnerRef.current !== me) forgetDms();
+    dmOwnerRef.current = me;
     let live = true;
     let sinceTs = null;
+    let overlap = true;
     let legacy = false;
-    const me = authUser.id;
-    async function load() {
+    let windowed = null; // null until dm_recent has answered
+    let refusals = 0;
+    let busy = false;
+    let again = false;
+
+    async function pull() {
+      if (windowed === null) {
+        const { data, error } = await supabase.rpc("dm_recent", { p_limit: DM_PAGE });
+        if (!live) return;
+        if (!error && data) {
+          windowed = true;
+          sinceTs = data.cursor || null;
+          for (const p of data.peers) setDmPage(p.peer, { hasMore: !!p.has_more, oldest: p.oldest, replied: !!p.replied });
+          mergeDmRows(me, data.messages, data.peers.map((p) => p.peer));
+          loadDmQuotes(me, data.messages);
+          return;
+        }
+        // Not installed: load it all, as before. Offline: try again. A server
+        // that keeps refusing: load it all too, rather than showing nothing.
+        if (error && !/PGRST202|42883/.test(error.code || "") && !(error.code && ++refusals >= 3)) return;
+        windowed = false;
+      }
       const cursor = legacy ? "created_at" : "updated_at";
       let q = supabase
         .from("direct_messages")
-        .select(legacy
-          ? "id, sender_id, recipient_id, body, created_at, read_at"
-          : "id, sender_id, recipient_id, body, created_at, read_at, updated_at, edited_at, deleted_at, reply_to, sender_reaction, recipient_reaction")
+        .select(legacy ? "id, sender_id, recipient_id, body, created_at, read_at" : DM_COLUMNS)
         .or(`sender_id.eq.${me},recipient_id.eq.${me}`)
         .order(cursor, { ascending: true });
-      if (sinceTs) q = q.gt(cursor, sinceTs);
+      // A few seconds of overlap catches a message saved just before the last
+      // one seen but readable just after; repeats change nothing.
+      if (sinceTs) q = q.gt(cursor, overlap ? new Date(Date.parse(sinceTs) - 5000).toISOString() : sinceTs);
       const { data, error } = await q;
-      if (error && !legacy && /column|updated_at|reaction|reply_to|edited_at|deleted_at/i.test(error.message || "")) { legacy = true; return load(); }
+      if (error && !legacy && /column|updated_at|reaction|reply_to|edited_at|deleted_at/i.test(error.message || "")) { legacy = true; return pull(); }
       if (!live || error || !data || data.length === 0) return;
-      sinceTs = data[data.length - 1][cursor];
-      const additions = {};
-      for (const m of data) {
-        const mine = m.sender_id === me;
-        const peer = mine ? m.recipient_id : m.sender_id;
-        (additions[peer] = additions[peer] || []).push({
-          id: m.id, from: mine ? "me" : "them", text: m.body, at: m.created_at, readAt: m.read_at || null,
-          editedAt: m.edited_at || null, deleted: !!m.deleted_at, replyTo: m.reply_to || null,
-          myReaction: (mine ? m.sender_reaction : m.recipient_reaction) || null,
-          theirReaction: (mine ? m.recipient_reaction : m.sender_reaction) || null,
-        });
-      }
-      setConversations((prev) => {
-        const next = { ...prev };
-        for (const [peer, msgs] of Object.entries(additions)) {
-          let thread = [...(next[peer] || [])];
-          for (const m of msgs) {
-            const at = thread.findIndex((t) => t.id === m.id);
-            if (m.deleted) { if (at !== -1) thread.splice(at, 1); continue; }
-            if (at !== -1) { thread[at] = m; continue; }
-            if (m.from === "me") {
-              const oi = thread.findIndex((t) => t.optimistic && t.from === "me" && t.text === m.text);
-              if (oi !== -1) { thread[oi] = m; continue; }
-            }
-            thread.push(m);
-          }
-          thread = thread.sort((a, b) => (a.at && b.at ? Date.parse(a.at) - Date.parse(b.at) : 0));
-          next[peer] = thread;
-        }
-        return next;
-      });
+      const newest = data[data.length - 1][cursor];
+      if (!sinceTs || Date.parse(newest) >= Date.parse(sinceTs)) sinceTs = newest;
+      overlap = data.length < 1000; // a full page: move on, don't reread it
+      mergeDmRows(me, data);
+      const changedQuotes = data.filter((r) => dmQuoteAsked.current.has(r.id));
+      if (changedQuotes.length) setDmQuotes((prev) => ({ ...prev, ...Object.fromEntries(changedQuotes.map((r) => [r.id, r.deleted_at ? null : { from: r.sender_id === me ? "me" : "them", text: r.body, at: r.created_at }])) }));
+      if (windowed) loadDmQuotes(me, data);
     }
+    // One load at a time; a call during one runs it once more afterwards.
+    async function load() {
+      if (busy) { again = true; return; }
+      busy = true;
+      try {
+        do { again = false; await pull(); } while (again && live);
+      } catch { /* the next tick tries again */ } finally { busy = false; }
+    }
+
+    let timer = null;
+    let pace = 0;
+    let soon = null;
+    let channel = null;
+    const tick = () => { if (!document.hidden) load(); };
+    const setPace = (ms) => { if (pace === ms) return; pace = ms; clearInterval(timer); timer = setInterval(tick, ms); };
+    // A pushed change asks for the same incremental load a poll does. While
+    // hidden it waits, so nothing is marked read unseen.
+    const pushed = () => { if (document.hidden || soon) return; soon = setTimeout(() => { soon = null; load(); }, 120); };
+
     dmLoadRef.current = load;
     load();
-    const id = setInterval(load, 4000);
-    return () => { live = false; clearInterval(id); dmLoadRef.current = null; };
-  }, [authUser?.id]);
+    setPace(4000);
+    document.addEventListener("visibilitychange", tick);
+    supabase.rpc("dm_realtime_enabled").then(({ data, error }) => {
+      if (!live || error || data !== true) return;
+      channel = supabase.channel(`dm:${me}:${crypto.randomUUID()}`);
+      for (const event of ["INSERT", "UPDATE"]) {
+        for (const column of ["recipient_id", "sender_id"]) {
+          channel.on("postgres_changes", { event, schema: "public", table: "direct_messages", filter: `${column}=eq.${me}` }, pushed);
+        }
+      }
+      channel.subscribe((status) => {
+        if (!live) return;
+        if (status === "SUBSCRIBED") { setPace(30000); pushed(); } else setPace(4000);
+      });
+    });
+    return () => {
+      live = false;
+      clearInterval(timer); clearTimeout(soon);
+      document.removeEventListener("visibilitychange", tick);
+      if (channel) supabase.removeChannel(channel);
+      dmLoadRef.current = null;
+    };
+  }, [authUser?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The DM_PAGE messages before the oldest one loaded in this conversation.
+  async function loadEarlierDm(peer) {
+    const me = authUser?.id;
+    const page = dmPagesRef.current[peer];
+    if (!me || !page?.hasMore || !page.oldest || page.loading) return;
+    setDmPage(peer, { loading: true });
+    const { data, error } = await supabase.from("direct_messages").select(DM_COLUMNS)
+      .or(`and(sender_id.eq.${me},recipient_id.eq.${peer}),and(sender_id.eq.${peer},recipient_id.eq.${me})`)
+      .is("deleted_at", null).lt("created_at", page.oldest)
+      .order("created_at", { ascending: false }).limit(DM_PAGE + 1);
+    if (dmOwnerRef.current !== me) return;
+    if (error || !data) { console.error("load earlier messages failed", error?.message); setDmPage(peer, { loading: false }); return; }
+    const rows = data.slice(0, DM_PAGE);
+    // The new floor goes in first, so the merge accepts these rows.
+    setDmPage(peer, { loading: false, hasMore: data.length > DM_PAGE, oldest: rows.length ? rows[rows.length - 1].created_at : page.oldest });
+    mergeDmRows(me, rows);
+    loadDmQuotes(me, rows);
+  }
 
   // Marking a conversation read happens in the conversation itself
   // (components/chat), which leaves an unaccepted request unread.
@@ -3282,8 +3446,8 @@ export default function App() {
     let live = true;
     const refresh = () => listInquiries("pianist").then(({ data }) => { if (live && data) setPianistInquiries(data); });
     refresh();
-    const id = setInterval(refresh, 15000);
-    return () => { live = false; clearInterval(id); };
+    const stop = pollWhileVisible(refresh, 15000);
+    return () => { live = false; stop(); };
   }, [isPianistUser]);
 
   // Same shape as the hirer's dot: a proposed offer the pianist did not
@@ -4005,7 +4169,17 @@ export default function App() {
   const dmActions = {
     send: (peer, text, replyTo) => sendMessageTo(peer, text, replyTo),
     edit: (peer, id, text) => { patchMessage(peer, id, { text: text.trim(), editedAt: new Date().toISOString() }); return dmCall("dm_edit", { p_id: id, p_body: text }); },
-    unsend: (peer, id) => { patchMessage(peer, id, null); return dmCall("dm_unsend", { p_id: id }); },
+    unsend: async (peer, id) => {
+      dmGoneRef.current.add(id);
+      patchMessage(peer, id, null);
+      const ok = await dmCall("dm_unsend", { p_id: id });
+      if (!ok) dmGoneRef.current.delete(id);
+      return ok;
+    },
+    // Older history (nothing to offer until the chat refresh migration has run).
+    page: (peer) => dmPages[peer] || null,
+    loadEarlier: loadEarlierDm,
+    quote: (id) => dmQuotes[id] || null,
     react: (peer, id, emoji) => { patchMessage(peer, id, { myReaction: emoji }); return dmCall("dm_react", { p_id: id, p_emoji: emoji }); },
     // Read state is the one column a member writes directly (the read_at grant).
     markRead: async (peers) => {
@@ -6603,10 +6777,9 @@ function useMyConnectionCount(myId) {
       .eq("status", "accepted").or(`requester_id.eq.${myId},addressee_id.eq.${myId}`)
       .then(({ count, error }) => { if (alive && !error) setN(count || 0); });
     load();
-    const t = setInterval(load, 60000);
+    const stop = pollWhileVisible(load, 60000);
     window.addEventListener(CONN_EVENT, load);
-    document.addEventListener("visibilitychange", load);
-    return () => { alive = false; clearInterval(t); window.removeEventListener(CONN_EVENT, load); document.removeEventListener("visibilitychange", load); };
+    return () => { alive = false; stop(); window.removeEventListener(CONN_EVENT, load); };
   }, [myId]);
   return n;
 }
@@ -7624,8 +7797,8 @@ function ConcertConversation({ inquiryId, role, myId, myName, otherName, student
 
   useEffect(() => {
     refresh();
-    const id = setInterval(refresh, 5000);
-    return () => clearInterval(id);
+    const stop = pollWhileVisible(refresh, 5000);
+    return () => stop();
   }, [refresh]);
 
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages.length, offers.length]);
@@ -8192,8 +8365,8 @@ function useHirerAttention(on, myId) {
   useEffect(() => {
     if (!on) return;
     refresh();
-    const id = setInterval(refresh, 15000);
-    return () => clearInterval(id);
+    const stop = pollWhileVisible(refresh, 15000);
+    return () => stop();
   }, [on, refresh]);
   // A proposed offer the pianist sent, not yet answered. Cheap enough to
   // check on every poll: this only runs for threads actually in negotiation.
@@ -11676,9 +11849,9 @@ function useSessionReviews() {
       } catch { /* table not there yet */ }
     }
     load();
-    const id = setInterval(load, 20000);
+    const stop = pollWhileVisible(load, 20000);
     window.addEventListener("artium-reviews-refresh", load);
-    return () => { live = false; clearInterval(id); window.removeEventListener("artium-reviews-refresh", load); };
+    return () => { live = false; stop(); window.removeEventListener("artium-reviews-refresh", load); };
   }, []);
   return map;
 }
@@ -12332,9 +12505,9 @@ function useNoShowBellRows(role, userId, enabled) {
       } catch { /* defensive: columns not there yet */ }
     }
     load();
-    const t = setInterval(() => { if (!document.hidden) load(); }, 15000);
+    const stop = pollWhileVisible(load, 15000);
     window.addEventListener("artium-reviews-refresh", load);
-    return () => { live = false; clearInterval(t); window.removeEventListener("artium-reviews-refresh", load); };
+    return () => { live = false; stop(); window.removeEventListener("artium-reviews-refresh", load); };
   }, [role, userId, enabled]);
   return rows;
 }
@@ -12472,8 +12645,8 @@ function useSessionConfirmations(sessions) {
       } catch { /* table not there yet */ }
     }
     load();
-    const t = setInterval(() => { if (!document.hidden) load(); }, 15000);
-    return () => { live = false; clearInterval(t); };
+    const stop = pollWhileVisible(load, 15000);
+    return () => { live = false; stop(); };
   }, [key]);
   const put = (sessionId, row) => setMap((p) => ({ ...p, [sessionId]: { ...(p[sessionId] || {}), ...row, session_id: sessionId } }));
   return [map, put];
@@ -12507,8 +12680,8 @@ function useIncomingConfirmations(role, userId, enabled) {
       } catch { /* defensive: table not there yet */ }
     }
     load();
-    const t = setInterval(() => { if (!document.hidden) load(); }, 15000);
-    return () => { live = false; clearInterval(t); };
+    const stop = pollWhileVisible(load, 15000);
+    return () => { live = false; stop(); };
   }, [role, userId, enabled]);
   return rows;
 }
@@ -12545,8 +12718,8 @@ function useTeacherPayNotes(userId, enabled) {
       } catch { /* defensive: columns not there yet */ }
     }
     load();
-    const t = setInterval(() => { if (!document.hidden) load(); }, 15000);
-    return () => { live = false; clearInterval(t); };
+    const stop = pollWhileVisible(load, 15000);
+    return () => { live = false; stop(); };
   }, [userId, enabled]);
   return rows;
 }
@@ -12844,11 +13017,9 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
     if (!payoutWatch) { setPayoutNeeds(undefined); return; }
     loadPayout();
     // Not while the tab is hidden; one read as soon as it's visible again.
-    const tick = () => { if (!document.hidden) loadPayout(); };
-    const t = setInterval(tick, 30000);
-    document.addEventListener("visibilitychange", tick);
+    const stop = pollWhileVisible(loadPayout, 30000);
     window.addEventListener("artium-payout-change", loadPayout);
-    return () => { clearInterval(t); document.removeEventListener("visibilitychange", tick); window.removeEventListener("artium-payout-change", loadPayout); };
+    return () => { stop(); window.removeEventListener("artium-payout-change", loadPayout); };
   }, [payoutWatch, loadPayout]);
   const showPayoutNote = payoutWatch && payoutNeeds === true;
   // "You can teach again": the country that blocked teaching can now be paid.
@@ -12880,10 +13051,7 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
   React.useEffect(() => {
     if (!liftWatch) { setTeachLift(null); setTeachOff(null); return; }
     loadLift();
-    const tick = () => { if (!document.hidden) loadLift(); };
-    const t = setInterval(tick, 30000);
-    document.addEventListener("visibilitychange", tick);
-    return () => { clearInterval(t); document.removeEventListener("visibilitychange", tick); };
+    return pollWhileVisible(loadLift, 30000);
   }, [liftWatch, loadLift]);
   const showTeachLift = !!teachLift && !ackTeachLift.includes(teachLift.at);
   const showTeachOff = !!teachOff && !ackTeachOff.includes(teachOff.at);
@@ -12955,8 +13123,8 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
       } catch { /* defensive */ }
     }
     load();
-    const t = setInterval(load, 15000);
-    return () => { alive = false; clearInterval(t); };
+    const stop = pollWhileVisible(load, 15000);
+    return () => { alive = false; stop(); };
   }, [networkFeeds, authUser?.id]);
 
   React.useEffect(() => {
@@ -12977,8 +13145,8 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
       } catch { /* defensive */ }
     }
     load();
-    const t = setInterval(load, 15000);
-    return () => { live = false; clearInterval(t); };
+    const stop = pollWhileVisible(load, 15000);
+    return () => { live = false; stop(); };
   }, [networkFeeds, myProfile?.id]);
 
   // Admin-only: partnership requests nobody has handled yet.
@@ -12991,8 +13159,8 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
       if (alive && !error) setPartnerNew(data || []);
     }
     load();
-    const id = setInterval(load, 15000);
-    return () => { alive = false; clearInterval(id); };
+    const stop = pollWhileVisible(load, 15000);
+    return () => { alive = false; stop(); };
   }, [isAdmin]);
 
   // Admin-only: pending promotion submissions.
@@ -13004,8 +13172,8 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
       if (alive) setPromoPending(data || []);
     }
     load();
-    const id = setInterval(load, 4000);
-    return () => { alive = false; clearInterval(id); };
+    const stop = pollWhileVisible(load, 4000);
+    return () => { alive = false; stop(); };
   }, [isAdmin]);
 
   // A teacher's pending list comes from the database, polled — this is
@@ -13019,8 +13187,8 @@ function NotificationBell({ myProfile, onGoToLessonRoom, authUser, isAdmin, onGo
       if (live) setPending(rows.filter((r) => r.status === "pending"));
     }
     load();
-    const id = setInterval(load, 8000);
-    return () => { live = false; clearInterval(id); };
+    const stop = pollWhileVisible(load, 8000);
+    return () => { live = false; stop(); };
   }, [myProfile?.id]);
 
   React.useEffect(() => {
@@ -14214,10 +14382,10 @@ function useConnections(myId) {
   useEffect(() => {
     if (!myId) { setRows([]); setReady(false); return; }
     load();
-    const t = setInterval(load, 12000);
+    const stop = pollWhileVisible(load, 12000);
     const on = () => load();
     window.addEventListener(CONN_EVENT, on);
-    return () => { clearInterval(t); window.removeEventListener(CONN_EVENT, on); };
+    return () => { stop(); window.removeEventListener(CONN_EVENT, on); };
   }, [myId, load]);
 
   const byOther = React.useMemo(() => {
@@ -17280,8 +17448,8 @@ function useLearnerBellFeed({ authUser, teachers, learnerSessionsByTeacher, onGo
       } catch { /* defensive */ }
     }
     load();
-    const id = setInterval(load, 15000);
-    return () => { live = false; clearInterval(id); };
+    const stop = pollWhileVisible(load, 15000);
+    return () => { live = false; stop(); };
   }, [authUser?.id, !!learnerSessionsByTeacher, enabled]);
   const confirmRows = useIncomingConfirmations("learner", authUser?.id, enabled && !!authUser?.id);
   // No-show investigation: the teacher contested (add my side), admitted, or Artium decided.
@@ -17310,8 +17478,8 @@ function useLearnerBellFeed({ authUser, teachers, learnerSessionsByTeacher, onGo
       } catch { /* defensive: table/columns not reachable yet */ }
     }
     load();
-    const id = setInterval(load, 15000);
-    return () => { live = false; clearInterval(id); };
+    const stop = pollWhileVisible(load, 15000);
+    return () => { live = false; stop(); };
   }, [authUser?.id, enabled]);
 
   // Lessons whose payment was refunded in full (payments rows this account can
@@ -17329,8 +17497,8 @@ function useLearnerBellFeed({ authUser, teachers, learnerSessionsByTeacher, onGo
       } catch { /* defensive: table not reachable yet */ }
     }
     load();
-    const id = setInterval(load, 15000);
-    return () => { live = false; clearInterval(id); };
+    const stop = pollWhileVisible(load, 15000);
+    return () => { live = false; stop(); };
   }, [authUser?.id, enabled]);
 
   // demo/preview learners have no rows to read
@@ -17665,8 +17833,8 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
       if (live) setLearnerSessionsByTeacher(grouped);
     }
     load();
-    const id = setInterval(load, 8000);
-    return () => { live = false; clearInterval(id); };
+    const stop = pollWhileVisible(load, 8000);
+    return () => { live = false; stop(); };
   }, [authUser?.id]);
   // The ledger's view of each session: {lesson_session_id: payment row}.
   // RLS scopes the select to payments this account is party to; My Planning
@@ -17686,8 +17854,8 @@ function LearnerScreen({ entryFocus, learner, teachers, teachRequests, onSendReq
       } catch { /* table reachable states only */ }
     }
     load();
-    const id = setInterval(load, 15000);
-    return () => { live = false; clearInterval(id); };
+    const stop = pollWhileVisible(load, 15000);
+    return () => { live = false; stop(); };
   }, [authUser?.id]);
   // Which teachers can actually receive payments (payout account verified).
   // Others stay visible and contactable but are not bookable. null = not
@@ -18819,8 +18987,8 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
       if (live) setSessions(rows);
     }
     load();
-    const id = setInterval(load, 8000);
-    return () => { live = false; clearInterval(id); };
+    const stop = pollWhileVisible(load, 8000);
+    return () => { live = false; stop(); };
   }, [teacher?.id, authUser?.id]);
 
   function persistSessions(next) {
@@ -18849,8 +19017,8 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
       } catch { /* table not there yet */ }
     }
     load();
-    const id = setInterval(() => { if (!document.hidden) load(); }, 15000);
-    return () => { live = false; clearInterval(id); };
+    const stop = pollWhileVisible(load, 15000);
+    return () => { live = false; stop(); };
   }, [teacher?.id, authUser?.id]);
   const [confBySession, putConf] = useSessionConfirmations(sessions);
   const [learnerSessionDetailTab, setLearnerSessionDetailTab] = useState({});
@@ -18889,8 +19057,8 @@ function LessonRoom({ teacher, messages, onSend, onPayLesson, teacherPayReady, p
       if (live) setLearnerAgenda(grouped);
     }
     load();
-    const id = setInterval(load, 8000);
-    return () => { live = false; clearInterval(id); };
+    const stop = pollWhileVisible(load, 8000);
+    return () => { live = false; stop(); };
   }, [teacher?.id, authUser?.id]);
 
   // The teacher's own late-fee setting — read-only here, used to work out
@@ -19700,7 +19868,7 @@ function ArtiumSoundCard({ myProfile, authUser }) {
       .select("*").eq("user_id", uid).order("created_at", { ascending: false }).limit(1);
     setMine(data && data[0] ? data[0] : null);
   }
-  React.useEffect(() => { load(); const id = setInterval(load, 5000); return () => clearInterval(id); /* eslint-disable-next-line */ }, [uid]);
+  React.useEffect(() => { load(); const stop = pollWhileVisible(load, 5000); return () => stop(); /* eslint-disable-next-line */ }, [uid]);
 
   async function upload(file) {
     if (!file) return;
@@ -19939,7 +20107,7 @@ function PromoteMe({ myProfile, authUser, focus }) {
     const { data } = await supabase.from("promotions").select("slot_date").eq("kind", "free_weekly").eq("status", "approved");
     setClosedSlots(new Set((data || []).map((r) => r.slot_date)));
   }
-  React.useEffect(() => { loadMineFree(); loadClosedSlots(); const id = setInterval(() => { loadMineFree(); loadClosedSlots(); }, 4000); return () => clearInterval(id); /* eslint-disable-next-line */ }, []);
+  React.useEffect(() => { loadMineFree(); loadClosedSlots(); const stop = pollWhileVisible(() => { loadMineFree(); loadClosedSlots(); }, 4000); return () => stop(); /* eslint-disable-next-line */ }, []);
 
   async function submitFree() {
     setFreeError("");
@@ -19998,7 +20166,7 @@ function PromoteMe({ myProfile, authUser, focus }) {
       if (data && data.length) setPromoPaid(true);
     } catch { /* table not migrated yet — keep the button */ }
   }
-  React.useEffect(() => { loadPromoPaid(); const id = setInterval(loadPromoPaid, 4000); return () => clearInterval(id); /* eslint-disable-next-line */ }, []);
+  React.useEffect(() => { loadPromoPaid(); const stop = pollWhileVisible(loadPromoPaid, 4000); return () => stop(); /* eslint-disable-next-line */ }, []);
 
   const provider = detectPromoProvider(videoLink);
   const linkValid = !!provider;
@@ -20007,7 +20175,7 @@ function PromoteMe({ myProfile, authUser, focus }) {
     const { data } = await supabase.from("promotions").select("*").eq("user_id", authUser.id).eq("kind", "paid").order("created_at", { ascending: false }).limit(1);
     setMine(data && data[0] ? data[0] : null);
   }
-  React.useEffect(() => { loadMine(); const id = setInterval(loadMine, 4000); return () => clearInterval(id); /* eslint-disable-next-line */ }, []);
+  React.useEffect(() => { loadMine(); const stop = pollWhileVisible(loadMine, 4000); return () => stop(); /* eslint-disable-next-line */ }, []);
 
   async function submit() {
     setError("");
@@ -20417,7 +20585,7 @@ function AdminScreen({ authUser, onlineCount, listProps }) {
       setRows(readLocal().sort((a, b) => (b.created_at || "").localeCompare(a.created_at || "")));
     }
   }
-  React.useEffect(() => { load(); const id = setInterval(load, 4000); return () => clearInterval(id); /* eslint-disable-next-line */ }, []);
+  React.useEffect(() => { load(); const stop = pollWhileVisible(load, 4000); return () => stop(); /* eslint-disable-next-line */ }, []);
 
   async function setStatus(promo, status) {
     if (isRealUser) {
@@ -20950,7 +21118,7 @@ function AdminPartners({ card }) {
     if (error) { setErr(/partner_requests/.test(error.message) || error.code === "PGRST205" ? "The partner_requests table isn't set up yet — run its migration." : error.message); setRows([]); return; }
     setErr(""); setRows(data || []);
   }
-  React.useEffect(() => { load(); const id = setInterval(load, 10000); return () => clearInterval(id); }, []);
+  React.useEffect(() => { load(); const stop = pollWhileVisible(load, 10000); return () => stop(); }, []);
   async function setStatus(r, status) {
     setRows((cur) => cur.map((x) => x.id === r.id ? { ...x, status } : x));
     const { error } = await supabase.from("partner_requests").update({ status, updated_at: new Date().toISOString() }).eq("id", r.id);
@@ -21022,7 +21190,7 @@ function AdminTracks({ card, STATUS_COLOR, authUser }) {
       setNames(Object.fromEntries((people || []).map((p) => [p.id, p.name])));
     }
   }
-  React.useEffect(() => { load(); const id = setInterval(load, 5000); return () => clearInterval(id); /* eslint-disable-next-line */ }, []);
+  React.useEffect(() => { load(); const stop = pollWhileVisible(load, 5000); return () => stop(); /* eslint-disable-next-line */ }, []);
 
   function publicUrl(path) {
     return supabase.storage.from("student-audio").getPublicUrl(path).data.publicUrl;
@@ -22399,9 +22567,9 @@ function AdminPayments({ card }) {
   const [reviewsTick, setReviewsTick] = useState(0);
   React.useEffect(() => {
     const run = () => { if (document.hidden) return; liveRef.current && liveRef.current(); setReviewsTick((n) => n + 1); };
-    const id = setInterval(run, 30000);
+    const stop = pollWhileVisible(run, 30000);
     window.addEventListener("focus", run);
-    return () => { clearInterval(id); window.removeEventListener("focus", run); };
+    return () => { stop(); window.removeEventListener("focus", run); };
   }, []);
 
   const open = rows && openId ? rows.find((r) => r.id === openId) : null;
@@ -23079,7 +23247,7 @@ function AdminVerifications({ card, STATUS_COLOR }) {
     const { data } = await supabase.from("student_verifications").select("*").order("created_at", { ascending: false });
     setRows(data || []);
   }
-  React.useEffect(() => { load(); const id = setInterval(load, 5000); return () => clearInterval(id); /* eslint-disable-next-line */ }, []);
+  React.useEffect(() => { load(); const stop = pollWhileVisible(load, 5000); return () => stop(); /* eslint-disable-next-line */ }, []);
 
   // Everything already on the map, so a request can be checked against it
   // before it becomes a second copy of something.
@@ -23823,8 +23991,8 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
       if (live) setIncoming(rows);
     }
     load();
-    const id = setInterval(load, 8000);
-    return () => { live = false; clearInterval(id); };
+    const stop = pollWhileVisible(load, 8000);
+    return () => { live = false; stop(); };
   }, [tid]);
 
   function acceptRequest(learnerId) { decideRequest(learnerId, "accepted"); }
@@ -23872,8 +24040,8 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
       if (live) setSessionsByLearner((prev) => ({ ...prev, ...grouped }));
     }
     load();
-    const id = setInterval(load, 8000);
-    return () => { live = false; clearInterval(id); };
+    const stop = pollWhileVisible(load, 8000);
+    return () => { live = false; stop(); };
   }, [tid]);
 
   const [lastSeenByLearner, setLastSeenByLearner] = useState({});
@@ -23899,8 +24067,8 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
       } catch { /* defensive */ }
     }
     load();
-    const id = setInterval(load, 15000);
-    return () => { live = false; clearInterval(id); };
+    const stop = pollWhileVisible(load, 15000);
+    return () => { live = false; stop(); };
   }, []);
   // Where each paid lesson's money is: {session_id: my_lesson_payouts row}.
   // If the RPC errors (migration not run) this stays empty and nothing shows.
@@ -23917,8 +24085,8 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
       } catch { /* defensive */ }
     }
     load();
-    const id = setInterval(load, 30000);
-    return () => { live = false; clearInterval(id); };
+    const stop = pollWhileVisible(load, 30000);
+    return () => { live = false; stop(); };
   }, []);
   const [newDate, setNewDate] = useState("");
   const [newTime, setNewTime] = useState("");
@@ -24092,8 +24260,8 @@ function TeacherLessonRoom({ teacherId, roomView, setRoomView, focus, conversati
       });
     }
     load();
-    const id = setInterval(load, 8000);
-    return () => { live = false; clearInterval(id); };
+    const stop = pollWhileVisible(load, 8000);
+    return () => { live = false; stop(); };
   }, [tid, activeLearner?.id]);
 
   function setSessions(fn) {

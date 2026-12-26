@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import BackArrow from "../BackArrow";
 import { supabase } from "../../lib/supabase";
 import "./DirectMessages.css";
@@ -14,6 +14,10 @@ import "./DirectMessages.css";
 // text, at, readAt, editedAt, replyTo, myReaction, theirReaction }], and
 // actions.{send, edit, unsend, react} write it. Marking a thread read stays
 // in App, which does it while a thread is open.
+// Only the recent part of a long conversation is loaded: actions.page(id) says
+// whether there is more ({ hasMore, oldest, replied, loading }),
+// actions.loadEarlier(id) fetches it, actions.quote(id) is a replied-to
+// message from further back.
 
 const REACTIONS = ["❤️", "😂", "😮", "😢", "😡", "👍"];
 const EDIT_WINDOW_MS = 15 * 60 * 1000;
@@ -140,7 +144,7 @@ export default function DirectMessages({ people, conversations, activeId, setAct
   const visible = (id) => (conversations[id] || []).filter((m) => !cleared[id] || !m.at || ms(m.at) > cleared[id]);
   const trustedKey = [...trusted].sort().join(",");
   const isRequest = (id) => !accepted[id] && !trusted.includes(id) && !(conversations[id] || []).some((m) => m.from === "me")
-    && (conversations[id] || []).length > 0;
+    && !actions.page?.(id)?.replied && (conversations[id] || []).length > 0;
 
   const [folder, setFolder] = useState("primary");
   const [q, setQ] = useState("");
@@ -291,6 +295,9 @@ export default function DirectMessages({ people, conversations, activeId, setAct
       )}
       {activeId && (
         <Thread key={activeId} peer={person(activeId)} thread={visible(activeId)} actions={actions}
+          // Nothing earlier to offer once it would all be from a deleted chat.
+          noEarlier={!!cleared[activeId] && !(ms(actions.page?.(activeId)?.oldest) > cleared[activeId])}
+          clearedAt={cleared[activeId]}
           onBack={() => setActiveId(null)} onOpenProfile={onOpenProfile}
           blocked={!!blocked[activeId]} onBlock={() => blockPeer(activeId)} onUnblock={() => unblockPeer(activeId)}
           request={!blocked[activeId] && isRequest(activeId) ? {
@@ -319,7 +326,7 @@ function rowLine(last) {
 // A conversation. Full screen over the inbox, or `embedded` in a page (the
 // learner's lesson room). `request`: an unaccepted request, shown with Accept
 // and Delete instead of the composer, and not marked read until accepted.
-export function Thread({ peer, thread, actions, onBack, onOpenProfile, embedded = false, request = null, blocked = false, onBlock, onUnblock }) {
+export function Thread({ peer, thread, actions, onBack, onOpenProfile, embedded = false, request = null, blocked = false, onBlock, onUnblock, noEarlier = false, clearedAt = 0 }) {
   const [text, setText] = useState("");
   const [headMenu, setHeadMenu] = useState(false);
   const rootRef = useRef(null);
@@ -335,9 +342,14 @@ export function Thread({ peer, thread, actions, onBack, onOpenProfile, embedded 
 
   // Reading it is reading it for real (the inbox dot, "Seen" on their side),
   // except for a request, which stays unread until accepted.
+  // Not while the app is hidden: it waits until the screen is looked at again.
   const unreadKey = thread.filter((m) => m.from === "them" && !m.readAt).length;
   useEffect(() => {
-    if (unreadKey && !request && peer.id && actions.markRead) actions.markRead([peer.id]);
+    if (!unreadKey || request || !peer.id || !actions.markRead) return undefined;
+    const mark = () => { if (!document.hidden) actions.markRead([peer.id]); };
+    mark();
+    document.addEventListener("visibilitychange", mark);
+    return () => document.removeEventListener("visibilitychange", mark);
   }, [unreadKey, request, peer.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The page behind doesn't scroll while a conversation is open.
@@ -349,6 +361,23 @@ export function Thread({ peer, thread, actions, onBack, onOpenProfile, embedded 
     document.addEventListener("keydown", esc);
     return () => { document.body.style.overflow = prev; document.removeEventListener("keydown", esc); };
   }, [menu, onBack, embedded]);
+
+  // Older messages go in above; what was on screen stays where it was.
+  const page = actions.page?.(peer.id);
+  const anchor = useRef(null);
+  function loadEarlier() {
+    const el = bodyRef.current?.querySelector(".dm-msg");
+    anchor.current = el ? { el, top: el.getBoundingClientRect().top, first: thread[0]?.id } : null;
+    stuck.current = false;
+    actions.loadEarlier(peer.id);
+  }
+  const firstKey = thread[0]?.id;
+  useLayoutEffect(() => {
+    const a = anchor.current;
+    if (!a || firstKey === a.first) return;
+    anchor.current = null;
+    if (bodyRef.current && a.el.isConnected) bodyRef.current.scrollTop += a.el.getBoundingClientRect().top - a.top;
+  }, [firstKey]);
 
   // Open at the latest message; follow new ones if already at the bottom.
   const lastKey = thread.length ? `${thread.length}:${thread[thread.length - 1].id || "o"}` : "0";
@@ -425,6 +454,12 @@ export function Thread({ peer, thread, actions, onBack, onOpenProfile, embedded 
   const cancelBar = () => { if (editing) setText(""); setEditing(null); setReplyTo(null); };
   const toggleHeart = (m) => { if (m.id) actions.react(peer.id, m.id, m.myReaction === "❤️" ? null : "❤️"); };
 
+  // A replied-to message from further back, unless it belongs to a deleted chat.
+  const olderQuote = (id) => {
+    const q = actions.quote?.(id);
+    return q && !(clearedAt && ms(q.at) <= clearedAt) ? q : null;
+  };
+
   // The last message overall, if it's yours, carries Sent / Seen.
   const last = thread[thread.length - 1];
 
@@ -456,6 +491,11 @@ export function Thread({ peer, thread, actions, onBack, onOpenProfile, embedded 
       </header>}
 
       <div className="dm-body" ref={bodyRef} onScroll={onScroll}>
+        {page?.hasMore && !noEarlier && (
+          <button type="button" className="dm-earlier" onClick={loadEarlier} disabled={page.loading}>
+            {page.loading ? "Loading…" : "Load earlier messages"}
+          </button>
+        )}
         {thread.map((m, i) => {
           const prev = thread[i - 1], next = thread[i + 1];
           const brk = !prev || ms(m.at) - ms(prev.at) > BREAK_MS;
@@ -465,7 +505,7 @@ export function Thread({ peer, thread, actions, onBack, onOpenProfile, embedded 
           return (
             <React.Fragment key={m.id || `o${i}`}>
               {brk && m.at && <p className="dm-break"><Stamp iso={m.at} /></p>}
-              <Bubble m={m} peer={peer} quoted={m.replyTo ? byId[m.replyTo] || false : null}
+              <Bubble m={m} peer={peer} quoted={m.replyTo ? byId[m.replyTo] || olderQuote(m.replyTo) || false : null}
                 top={top} bottom={bottom} showFace={m.from === "them" && bottom}
                 onMenu={() => setMenu(m)} onHeart={() => toggleHeart(m)} onSwipe={() => m.id && startReply(m)} />
               {m === last && m.from === "me" && (

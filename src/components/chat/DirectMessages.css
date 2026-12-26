@@ -53,12 +53,14 @@
 .dm-verified { flex: none; }
 .dm-head-text em { font-style: normal; font-size: 13px; color: var(--dm-sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.dm-body { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; padding: 8px 12px 12px; }
+.dm-body { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; overflow-anchor: none; padding: 8px 12px 12px; }
 .dm-body > * { max-width: 680px; margin-left: auto; margin-right: auto; }
 .dm-intro { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 22px 0 18px; text-align: center; }
 .dm-intro b { margin-top: 10px; font-size: 19px; font-weight: 700; }
 .dm-intro em { font-style: normal; font-size: 14px; color: var(--dm-sub); }
 .dm-intro-btn { margin-top: 12px; height: 32px; padding: 0 16px; border-radius: 8px; background: var(--dm-grey) !important; font-size: 14px; font-weight: 600; }
+.dm-body > .dm-earlier { display: block; margin: 4px auto 8px; height: 34px; padding: 0 16px; border-radius: 999px; border: 1px solid #DDDDDD; background: #FFFFFF; color: #222222; font-size: 13.5px; font-weight: 600; }
+.dm-body > .dm-earlier:disabled { opacity: .55; cursor: default; }
 .dm-break { margin: 16px 0 10px; text-align: center; font-size: 12px; font-weight: 500; color: var(--dm-sub); }
 .dm-seen { margin: 3px 4px 0; text-align: right; font-size: 12px; color: var(--dm-sub); }
 
