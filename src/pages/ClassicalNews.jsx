@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { currentLanguage } from "../i18n/runtime";
 import { readLang } from "../components/ArtiumMenu.jsx";
-import { CATEGORIES, KINDS, fetchEdition, fetchEvents, fetchNews, fetchPlaces } from "./classicalNewsApi";
+import { CATEGORIES, KINDS, fetchEdition, fetchEvents, fetchNews, fetchPlaces, loadSample } from "./classicalNewsApi";
 import "./classical-news.css";
+
+const LIVE = { fetchNews, fetchEdition, fetchEvents, fetchPlaces };
 
 // "News | Classical Music Events": a printed arts page. Stories arrive already
 // translated by the daily job, so everything that came from the database is
@@ -165,9 +167,9 @@ function usePaged(fetcher, params) {
   return { ...state, loadMore: () => load(state.rows.length), retry: () => setAttempt((n) => n + 1) };
 }
 
-function News({ lang, locale }) {
+function News({ api, lang, locale }) {
   const [category, setCategory] = useState("all");
-  const { rows, loading, error, hasMore, more, loadMore, retry } = usePaged(fetchNews, { category });
+  const { rows, loading, error, hasMore, more, loadMore, retry } = usePaged(api.fetchNews, { category });
 
   // The lead: the most important story of the newest edition.
   const lead = useMemo(() => {
@@ -258,7 +260,7 @@ const SOURCES = {
 
 const NO_FILTERS = { country: "", city: "", when: "any", kind: "", search: "" };
 
-function Concerts({ lang, locale, myCountry }) {
+function Concerts({ api, lang, locale, myCountry }) {
   const [filters, setFilters] = useState(NO_FILTERS);
   const [typed, setTyped] = useState("");
   const [places, setPlaces] = useState([]);
@@ -267,9 +269,9 @@ function Concerts({ lang, locale, myCountry }) {
 
   useEffect(() => {
     let live = true;
-    fetchPlaces(today).then((p) => { if (live) setPlaces(p || []); }).catch(() => {});
+    api.fetchPlaces(today).then((p) => { if (live) setPlaces(p || []); }).catch(() => {});
     return () => { live = false; };
-  }, [today]);
+  }, [today, api]);
   useEffect(() => {
     const t = setTimeout(() => setFilters((f) => (f.search === typed.trim() ? f : { ...f, search: typed.trim() })), 350);
     return () => clearTimeout(t);
@@ -287,7 +289,7 @@ function Concerts({ lang, locale, myCountry }) {
   }, [filters.country, places, myCountry]); // eslint-disable-line react-hooks/exhaustive-deps
   const filtered = !!(filters.country || filters.city || filters.kind || filters.search || filters.when !== "any");
 
-  const { rows, total, loading, error, hasMore, more, loadMore, retry } = usePaged(fetchEvents, {
+  const { rows, total, loading, error, hasMore, more, loadMore, retry } = usePaged(api.fetchEvents, {
     from: today, to: rangeEnd(filters.when), country: filters.country, city: filters.city, kind: filters.kind, search: filters.search,
   });
 
@@ -383,22 +385,33 @@ function Concerts({ lang, locale, myCountry }) {
 /**
  * `topBar` and `bottomBar` come from App, so the page wears the same chrome as
  * the rest of the app for whichever account is reading. `myCountry` is the
- * reader's ISO country code, when their profile has one.
+ * reader's ISO country code, when their profile has one. Until the daily job has
+ * written anything, an admin sees a labelled sample edition; nobody else does.
  */
-export default function ClassicalNews({ topBar, bottomBar, myCountry = "" }) {
+export default function ClassicalNews({ topBar, bottomBar, myCountry = "", isAdmin = false }) {
   const code = currentLanguage() !== "en" ? currentLanguage() : readLang();
   const lang = LOCALES[code] ? code : "en";
   const locale = LOCALES[lang];
   const [tab, setTab] = useState(() => { try { return sessionStorage.getItem(TAB_KEY) === "concerts" ? "concerts" : "news"; } catch { return "news"; } });
   const [edition, setEdition] = useState(null);
+  const [sample, setSample] = useState(undefined);   // admins only: undefined until checked
+  const ready = !isAdmin || sample !== undefined;
+  const api = (isAdmin && sample) || LIVE;
 
   useEffect(() => { try { sessionStorage.setItem(TAB_KEY, tab); } catch { /* private mode */ } }, [tab]);
+  useEffect(() => { window.scrollTo(0, 0); }, []);
   useEffect(() => {
-    window.scrollTo(0, 0);
+    if (!isAdmin) return undefined;
     let live = true;
-    fetchEdition().then((e) => { if (live) setEdition(e); }).catch(() => {});
+    loadSample().catch(() => null).then((s) => { if (live) setSample(s); });
     return () => { live = false; };
-  }, []);
+  }, [isAdmin]);
+  useEffect(() => {
+    if (!ready) return undefined;
+    let live = true;
+    api.fetchEdition().then((e) => { if (live) setEdition(e); }).catch(() => {});
+    return () => { live = false; };
+  }, [ready, api]);
 
   const updated = updatedLine(edition, locale);
 
@@ -410,6 +423,7 @@ export default function ClassicalNews({ topBar, bottomBar, myCountry = "" }) {
           <p className="cn-date-line" data-no-translate="">{fmt(new Date(), locale, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</p>
           <h1>News | Classical Music Events</h1>
           {updated && <p className="cn-updated">{updated}</p>}
+          {api !== LIVE && <p className="cn-sample" data-no-translate="">Sample edition, visible only to your admin account</p>}
         </header>
 
         <div className="cn-seg" role="group" aria-label="News or concerts">
@@ -417,7 +431,9 @@ export default function ClassicalNews({ topBar, bottomBar, myCountry = "" }) {
           <button type="button" className={tab === "concerts" ? "is-on" : ""} aria-pressed={tab === "concerts"} onClick={() => setTab("concerts")}>Concerts</button>
         </div>
 
-        {tab === "news" ? <News lang={lang} locale={locale} /> : <Concerts lang={lang} locale={locale} myCountry={myCountry} />}
+        {!ready ? <Loading /> : tab === "news"
+          ? <News key={api === LIVE ? "live" : "sample"} api={api} lang={lang} locale={locale} />
+          : <Concerts key={api === LIVE ? "live" : "sample"} api={api} lang={lang} locale={locale} myCountry={myCountry} />}
 
         {tab === "news" && (
           <footer className="cn-foot">

@@ -6092,6 +6092,7 @@ export default function App() {
         <ClassicalNews
           topBar={newsTopBar()}
           bottomBar={accountTabs("news")}
+          isAdmin={isAdmin}
           myCountry={myProfile?.countryCode || learnerProfile?.countryCode || authProfile?.country_code || ""}
         />
       )}

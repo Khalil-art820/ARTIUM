@@ -18,6 +18,7 @@ html.theme-modern .cn .cn-mast{text-align:center;padding:26px 0 18px;border-bott
 html.theme-modern .cn .cn-date-line{font-size:13px;color:#717171}
 html.theme-modern .cn .cn-date-line::first-letter{text-transform:uppercase}
 html.theme-modern .cn .cn-mast h1{margin:8px auto 0;max-width:18ch;font-size:clamp(27px,7vw,42px);line-height:1.12;font-weight:600;letter-spacing:-.02em}
+html.theme-modern .cn .cn-sample{display:inline-block;margin-top:12px;padding:6px 14px;border-radius:999px;background:#F7F7F8;font-size:13px;font-weight:500;line-height:1.4;color:#222222;text-wrap:balance}
 html.theme-modern .cn .cn-updated{margin-top:10px;font-size:13px;color:#717171;text-wrap:balance}
 
 /* ---- News | Concerts ---- */

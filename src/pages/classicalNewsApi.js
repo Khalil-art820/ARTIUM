@@ -7,6 +7,7 @@
 // function names below, each returning (or resolving to) the same shape, then
 // open the page.
 import { supabase } from "../lib/supabase";
+import sampleUrl from "./classicalSample.json?url";
 
 export const NEWS_PAGE = 30;
 export const EVENTS_PAGE = 40;
@@ -91,6 +92,32 @@ export const fetchPlaces = stubbed("fetchPlaces", async (from) => {
   }
   return all;
 });
+
+/**
+ * The sample edition an admin sees until the daily job is switched on (owner,
+ * 2026-12-27: no paid runs before launch). -> the page's four readers over the
+ * sample, or null once any real story or event exists, or if that can't be told.
+ */
+export async function loadSample() {
+  const first = (table) => supabase.from(table).select("id").limit(1);
+  const real = await Promise.all([first("classical_news"), first("classical_events")]);
+  if (real.some((r) => r.error || r.data?.length)) return null;
+  const res = await fetch(sampleUrl);
+  if (!res.ok) return null;
+  const { news, events } = await res.json();
+  const page = (list, offset, size) => ({ rows: list.slice(offset, offset + size), total: list.length, hasMore: list.length > offset + size, error: null });
+  return {
+    fetchNews: async ({ offset = 0, category = "all" } = {}) => page(news.filter((n) => category === "all" || n.category === category), offset, NEWS_PAGE),
+    fetchEdition: async () => ({ updatedAt: news[0]?.created_at || null, publications: new Set(news.map((n) => n.source_name)).size }),
+    fetchEvents: async ({ offset = 0, from, to = null, country = "", city = "", kind = "", search = "" }) => {
+      const term = search.trim().toLowerCase();
+      return page(events.filter((e) => e.local_date >= from && (!to || e.local_date <= to)
+        && (!country || e.country_code === country) && (!city || e.city === city) && (!kind || e.kind === kind)
+        && (!term || `${e.title}\n${e.venue}\n${e.city}`.toLowerCase().includes(term))), offset, EVENTS_PAGE);
+    },
+    fetchPlaces: async (from) => events.filter((e) => e.local_date >= from).map(({ country_code, city }) => ({ country_code, city })),
+  };
+}
 
 /* ---- Admin ---- */
 
