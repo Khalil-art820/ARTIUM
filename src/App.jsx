@@ -67,6 +67,8 @@ if (MODERN) {
   } catch { /* non-browser */ }
 }
 import WallOfComposers from "./pages/WallOfComposers";
+import ClassicalNews from "./pages/ClassicalNews";
+import AdminClassical from "./pages/AdminClassical";
 // three.js is ~1.9MB of the bundle. Loading it lazily keeps it out of the
 // initial download and out of the entry chunk, which otherwise blew past the
 // service worker's 2MiB precache ceiling and failed the build.
@@ -3488,7 +3490,7 @@ export default function App() {
   const musicianHire = useHirerAttention(!!myProfile, authUser?.id);
   // The Bookings dot on the Home bar for a hirer (owner, 2026-12-08); polls
   // only while they are on Home — inside their app, HirerApp has its own.
-  const hirerHome = useHirerAttention(view === "entry" && !myProfile && !learnerProfile && authUser?.user_metadata?.role === "concert_hirer", authUser?.id);
+  const hirerHome = useHirerAttention((view === "entry" || view === "news") && !myProfile && !learnerProfile && authUser?.user_metadata?.role === "concert_hirer", authUser?.id);
   // Four random members with a photo for the gate's 3D deck — drawn once per
   // visit (re-drawn only when the roster itself changes), so the deck doesn't
   // reshuffle under the viewer on every render.
@@ -4217,7 +4219,7 @@ export default function App() {
       onGoToConcerts={() => { setConcertsSide("requests"); setSelectedStudentId(null); setAppTabPersist("concerts"); setScreen("app"); }}
       onGoToPromote={(kind) => { setSelectedStudentId(null); setAppTabPersist("promote"); setPromoteFocus({ kind: kind || null, at: Date.now() }); setScreen("app"); }}
       onGoToComposers={() => setScreen("composers")}
-      onGoToNews={() => {}}
+      onGoToNews={() => setScreen("news")}
       authUser={authUser}
       isAdmin={isAdmin}
       onGoToAdmin={() => { setSelectedStudentId(null); setAppTabPersist("admin"); setScreen("app"); }}
@@ -4265,6 +4267,81 @@ export default function App() {
     ? (roleProfile.photoUrl || authProfile?.photo_url || null)
     : (authProfile?.photo_url || authUser?.user_metadata?.avatar_url || authUser?.user_metadata?.picture || null);
   const accountName = myProfile?.name || learnerProfile?.name || authProfile?.name || authUser?.user_metadata?.full_name || authUser?.user_metadata?.name || authUser?.email || "";
+
+  // The bottom bar of the pages outside the app (Home, and News & Events):
+  // each kind of account gets its own bar, and Home always works.
+  const accountTabs = (active) => (
+    <BottomTabs
+      light
+      items={
+        // A signed-in learner gets their own bar, as inside their app:
+        // no Promote, and Lessons once a teacher has accepted them.
+        // A signed-in hirer gets the hirer app's own bar (owner, 2026-12-08).
+        !myProfile && !learnerProfile && authUser?.user_metadata?.role === "concert_hirer" ? [
+          { k: "pianists", label: "Pianists", Icon: Music2 },
+          { k: "bookings", label: "Bookings", Icon: BookOpen, attention: hirerHome.needsAttention },
+          { k: "home", label: "Home", Icon: IconHomeArch },
+        ] :
+        !myProfile && learnerProfile ? [
+          { k: "home", label: "Home", Icon: IconHomeArch },
+          { k: "map", label: "Teachers", Icon: MODERN ? IconHalves : Map },
+          { k: "messages", label: "Messages", Icon: MODERN ? IconDirect : MessageCircle },
+          ...(Object.values(teachRequests || {}).some((st) => st === "accepted")
+            ? [{ k: "lesson", label: "Lessons", Icon: MODERN ? IconLessonsTab : BookOpen }]
+            : []),
+        ] :
+        !myProfile ? STUDENT_TABS : musicianTabs
+      }
+      active={active}
+      dimmed={!myProfile && !learnerProfile && authUser?.user_metadata?.role !== "concert_hirer"}
+      modern={MODERN}
+      dots={!myProfile && learnerProfile ? { lesson: !!tabAttention.lessons } : tabDots}
+      onTab={(k) => {
+        if (k === "home") { if (view !== "entry") goHome(); return; }
+        if (!myProfile && !learnerProfile && authUser?.user_metadata?.role === "concert_hirer") { setHirerStartTab(k); setScreen("hirerApp"); return; }
+        if (!myProfile && learnerProfile) { setLearnerStartTab(k); setScreen("learnerMap"); return; }
+        if (myProfile) { goToTab(k); return; }
+        setScreen("app"); setAppTabPersist(k);
+      }}
+    />
+  );
+
+  // "News | Classical Music Events": the top bar of the Find a Concert
+  // Musician page (wordmark, the reader's own photo, their bell), no back arrow.
+  const isHirerOnly = !myProfile && !learnerProfile && authUser?.user_metadata?.role === "concert_hirer";
+  const newsTopBar = () => {
+    const me = myProfile
+      ? { photoUrl: myProfile.photoUrl || accountPhotoUrl, name: myProfile.name || accountName, count: myConnCount, onProfile: goToProfile }
+      : learnerProfile
+        ? { photoUrl: accountPhotoUrl, name: accountName, count: Object.values(teachRequests || {}).filter((st) => st === "accepted").length, onProfile: () => { setLearnerStartTab("profile"); setScreen("learnerMap"); } }
+        : { photoUrl: accountPhotoUrl, name: authUser?.user_metadata?.hirer_name || accountName, count: 0, onProfile: null };
+    return (
+      <header className="artium-aw-bar">
+        <span />
+        {MODERN ? <span className="artium-net-word" aria-label="Artium"><ArtiumWordmark className="awm awm--bar" title="" /></span> : <GateLogo word={21} />}
+        <span className="artium-aw-bar-right">
+          <button type="button" className="artium-aw-count tm-count-btn" onClick={me.onProfile || undefined} disabled={!me.onProfile}
+            title={me.onProfile ? "My profile" : "Your account"} aria-label={me.onProfile ? `My profile — ${me.count || 0} in my circle` : "Your account"}>
+            <MeCounter photoUrl={me.photoUrl} name={me.name} count={me.count || 0} />
+          </button>
+          {myProfile ? lessonsBell : learnerProfile ? (
+            <LearnerNotificationBell
+              authUser={authUser}
+              teachers={students.filter((st) => st.teaching && st.teaching.open)}
+              onGoToTeacherRoom={(teacherId, sessionId, detail) => {
+                setLearnerStartTab("map");
+                setLearnerEntryFocus({ teacherId, sessionId: sessionId || null, detail: detail || null, at: Date.now() });
+                setScreen("learnerMap");
+              }}
+            />
+          ) : isHirerOnly ? (
+            <HirerNotificationBell inquiries={hirerHome.inquiries} attention={hirerHome.attention} loaded={hirerHome.loaded} students={students}
+              onOpen={(id) => { setHirerStartTab("bookings"); setHirerInquiryReq({ id, at: Date.now() }); setScreen("hirerApp"); }} />
+          ) : null}
+        </span>
+      </header>
+    );
+  };
 
   return (
     // Every screen runs on the gate's light ground now (C.ink === #F4F4F3),
@@ -5951,7 +6028,7 @@ export default function App() {
         />
       )}
 
-      {view === "entry" && <EntryGate onLearner={chooseLearner} onStudent={() => chooseStudent("otp")} onPianist={choosePianist} onLogin={startLogin} onComposers={() => setScreen("composers")} learnerProfile={learnerProfile} learnerLoggedOut={learnerLoggedOut} studentLoggedIn={!!myProfile} welcomeName={myProfile && authProfile?.approved ? String(myProfile.name || "").trim().split(/\s+/)[0] : null} musicOn={musicPlaying} onMusicToggle={toggleMusic} memberCount={Object.values(studentsByCons).flat().length} avatarPhotoUrl={accountPhotoUrl} avatarName={accountName} avatarNode={(myProfile || learnerProfile) ? (
+      {view === "entry" && <EntryGate onLearner={chooseLearner} onStudent={() => chooseStudent("otp")} onPianist={choosePianist} onLogin={startLogin} onComposers={() => setScreen("composers")} onNews={() => setScreen("news")} learnerProfile={learnerProfile} learnerLoggedOut={learnerLoggedOut} studentLoggedIn={!!myProfile} welcomeName={myProfile && authProfile?.approved ? String(myProfile.name || "").trim().split(/\s+/)[0] : null} musicOn={musicPlaying} onMusicToggle={toggleMusic} memberCount={Object.values(studentsByCons).flat().length} avatarPhotoUrl={accountPhotoUrl} avatarName={accountName} avatarNode={(myProfile || learnerProfile) ? (
         <Avatar
           name={(myProfile || learnerProfile).name}
           id="me"
@@ -5985,7 +6062,7 @@ export default function App() {
           onGoToSession={goToTeacherSession}
           onGoToConcerts={() => { setScreen("app"); setAppTabPersist("concerts"); }}
           onGoToComposers={() => setScreen("composers")}
-          onGoToNews={() => {}}
+          onGoToNews={() => setScreen("news")}
           onGoToPromote={(kind) => { setScreen("app"); setAppTabPersist("promote"); setPromoteFocus({ kind: kind || null, at: Date.now() }); }}
           authUser={authUser}
           isAdmin={isAdmin}
@@ -5998,41 +6075,7 @@ export default function App() {
         try { localStorage.removeItem("artium_gate_tour_v1"); } catch { /* private mode */ }
         await supabase.auth.signOut().catch(() => {});
       }} />}
-      {view === "entry" && (
-        <BottomTabs
-          light
-          items={
-            // A signed-in learner gets their own bar, as inside their app:
-            // no Promote, and Lessons once a teacher has accepted them.
-            // A signed-in hirer gets the hirer app's own bar (owner, 2026-12-08).
-            !myProfile && !learnerProfile && authUser?.user_metadata?.role === "concert_hirer" ? [
-              { k: "pianists", label: "Pianists", Icon: Music2 },
-              { k: "bookings", label: "Bookings", Icon: BookOpen, attention: hirerHome.needsAttention },
-              { k: "home", label: "Home", Icon: IconHomeArch },
-            ] :
-            !myProfile && learnerProfile ? [
-              { k: "home", label: "Home", Icon: IconHomeArch },
-              { k: "map", label: "Teachers", Icon: MODERN ? IconHalves : Map },
-              { k: "messages", label: "Messages", Icon: MODERN ? IconDirect : MessageCircle },
-              ...(Object.values(teachRequests || {}).some((st) => st === "accepted")
-                ? [{ k: "lesson", label: "Lessons", Icon: MODERN ? IconLessonsTab : BookOpen }]
-                : []),
-            ] :
-            !myProfile ? STUDENT_TABS : musicianTabs
-          }
-          active="home"
-          dimmed={!myProfile && !learnerProfile && authUser?.user_metadata?.role !== "concert_hirer"}
-          modern={MODERN}
-          dots={!myProfile && learnerProfile ? { lesson: !!tabAttention.lessons } : tabDots}
-          onTab={(k) => {
-            if (k === "home") return;
-            if (!myProfile && !learnerProfile && authUser?.user_metadata?.role === "concert_hirer") { setHirerStartTab(k); setScreen("hirerApp"); return; }
-            if (!myProfile && learnerProfile) { setLearnerStartTab(k); setScreen("learnerMap"); return; }
-            if (myProfile) { goToTab(k); return; }
-            setScreen("app"); setAppTabPersist(k);
-          }}
-        />
-      )}
+      {view === "entry" && accountTabs("home")}
       {teacherNotice && (
         <div role="status" style={{ position: "fixed", left: 12, right: 12, bottom: 16, zIndex: 80, maxWidth: 460, margin: "0 auto", padding: "12px 14px", borderRadius: 12, background: "#FFFFFF", border: `1px solid ${C.inkLine}`, boxShadow: "0 8px 24px rgba(0,0,0,0.14)", display: "flex", alignItems: "center", gap: 12 }}>
           <p style={{ margin: 0, flex: 1, fontSize: 13, lineHeight: 1.5, color: C.inkText }}>{teacherNotice}</p>
@@ -6045,6 +6088,13 @@ export default function App() {
           onPaymentAccount={myProfile && isApprovedTeacher ? goToPaymentAccount : undefined}
           onLogout={myProfile ? handleLogout : learnerProfile ? learnerLogout : undefined} />
       } />}
+      {view === "news" && (
+        <ClassicalNews
+          topBar={newsTopBar()}
+          bottomBar={accountTabs("news")}
+          myCountry={myProfile?.countryCode || learnerProfile?.countryCode || authProfile?.country_code || ""}
+        />
+      )}
       {view === "learnerSignup" && <LearnerSignup onSubmit={submitLearner} onBack={backToEntry} authUser={authUser} error={authError} initial={learnerRetry && learnerRetry._uid === authUser?.id ? learnerRetry : null} />}
       {view === "learnerMap" && (
         <LearnerScreen
@@ -6109,7 +6159,7 @@ export default function App() {
         />
       )}
 
-      {view === "landing" && <Landing myConnCount={myConnCount} onLogout={authUser ? handleLogout : undefined} onApply={pianistEntry ? () => { setAuthError(""); setScreen("hirerSignup"); } : startApply} onBack={backToEntry} onPreview={startPreview} onProfile={goToProfile} onPaymentAccount={myProfile && isApprovedTeacher ? goToPaymentAccount : undefined} onLogin={startLogin} myProfile={myProfile} studentLoggedOut={studentLoggedOut} musicOn={musicPlaying} onMusicToggle={toggleMusic} error={authError} onGoToLessonRoom={() => { setScreen("app"); setAppTabPersist("lessons"); }} onGoToSession={goToTeacherSession} onGoToPromote={(kind) => { setScreen("app"); setAppTabPersist("promote"); setPromoteFocus({ kind: kind || null, at: Date.now() }); }} studentsByCons={studentsByCons} avatarPhotoUrl={accountPhotoUrl} avatarName={accountName} hireCount={pianistAttentionCount} hireIds={pianistAttentionIds} onGoToConcerts={() => { setScreen("app"); setAppTabPersist("concerts"); }} onGoToComposers={() => setScreen("composers")} authUser={authUser} isAdmin={isAdmin} onGoToAdmin={() => { setScreen("app"); setAppTabPersist("admin"); }} />}
+      {view === "landing" && <Landing myConnCount={myConnCount} onLogout={authUser ? handleLogout : undefined} onApply={pianistEntry ? () => { setAuthError(""); setScreen("hirerSignup"); } : startApply} onBack={backToEntry} onPreview={startPreview} onProfile={goToProfile} onPaymentAccount={myProfile && isApprovedTeacher ? goToPaymentAccount : undefined} onLogin={startLogin} myProfile={myProfile} studentLoggedOut={studentLoggedOut} musicOn={musicPlaying} onMusicToggle={toggleMusic} error={authError} onGoToLessonRoom={() => { setScreen("app"); setAppTabPersist("lessons"); }} onGoToSession={goToTeacherSession} onGoToPromote={(kind) => { setScreen("app"); setAppTabPersist("promote"); setPromoteFocus({ kind: kind || null, at: Date.now() }); }} studentsByCons={studentsByCons} avatarPhotoUrl={accountPhotoUrl} avatarName={accountName} hireCount={pianistAttentionCount} hireIds={pianistAttentionIds} onGoToConcerts={() => { setScreen("app"); setAppTabPersist("concerts"); }} onGoToComposers={() => setScreen("composers")} onGoToNews={() => setScreen("news")} authUser={authUser} isAdmin={isAdmin} onGoToAdmin={() => { setScreen("app"); setAppTabPersist("admin"); }} />}
       {view === "landing" && (
         <BottomTabs
           modern={MODERN}
@@ -6255,11 +6305,7 @@ export default function App() {
                     onGoToConcerts={() => { setSelectedStudentId(null); setAppTabPersist("concerts"); }}
                     onGoToPromote={(kind) => { setSelectedStudentId(null); setAppTabPersist("promote"); setPromoteFocus({ kind: kind || null, at: Date.now() }); }}
                     onGoToComposers={() => setScreen("composers")}
-                    // Classical Events has no news feed yet — nowhere to
-                    // send a click. Marking the feed seen is still a real
-                    // action (it is what would clear the badge once there
-                    // is somewhere to read), so it stays wired.
-                    onGoToNews={() => {}}
+                    onGoToNews={() => setScreen("news")}
                     authUser={authUser}
                     isAdmin={isAdmin}
                     onGoToAdmin={() => { setSelectedStudentId(null); setAppTabPersist("admin"); }}
@@ -6862,7 +6908,7 @@ const IconMegaphone = (p) => (
   </IconBox>
 );
 
-function Landing({ myConnCount = 0, onLogout, onApply, onBack, onPreview, onProfile, onPaymentAccount, onLogin, myProfile, studentLoggedOut, musicOn, onMusicToggle, error, onGoToPromote, onGoToLessonRoom, onGoToSession, studentsByCons, hireCount = 0, hireIds = [], onGoToConcerts, onGoToComposers, authUser, isAdmin, onGoToAdmin, avatarPhotoUrl, avatarName }) {
+function Landing({ myConnCount = 0, onLogout, onApply, onBack, onPreview, onProfile, onPaymentAccount, onLogin, myProfile, studentLoggedOut, musicOn, onMusicToggle, error, onGoToPromote, onGoToLessonRoom, onGoToSession, studentsByCons, hireCount = 0, hireIds = [], onGoToConcerts, onGoToComposers, onGoToNews, authUser, isAdmin, onGoToAdmin, avatarPhotoUrl, avatarName }) {
   const memberCount = Object.values(studentsByCons).flat().length;
   const steps = [
     { n: "1", t: "Build your profile", Icon: IconProfileDoc,
@@ -6959,7 +7005,7 @@ function Landing({ myConnCount = 0, onLogout, onApply, onBack, onPreview, onProf
               onGoToSession={onGoToSession}
               onGoToConcerts={onGoToConcerts}
               onGoToComposers={onGoToComposers}
-              onGoToNews={() => {}}
+              onGoToNews={onGoToNews}
               onGoToPromote={onGoToPromote}
               authUser={authUser}
               isAdmin={isAdmin}
@@ -20694,7 +20740,7 @@ function AdminScreen({ authUser, onlineCount, listProps }) {
 
         {/* Section toggle */}
         <div className="adm-nav" style={MODERN ? { display: "flex", flexWrap: "wrap", gap: 8, justifyContent: "center" } : { display: "flex", gap: 8, justifyContent: "center" }}>
-          {[{ v: "verifications", t: "Student verifications" }, { v: "conservatories", t: "Conservatories" }, { v: "conslist", t: "Conservatory list" }, { v: "tracks", t: "Recordings" }, { v: "promotions", t: "Promotions" }, { v: "partners", t: "Partnerships" }, { v: "composers", t: "Composers & pieces" }, { v: "countries", t: "Countries" }, { v: "commission", t: "Commission" }, { v: "payouts", t: "Teachers & payouts" }, { v: "payments", t: "Payments" }, { v: "tax", t: "Tax & DAC7" }, { v: "audit", t: "Audit log" }].map(({ v, t }) => (
+          {[{ v: "verifications", t: "Student verifications" }, { v: "conservatories", t: "Conservatories" }, { v: "conslist", t: "Conservatory list" }, { v: "tracks", t: "Recordings" }, { v: "promotions", t: "Promotions" }, { v: "partners", t: "Partnerships" }, { v: "news", t: "News & events" }, { v: "composers", t: "Composers & pieces" }, { v: "countries", t: "Countries" }, { v: "commission", t: "Commission" }, { v: "payouts", t: "Teachers & payouts" }, { v: "payments", t: "Payments" }, { v: "tax", t: "Tax & DAC7" }, { v: "audit", t: "Audit log" }].map(({ v, t }) => (
             <button key={v} onClick={() => setSection(v)}
               style={{ padding: "9px 18px", borderRadius: MODERN ? 10 : 999, fontSize: 13, fontWeight: 700, cursor: "pointer", background: section === v ? BRASS_GRAD : (MODERN ? "#FFFFFF" : warm("0.07")), color: section === v ? C.brassText : C.ivoryDim, border: section === v ? "none" : `1px solid ${C.inkLine}` }}>{t}</button>
           ))}
@@ -20716,6 +20762,7 @@ function AdminScreen({ authUser, onlineCount, listProps }) {
         {section === "tracks" && <AdminTracks card={card} STATUS_COLOR={STATUS_COLOR} authUser={authUser} />}
         {section === "partners" && <AdminPartners card={card} />}
         {section === "composers" && <AdminComposers card={card} />}
+        {section === "news" && <AdminClassical card={card} />}
 
         {section === "promotions" && <>
         <div style={{ display: "flex", gap: 8, justifyContent: "center" }}>

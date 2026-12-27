@@ -1,0 +1,122 @@
+/* "News | Classical Music Events". A printed arts page in the modern theme:
+   white, hairlines #E3E5E7, Fira Sans, black pills, no card shadows, and no
+   text cut short. */
+
+html.theme-modern .artium-aw.cn.artium-has-tabs{background:#FFFFFF !important;color:#000000;font-family:'Fira Sans',system-ui,-apple-system,sans-serif}
+/* The bar's content lines up with the wider page. */
+html.theme-modern .cn .artium-aw-bar{padding-left:max(18px,calc((100% - 1004px) / 2));padding-right:max(18px,calc((100% - 1004px) / 2))}
+
+html.theme-modern .cn .cn-in{width:100%;max-width:1040px;margin:0 auto;box-sizing:border-box;padding:0 18px 20px}
+html.theme-modern .cn h1,html.theme-modern .cn h2,html.theme-modern .cn h3,html.theme-modern .cn p,html.theme-modern .cn ul{margin:0;padding:0}
+html.theme-modern .cn h1,html.theme-modern .cn h2,html.theme-modern .cn h3{font-family:'Fira Sans',system-ui,sans-serif;color:#000000;overflow-wrap:break-word;text-wrap:balance}
+html.theme-modern .cn button,html.theme-modern .cn input,html.theme-modern .cn select{font-family:'Fira Sans',system-ui,sans-serif}
+html.theme-modern .cn :is(button,a):focus-visible{outline:2px solid #000000;outline-offset:2px}
+html.theme-modern .cn .cn-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+/* ---- Masthead: centred, closed by a double rule ---- */
+html.theme-modern .cn .cn-mast{text-align:center;padding:26px 0 18px;border-bottom:3px double #000000}
+html.theme-modern .cn .cn-date-line{font-size:13px;color:#717171}
+html.theme-modern .cn .cn-date-line::first-letter{text-transform:uppercase}
+html.theme-modern .cn .cn-mast h1{margin:8px auto 0;max-width:18ch;font-size:clamp(27px,7vw,42px);line-height:1.12;font-weight:600;letter-spacing:-.02em}
+html.theme-modern .cn .cn-updated{margin-top:10px;font-size:13px;color:#717171;text-wrap:balance}
+
+/* ---- News | Concerts ---- */
+html.theme-modern .cn .cn-seg{display:flex;width:max-content;max-width:100%;margin:18px auto 0;padding:3px;border-radius:999px;background:#F2F2F2}
+html.theme-modern .cn .cn-seg button{min-width:122px;min-height:44px;padding:0 20px;border:0;border-radius:999px;background:none;color:#717171;font-size:14.5px;font-weight:600;cursor:pointer}
+html.theme-modern .cn .cn-seg button.is-on{background:#FFFFFF;color:#000000;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+
+/* ---- Outlined chips ---- */
+html.theme-modern .cn .cn-chips{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:16px}
+html.theme-modern .cn .cn-chip{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;max-width:100%;box-sizing:border-box;padding:6px 16px;border-radius:999px;border:1px solid #DDDDDD;background:#FFFFFF;color:#222222;font-size:14px;font-weight:500;line-height:1.2;text-align:center;cursor:pointer;transition:border-color .15s ease,background-color .15s ease}
+html.theme-modern .cn .cn-chip:hover{border-color:#222222}
+html.theme-modern .cn .cn-chip.is-on{background:#000000;border-color:#000000;color:#FFFFFF}
+html.theme-modern .cn .cn-chip svg{flex:none}
+@media (max-width:480px){html.theme-modern .cn .cn-chips{gap:8px 6px}html.theme-modern .cn .cn-chip{padding:6px 12px;font-size:13.5px}}
+html.theme-modern .cn .cn-pick select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;appearance:none;-webkit-appearance:none;font-size:16px;color:#000000}
+html.theme-modern .cn .cn-pick:focus-within{outline:2px solid #000000;outline-offset:2px}
+
+/* ---- Lead story ---- */
+html.theme-modern .cn .cn-lead{display:flex;flex-direction:column;gap:16px;margin-top:22px;padding-bottom:26px;border-bottom:1px solid #E3E5E7}
+html.theme-modern .cn .cn-lead-photo{display:block;aspect-ratio:4 / 3;border-radius:16px;overflow:hidden;background:#F7F7F8}
+html.theme-modern .cn .cn-lead-photo img,html.theme-modern .cn .cn-thumb img{display:block;width:100%;height:100%;object-fit:cover}
+html.theme-modern .cn .cn-lead .cn-headline{font-size:clamp(23px,5.6vw,34px);line-height:1.18;letter-spacing:-.018em}
+html.theme-modern .cn .cn-lead .cn-summary{margin-top:10px;font-size:16px;line-height:1.55}
+
+/* ---- Story type ---- */
+html.theme-modern .cn .cn-story-text{display:flex;flex-direction:column;align-items:flex-start;min-width:0}
+html.theme-modern .cn .cn-kicker{display:flex;flex-wrap:wrap;gap:4px 10px;margin-bottom:7px;font-size:11.5px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;color:#717171}
+html.theme-modern .cn .cn-headline{font-size:18px;font-weight:600;line-height:1.3;letter-spacing:-.008em;hyphens:auto;-webkit-hyphens:auto}
+html.theme-modern .cn .cn-summary{margin-top:7px;font-size:14.5px;line-height:1.55;color:#3D3D3D;overflow-wrap:break-word}
+html.theme-modern .cn .cn-meta{display:flex;flex-wrap:wrap;gap:2px 0;margin-top:10px;font-size:12.5px;color:#717171}
+html.theme-modern .cn .cn-meta > span{font-weight:600;color:#222222}
+html.theme-modern .cn .cn-meta > time::before{content:"·";padding:0 7px}
+html.theme-modern .cn .cn-link{display:inline-flex;align-items:center;gap:5px;min-height:44px;max-width:100%;font-size:14px;font-weight:600;color:#000000;text-decoration:none}
+html.theme-modern .cn .cn-link > span{text-decoration:underline;text-decoration-color:#C9CCCF;text-underline-offset:4px;overflow-wrap:anywhere}
+html.theme-modern .cn .cn-link:hover > span{text-decoration-color:#000000}
+html.theme-modern .cn .cn-out{flex:none}
+html.theme-modern .cn .cn-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:44px;max-width:100%;box-sizing:border-box;padding:8px 22px;border:0;border-radius:999px;background:#000000;color:#FFFFFF;font-size:14.5px;font-weight:600;text-align:center;text-decoration:none;cursor:pointer}
+html.theme-modern .cn .cn-lead .cn-btn{margin-top:14px}
+
+/* ---- Days and the list ---- */
+html.theme-modern .cn .cn-day{padding:26px 0 0;font-size:17px;font-weight:600;line-height:1.25}
+html.theme-modern .cn .cn-day::first-letter{text-transform:uppercase}
+html.theme-modern .cn .cn-stories{display:grid;grid-template-columns:minmax(0,1fr)}
+html.theme-modern .cn .cn-story{display:flex;align-items:flex-start;gap:14px;padding:18px 0 8px;border-bottom:1px solid #E3E5E7}
+html.theme-modern .cn .cn-story .cn-story-text{flex:1;align-self:stretch}
+html.theme-modern .cn .cn-story .cn-link{margin-top:auto}
+/* A small photograph beside every third story, on the right like a column cut. */
+html.theme-modern .cn .cn-thumb{order:2;flex:none;width:78px;height:98px;border-radius:12px;overflow:hidden;background:#F7F7F8}
+
+/* ---- Concerts ---- */
+html.theme-modern .cn .cn-search{display:flex;align-items:center;gap:10px;max-width:520px;min-height:48px;box-sizing:border-box;margin:18px auto 0;padding:0 16px;border:1px solid #DDDDDD;border-radius:999px;background:#FFFFFF;color:#717171}
+html.theme-modern .cn .cn-search:focus-within{border-color:#000000}
+html.theme-modern .cn .cn-search input{flex:1;min-width:0;height:44px;margin:0;padding:0;border:0 !important;border-radius:0 !important;background:none !important;outline:none;box-shadow:none !important;font-size:16px;color:#000000;text-overflow:clip}
+html.theme-modern .cn .cn-search input::placeholder{font-size:14.5px;color:#717171}
+html.theme-modern .cn .cn-count{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px;min-height:44px;margin-top:14px;border-bottom:1px solid #E3E5E7;font-size:13px;color:#717171}
+html.theme-modern .cn .cn-clear{margin-left:auto;min-height:44px;padding:0;border:0;background:none;color:#000000;font-size:13.5px;font-weight:600;text-decoration:underline;text-underline-offset:4px;cursor:pointer}
+html.theme-modern .cn .cn-date{display:grid;grid-template-columns:60px minmax(0,1fr);gap:16px;align-items:start;padding-top:18px;border-bottom:1px solid #E3E5E7}
+html.theme-modern .cn .cn-date:last-of-type{border-bottom:0}
+html.theme-modern .cn .cn-tile > span[aria-hidden]{display:flex;flex-direction:column;align-items:center;padding:9px 2px 8px;border:1px solid #E3E5E7;border-radius:14px;background:#F7F7F8;line-height:1.15;text-align:center}
+html.theme-modern .cn .cn-tile small{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#717171}
+html.theme-modern .cn .cn-tile b{margin:2px 0;font-size:25px;font-weight:600;color:#000000}
+html.theme-modern .cn .cn-events{list-style:none;display:grid;grid-template-columns:minmax(0,1fr);min-width:0}
+html.theme-modern .cn .cn-event{display:flex;flex-direction:column;align-items:flex-start;min-width:0;padding-bottom:10px}
+html.theme-modern .cn .cn-event + .cn-event{padding-top:16px;border-top:1px solid #EDEFF0}
+html.theme-modern .cn .cn-venue{margin-top:6px;font-size:14.5px;line-height:1.4;color:#222222;overflow-wrap:break-word}
+html.theme-modern .cn .cn-where{margin-top:2px;font-size:13.5px;line-height:1.4;color:#717171}
+html.theme-modern .cn .cn-event .cn-link{margin-top:auto}
+
+html.theme-modern .cn .cn-note{margin-top:14px;text-align:center;font-size:13.5px;line-height:1.45;color:#222222;text-wrap:balance}
+html.theme-modern .cn .cn-credits{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:0 14px;margin-top:22px;font-size:12px;line-height:1.4;color:#717171;text-align:center}
+html.theme-modern .cn .cn-credits a{display:inline-flex;align-items:center;min-height:44px;color:#717171;text-decoration:underline;text-underline-offset:3px}
+
+/* ---- States and footer ---- */
+html.theme-modern .cn .cn-loading{padding:48px 0;text-align:center;font-size:14px;color:#717171}
+html.theme-modern .cn .cn-empty{display:flex;flex-direction:column;align-items:center;gap:16px;margin-top:22px;padding:44px 22px;border:1px solid #E3E5E7;border-radius:16px;background:#F7F7F8;text-align:center}
+html.theme-modern .cn .cn-empty p{max-width:30ch;font-size:17px;font-weight:600;line-height:1.4;text-wrap:balance}
+html.theme-modern .cn .cn-more{display:flex;align-items:center;justify-content:center;min-height:44px;min-width:180px;margin:26px auto 0;padding:0 24px;border:1px solid #000000;border-radius:999px;background:#FFFFFF;color:#000000;font-size:14.5px;font-weight:600;cursor:pointer}
+html.theme-modern .cn .cn-more:disabled{opacity:.5;cursor:default}
+html.theme-modern .cn .cn-foot{margin-top:34px;padding-top:18px;border-top:3px double #000000;text-align:center}
+html.theme-modern .cn .cn-foot p{max-width:56ch;margin:0 auto;font-size:12.5px;line-height:1.55;color:#717171;text-wrap:balance}
+
+/* ---- Wide screens: two columns ---- */
+@media (min-width:760px){
+  html.theme-modern .cn .cn-in{padding-left:28px;padding-right:28px}
+  html.theme-modern .cn .cn-lead{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);align-items:center;gap:36px}
+  html.theme-modern .cn .cn-lead:not(:has(.cn-lead-photo)){grid-template-columns:minmax(0,1fr)}
+  html.theme-modern .cn .cn-stories{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:36px}
+  html.theme-modern .cn .cn-date{grid-template-columns:72px minmax(0,1fr);gap:24px}
+  html.theme-modern .cn .cn-events{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:36px}
+  /* In two columns the cells separate themselves; no rule between stacked items. */
+  html.theme-modern .cn .cn-event + .cn-event{border-top:0;padding-top:0}
+  html.theme-modern .cn .cn-event:nth-child(n+3){border-top:1px solid #EDEFF0;padding-top:16px}
+}
+@media (max-width:359px){
+  html.theme-modern .cn .cn-in{padding-left:14px;padding-right:14px}
+  html.theme-modern .cn .cn-seg button{min-width:104px;padding:0 14px}
+  html.theme-modern .cn .cn-thumb{width:62px;height:78px}
+  html.theme-modern .cn .cn-date{grid-template-columns:52px minmax(0,1fr);gap:12px}
+}
+@media (prefers-reduced-motion:reduce){
+  html.theme-modern .cn *{transition:none !important;animation:none !important}
+}
